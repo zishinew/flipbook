@@ -166,21 +166,35 @@ class Label(El):
         M.lay(arr, self.frame_ink(ct), self.x, self.y, op)
 
 
+def wrap_label(text: str, size: int, width: float, font_path=None, weight: int | None = None) -> list[str]:
+    f = S.font(size, font_path, weight or S.TEXT_WEIGHT)
+    return S.wrap(text, width, f.getlength)
+
+
 def title_layout(spec, top: float, bottom: float, t0: float, font_path=None):
     """First title line sits above the column on the left; the rest of the title and the credit
-    sit under it on the right, the way you'd caption a screenshot."""
+    sit under it on the right, the way you'd caption a screenshot. A line too long for the column
+    wraps: the first title line upward (its last line stays where the line was), the rest downward."""
     lines = [ln for ln in (spec.get("title") or "").split("\n") if ln.strip()]
     sub = spec.get("subtitle") or ""
     out = []
     if lines:
-        out.append(Label(lines[0], 62, BX0, top - float(spec.get("title_gap", 26)), t0, "l", font_path))
+        room = BW - (110 if spec.get("flower") else 0)          # the sakura sits level with it, on the right
+        first = wrap_label(lines[0], 62, room, font_path)
+        y0 = top - float(spec.get("title_gap", 26))
+        for i, ln in enumerate(first):
+            out.append(Label(ln, 62, BX0, y0 - (len(first) - 1 - i) * 76, t0 + 0.04 * i, "l", font_path))
     y = bottom + 74
     for ln in lines[1:]:
-        out.append(Label(ln, 62, BX1, y, t0 + 0.12, "r", font_path))
-        y += 84
+        for part in wrap_label(ln, 62, BW, font_path):
+            out.append(Label(part, 62, BX1, y, t0 + 0.12, "r", font_path))
+            y += 84
     if sub:
-        out.append(Label(sub, 44, BX1, y - (10 if len(lines) <= 1 else -4), t0 + 0.2, "r", font_path,
-                         weight=SUB_WEIGHT))           # the credit isn't bold
+        y -= 10 if len(lines) <= 1 else -4
+        for i, part in enumerate(wrap_label(sub, 44, BW, font_path, SUB_WEIGHT)):
+            out.append(Label(part, 44, BX1, y, t0 + 0.2 + 0.04 * i, "r", font_path,
+                             weight=SUB_WEIGHT))       # the credit isn't bold
+            y += 56
     return out
 
 

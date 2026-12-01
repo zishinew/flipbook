@@ -302,10 +302,16 @@ class ShotTitles:
         self.spectrum = spectrum
         px = max(12, int(100 * title_w / max(1.0, _font(font, 100).getlength(title) * (1 - 0.055))))
         # a light boil: three drawings of the dry-brush wobble, cycled at 10 fps
-        self.title = InkText(title, font, px, W / 2, view_y - 104, color, track=-0.055, drawings=3, fps_boil=10,
-                             seed=1)
-        self.credit = InkText(credit, credit_font, credit_px, W / 2, view_y - 46, credit_color, track=-0.02,
-                              drawings=3, fps_boil=10, shadow=None, seed=5)
+        # a long credit wraps (centred, evened out); the lines stack upward and lift the title with them
+        f = _font(credit_font, credit_px)
+        parts = S.wrap(credit, 820, lambda s: sum(f.getlength(c) - 0.02 * credit_px for c in s)) or [""]
+        lh = round(credit_px * 1.3)
+        lift = (len(parts) - 1) * lh
+        self.title = InkText(title, font, px, W / 2, view_y - 104 - lift, color, track=-0.055, drawings=3,
+                             fps_boil=10, seed=1)
+        self.credits = [InkText(p, credit_font, credit_px, W / 2, view_y - 46 - lift + i * lh, credit_color,
+                                track=-0.02, drawings=3, fps_boil=10, shadow=None, seed=5 + i)
+                        for i, p in enumerate(parts)]
         sak = np.asarray(Image.open(SAKURA_SHADOW).convert("RGBA").resize((440, 440), Image.LANCZOS))
         self.sakura = [Image.fromarray(d) for d in B.sprite_drawings(sak, 7, amp=B.DECAL_AMP)]       # the corner sakura boils too
         self.petals = PagePetals() if petals else None
@@ -347,7 +353,7 @@ class ShotTitles:
             self._box.draw(f, t)
         f = lens(self.boil.apply(f, t)).astype(np.float32)
         # title and credit rise in, over the lens fringing so their specks stay clean
-        for k, txt in enumerate((self.title, self.credit)):
+        for k, txt in enumerate([self.title] + self.credits):
             p = expo_out((t - 0.06 - 0.08 * k) / 0.4)
             txt.draw(f, t, op=p, dy=(1 - p) * 26)
         return np.clip(f, 0, 255).astype(np.uint8)

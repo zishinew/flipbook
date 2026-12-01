@@ -209,6 +209,37 @@ def text_mask(text: str, size: int, custom: str | None = None, stretch: float = 
     return np.asarray(im, np.float32) / 255.0, (pad - t) * stretch
 
 
+def wrap(text: str, width: float, measure) -> list[str]:
+    """text broken at spaces into as few lines as fit `width` (measure(s) -> px), the lines evened
+    out so the last one isn't a lone word. A word wider than `width` gets a line of its own."""
+    words = text.split()
+    if not words:
+        return []
+
+    def greedy(w):
+        lines, cur = [], ""
+        for wd in words:
+            t = f"{cur} {wd}" if cur else wd
+            if cur and measure(t) > w:
+                lines.append(cur)
+                cur = wd
+            else:
+                cur = t
+        return lines + [cur]
+
+    best = greedy(width)
+    if len(best) > 1:                         # the narrowest width that still needs no more lines
+        lo, hi = width * 0.4, width
+        for _ in range(12):
+            mid = (lo + hi) / 2
+            if len(greedy(mid)) <= len(best):
+                hi = mid
+            else:
+                lo = mid
+        best = greedy(hi)
+    return best
+
+
 NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 
 

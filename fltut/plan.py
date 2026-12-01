@@ -1,0 +1,319 @@
+"""Turn a parsed project into an editable list of tutorial scenes (JSON)."""
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+
+from .audio import available_channels, find_voice
+from .flp import Project
+
+DRUM_WORDS = r"kick|snare|clap|hat|hh|hihat|perc|808|rim|ride|crash|cymbal|tom|shaker|snap|bass ?drum|bd|drum|open"
+FX_WORDS = r"scape|atmos|ambien|texture|riser|impact|transition|sweep|noise|vinyl|rain|reverse|rev|fx|whoosh|chant|pad fx"
+TAG_WORDS = r"\btag\b|producer tag|^tag|tag$"
+BUILDUP_WORDS = r"transition|riser|\brise|uplift|build|crash|impact|sweep|roll|fill|reverse|whoosh|downlift"
+
+
+def _has(words: str, text: str) -> bool:
+    return re.search(words, text.lower()) is not None
+
+
+def classify(proj: Project) -> dict[int, str]:
+    """channel -> drums | fx | tag | loop | melodic | other"""
+    out = {}
+    for ch in proj.channels.values():
+        name = ch.name + " " + os.path.basename(ch.sample_path or "")
+        if _has(TAG_WORDS, ch.name):
+            out[ch.index] = "tag"
+        elif _has(FX_WORDS, name):
+            out[ch.index] = "fx"
+        elif _has(DRUM_WORDS, name) and ch.kind != "plugin":
+            out[ch.index] = "drums"
+        elif ch.kind == "audio_clip":
+            out[ch.index] = "loop"
+        elif ch.kind in ("plugin", "sampler", "layer"):
+            out[ch.index] = "melodic"
+        else:
+            out[ch.index] = "other"
+    return out
+
+
+def _active_matrix(proj: Project, channels: set[int] | None = None):
+    """bar -> set(tracks) active (optionally restricted to clips touching `channels`)."""
+    nbars = int(math.ceil(proj.song_bars))
+    act = [set() for _ in range(nbars)]
+    tpb = proj.ticks_per_bar
+    for c in proj.clips:
+        if c.muted:
+            continue
+        if channels is not None and not (proj.clip_channels(c) & channels):
+            continue
+        b0 = int(c.pos // tpb)
+        b1 = int(math.ceil((c.pos + c.length) / tpb))
+        for b in range(b0, min(b1, nbars)):
+            act[b].add(c.track)
+    return act
+
+
+def section_starts(proj: Project, act=None) -> list[int]:
+    """Bars where a section/phrase begins: most of the tracks playing there start a new clip."""
+    act = act if act is not None else _active_matrix(proj)
+    n, tpb = len(act), proj.ticks_per_bar
+    starts = [0] * n
+    for c in proj.clips:
+        if not c.muted and c.pos % tpb == 0 and c.pos // tpb < n:
+            starts[int(c.pos // tpb)] += 1
+    return [b for b in range(n) if act[b] and starts[b] >= max(2, 0.5 * len(act[b]))]
+
+
+def drop_strength(proj: Project, bar: int, act=None, drums=None) -> float:
+    """How hard the beat drops at `bar`: drums coming (back) in, plus the overall lift."""
+    act = act if act is not None else _active_matrix(proj)
+    if drums is None:
+        cls = classify(proj)
+        drums = _active_matrix(proj, {c for c, k in cls.items() if k == "drums"})
+    prev = [b for b in (bar - 1, bar - 2) if b >= 0]
+    d_before = min((len(drums[b]) for b in prev), default=0)
+    a_before = min((len(act[b]) for b in prev), default=0)
+    return max(0, len(drums[bar]) - d_before) + 0.5 * max(0, len(act[bar]) - a_before)
+
+
+def best_window(proj: Project, bars: int, channels: set[int] | None = None, after: int = 0,
+                aligned: bool = True, drop: bool = False) -> int:
+    """Start bar of the `bars`-long window to show: phrase-aligned, busiest, and with `drop`,
+    the one that starts on the hardest drop."""
+    act = _active_matrix(proj, channels)
+    n = len(act)
+    if n == 0:
+        return 0
+    bars = min(bars, n)
+    full = act if channels is None else _active_matrix(proj)
+    cands = section_starts(proj, full) if aligned else []
+    cands = [b for b in cands if b + bars <= n] or list(range(0, n - bars + 1))
+    drums = None
+    if drop:
+        cls = classify(proj)
+        drums = _active_matrix(proj, {c for c, k in cls.items() if k == "drums"})
+    best, best_score = cands[0], -1e9
+    for s in cands:
+        score = sum(len(a) for a in act[s:s + bars])
+        if drop:
+            score += drop_strength(proj, s, full, drums) * bars
+        if s < after:
+            score -= 0.5          # prefer later windows when asked
+        if score > best_score:
+            best, best_score = s, score
+    return best
+
+
+def buildup(proj: Project, bar: int, lead: float = 2.5) -> set[int]:
+    """channels building into `bar`: transition FX, risers, crashes and rolls whose clips start in
+    the bars just before it"""
+    tpb = proj.ticks_per_bar
+    out: set[int] = set()
+    for c in proj.clips:
+        if c.muted or not (bar - lead <= c.pos / tpb < bar):
+            continue
+        chans = proj.clip_channels(c)
+        names = [proj.clip_name(c)] + [proj.channels[ch].name for ch in chans if ch in proj.channels]
+        if any(_has(BUILDUP_WORDS, n or "") for n in names):
+            out |= set(chans)
+    return out
+
+
+def drum_window(proj: Project, bars: int, group: set[int]) -> tuple[int, set[int]]:
+    """(start bar, build-up channels) for the drums scene: it ends on a drop the song builds into
+    (risers, crashes, rolls), so the cut into the final beat lands like that drop; the busiest
+    such window wins. Without any build-up it's just the busiest window."""
+    act = _active_matrix(proj, group)
+    best, best_score, best_fx = None, -1.0, set()
+    for b in range(bars, len(act) + 1, 4):               # drops land on phrase boundaries
+        fx = buildup(proj, b)
+        if not fx:
+            continue
+        score = sum(len(a) for a in act[b - bars:b])
+        if score > best_score:
+            best, best_score, best_fx = b - bars, score, fx
+    if best is None:
+        return best_window(proj, bars, group), set()
+    return best, best_fx
+
+
+def guess_role(notes, ppq: int) -> str:
+    """bass / chords / lead / pluck / arp from note statistics."""
+    if not notes:
+        return "melody"
+    keys = [n.key for n in notes]
+    avg = sum(keys) / len(keys)
+    starts: dict[int, int] = {}
+    for n in notes:
+        starts[n.pos] = starts.get(n.pos, 0) + 1
+    poly = sum(1 for v in starts.values() if v >= 3) / max(1, len(starts))
+    avg_len = sum(n.length for n in notes) / len(notes) / ppq       # in beats
+    if avg < 50:
+        return "bass"
+    if poly > 0.4:
+        return "chords"
+    if avg_len < 0.3:
+        return "arp" if len(notes) > 48 else "pluck"
+    return "lead"
+
+
+def credit_in(name: str) -> str | None:
+    m = re.search(r"@[A-Za-z0-9_.]+", name)
+    return m.group(0).rstrip(".") if m else None
+
+
+def _first_bar(proj: Project, pred) -> int | None:
+    tpb = proj.ticks_per_bar
+    for c in proj.clips:
+        if pred(c):
+            return int(c.pos // tpb)
+    return None
+
+
+def make_plan(proj: Project, *, hook: str = "how to make beats like", credits: str = "",
+              loop_credit: str = "", preview_bars: int = 8, element_bars: int = 4,
+              drum_bars: int = 8, final_bars: int = 12, fps: int = 60, max_instruments: int = 4,
+              max_loops: int = 2, stem_dir: str | None = None, gap: float = 0.4) -> dict:
+    cls = classify(proj)
+    have, missing = available_channels(proj, stem_dir)
+    used: dict[int, int] = {}           # channel -> first tick used
+    for c in proj.clips:
+        if c.muted:
+            continue
+        for ch in proj.clip_channels(c):
+            used.setdefault(ch, c.pos)
+
+    scenes = []
+    # 1) hook + preview -------------------------------------------------
+    pstart = best_window(proj, preview_bars)
+    scenes.append({
+        "kind": "playlist", "title": "beat preview", "subtitle": credits,
+        "start_bar": pstart, "bars": preview_bars, "audio": "mix",
+        "flower": True, "visualizer": True, "tracks": "all",
+        "intro_text": hook, "intro_voice": find_voice(hook),
+        # the beat fades in for 2 beats after the voice and hits full exactly on the drop
+        "pre_roll": round(2 * 60 / proj.tempo, 3), "enter": "drop",
+        "style": "cam", "shot_bars": 2,     # filmed by a camera: a new angle every 2 bars
+        "playhead": 0.03,                   # the playhead at the very left, the music coming at it
+        "title_gap": 64,                    # room between the title and the playlist
+    })
+
+    # the song's own drop FX (stadium risers, crashes, impacts) land on the preview's drop too
+    fx_words = r"transition|riser|crash|impact|sweep|uplift|whoosh|downlift"
+    for b in range(4, int(proj.song_bars) + 1, 4):
+        hits = sorted(c for c in buildup(proj, b) if c in proj.channels and _has(fx_words, proj.channels[c].name))
+        if hits:
+            scenes[0]["drop_fx"], scenes[0]["drop_fx_bar"] = hits, b
+            break
+
+    # 2) loops: original (unused long audio) then the flipped one ---------------
+    loops_used = [i for i in sorted(used, key=lambda k: used[k]) if cls.get(i) == "loop" and i in have][:max_loops]
+    loops_unused = [ch.index for ch in proj.channels.values()
+                    if cls.get(ch.index) == "loop" and ch.index not in used and ch.sample_path and ch.index in have]
+    if loops_used and loops_unused:
+        orig = proj.channels[loops_unused[0]]
+        scenes.append({
+            "kind": "waveform", "title": "original loop" + (f" by {loop_credit}" if loop_credit else ""),
+            "subtitle": "", "channel": orig.index, "label": orig.name,
+            "sample_offset": 0.0, "bars": element_bars, "audio": "sample",
+        })
+    for i, li in enumerate(loops_used):
+        ch = proj.channels[li]
+        first = int(used[li] // proj.ticks_per_bar)
+        if loops_unused and i == 0:
+            title = "flipped and processed"
+        elif credit_in(ch.name):
+            title = f"loop by {credit_in(ch.name)}"
+        else:
+            title = "the loop" if i == 0 else "second loop"
+        scenes.append({
+            "kind": "waveform", "title": title, "subtitle": "", "channel": li, "label": ch.name,
+            "start_bar": first, "bars": element_bars, "audio": [li],
+        })
+
+    # 3) melodic instruments: piano roll per pattern --------------------------
+    seen_channels: set[int] = set()
+    n_inst = 0
+    for c in proj.clips:
+        if c.kind != "pattern" or c.muted or n_inst >= max_instruments:
+            continue
+        pat = proj.patterns.get(c.ref)
+        if not pat or not pat.notes:
+            continue
+        mel = [ch for ch in pat.channels() if cls.get(ch) == "melodic" and ch not in seen_channels and ch in have]
+        if not mel:
+            continue
+        seen_channels.update(mel)
+        n_inst += 1
+        ch = proj.channels[mel[0]]
+        cname = re.sub(r"\s*#\d+$", "", ch.name).strip()
+        pname = re.sub(r"\s*#\d+$", "", (pat.name or "")).strip()
+        generic = (not pname or pname.lower() == cname.lower() or pname.lower().startswith("pattern")
+                   or pname.lower() == re.sub(r"\s*#\d+$", "", ch.name).lower())
+        named_role = re.search(r"bass|lead|pluck|pad|chord|keys|bell|arp|vox|vocal|piano|guitar|flute|string|choir|808",
+                               cname.lower())
+        if generic and named_role:
+            title = cname.lower()
+        elif generic:
+            role = guess_role([n for n in pat.notes if n.channel in mel], proj.ppq)
+            title = f"{cname} {role}".lower()
+        else:
+            title = f"{cname} {pname}".lower()
+        titles = [s["title"] for s in scenes]
+        if title in titles:
+            title = f"{title} {sum(t.startswith(title) for t in titles) + 1}"
+        scenes.append({
+            "kind": "pianoroll", "title": title, "subtitle": "", "pattern": pat.id,
+            "channels": mel, "start_bar": int(c.pos // proj.ticks_per_bar),
+            "bars": element_bars, "audio": mel,
+        })
+
+    # 4) drums (+ atmos) ------------------------------------------------------
+    drums = {i for i in used if cls.get(i) == "drums" and i in have}
+    fx = {i for i in used if cls.get(i) == "fx" and i in have}
+    if drums:
+        group = drums | fx
+        dstart, build = drum_window(proj, drum_bars, group)
+        build = {c for c in build if c in have}
+        group |= build
+        tracks = sorted({c.track for c in proj.clips if proj.clip_channels(c) & group})
+        title = "hard hitting drums" + ("\n+ atmospheric sounds" if fx else "")
+        scenes.append({
+            "kind": "playlist", "title": title, "subtitle": "",
+            "start_bar": dstart, "bars": drum_bars,
+            "audio": sorted(group), "tracks": tracks, "visualizer": False, "flower": False,
+            # the song's own build-up (risers, crashes, rolls) ends this scene, and their tails ring
+            # on over the start of the final beat, so the cut lands like the drop
+            "ring_out": sorted(build),
+        })
+
+    # 5) final ------------------------------------------------------------------
+    fbars = min(final_bars, max(4, int(proj.song_bars)))
+    fstart = best_window(proj, fbars, drop=True)
+    scenes.append({
+        "kind": "playlist", "title": "final beat!", "subtitle": credits,
+        "start_bar": fstart, "bars": fbars, "audio": "mix", "flower": False,
+        "visualizer": True, "tracks": "all", "fade_out": 2.5, "enter": "drop",
+        # straight out of the drums: no gap, no dip, the drums keep playing and the rest comes in
+        "seamless": True,
+    })
+
+    return {
+        "project": proj.path, "fps": fps, "width": 1080, "height": 1920,
+        "gap": gap, "fade": 0.3, "fade_in": 0.05,
+        "missing_samples": missing,
+        "scenes": scenes,
+    }
+
+
+def save(plan: dict, path: str) -> None:
+    with open(path, "w") as f:
+        json.dump(plan, f, indent=2)
+
+
+def load(path: str) -> dict:
+    with open(path) as f:
+        return json.load(f)

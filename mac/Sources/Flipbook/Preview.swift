@@ -1,0 +1,308 @@
+import AppKit
+import SwiftUI
+
+/// A still of the scene being edited, redrawn as you edit it. A `fltut stills` process stays
+/// running with the project and its audio loaded, so an edit comes back in a fraction of a second;
+/// one picture is asked for at a time and only the newest edit waits behind it.
+@MainActor @Observable
+final class Stills {
+    static let shared = Stills()
+
+    var image: NSImage?
+    var path: String?
+    /// what the picture shows: "intro" or a scene's id
+    var shown: String?
+    var at: Double?
+    var end: Double = 0
+    var barSec: Double = 0
+    var busy = false
+    var error: String?
+    /// where you scrubbed to, per scene ("intro" or its id); none: a moment where everything's in
+    var chosen: [String: Double] = [:]
+    /// the overlays of what the picture shows: where each sits and whether it's up
+    var boxes: [OverlayBox] = []
+    /// each overlay's height over its width (fractions of the frame), by its src, once a picture has shown it
+    var ratios: [String: Double] = [:]
+    /// the overlay picked in each scene's list ("intro" or its id), for its box on the picture
+    var picked: [String: Int] = [:]
+
+    @ObservationIgnored private var proc: Process?
+    @ObservationIgnored private var input: FileHandle?
+    @ObservationIgnored private var waiting = false
+    @ObservationIgnored private var queued: (target: String, payload: Dict)?
+    @ObservationIgnored private var last: (target: String, payload: Dict)?
+    @ObservationIgnored private var sent: [Int: String] = [:]
+    @ObservationIgnored private var sentOverlays: [Int: [String]] = [:]
+    @ObservationIgnored private var nextID = 1
+    @ObservationIgnored private var buf = Data()
+
+    /// draw this (the newest ask replaces any still waiting)
+    func show(_ target: String, _ payload: Dict) {
+        last = (target, payload)
+        queued = (target, payload)
+        pump()
+    }
+
+    /// the picture at another moment of the same scene
+    func scrub(_ target: String, to t: Double?) {
+        chosen[target] = t
+        guard let last, last.target == target else { return }
+        queued = last
+        pump()
+    }
+
+    private func pump() {
+        guard !waiting, let q = queued else { busy = waiting; return }
+        queued = nil
+        guard start() else {
+            error = "The preview couldn't start."
+            busy = false
+            return
+        }
+        var r = q.payload
+        let id = nextID
+        nextID += 1
+        r["id"] = .number(Double(id))
+        r["at"] = chosen[q.target].map { JSON.number($0) } ?? .null
+        sent[id] = q.target
+        let key = q.target == "intro" ? "intro_overlays" : "overlays"
+        sentOverlays[id] = (q.payload["scene"]?.object?[key]?.array ?? []).map { $0.object?.str("src") ?? $0.string ?? "" }
+        guard let data = try? JSONEncoder().encode(JSON.object(r)) else { return }
+        waiting = true
+        busy = true
+        do { try input?.write(contentsOf: data + Data([0x0A])) } catch { stopped() }
+    }
+
+    private func start() -> Bool {
+        if let p = proc, p.isRunning { return true }
+        let p = Backend.process(["stills"])
+        let inp = Pipe(), out = Pipe()
+        p.standardInput = inp
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        out.fileHandleForReading.readabilityHandler = { [weak self] h in
+            let d = h.availableData
+            guard !d.isEmpty else { return }
+            Task { @MainActor in self?.received(d) }
+        }
+        p.terminationHandler = { [weak self] _ in Task { @MainActor in self?.stopped() } }
+        do { try p.run() } catch { return false }
+        proc = p
+        input = inp.fileHandleForWriting
+        buf = Data()
+        return true
+    }
+
+    private struct Answer: Decodable {
+        let id: Int?
+        let path: String?
+        let at: Double?
+        let end: Double?
+        let bar_sec: Double?
+        let overlays: [OverlayBox]?
+        let message: String?
+    }
+
+    private func received(_ d: Data) {
+        buf.append(d)
+        while let nl = buf.firstIndex(of: 0x0A) {
+            let line = String(decoding: buf[buf.startIndex..<nl], as: UTF8.self)
+            buf.removeSubrange(buf.startIndex...nl)
+            for tag in ["@@still ", "@@error "] where line.hasPrefix(tag) {
+                guard let a = try? JSONDecoder().decode(Answer.self, from: Data(line.dropFirst(tag.count).utf8)) else { continue }
+                answered(a, ok: tag == "@@still ")
+            }
+        }
+    }
+
+    private func answered(_ a: Answer, ok: Bool) {
+        waiting = false
+        let target = a.id.flatMap { sent.removeValue(forKey: $0) }
+        if ok, let p = a.path, let data = try? Data(contentsOf: URL(fileURLWithPath: p)), let img = NSImage(data: data) {
+            image = img
+            path = p
+            shown = target
+            at = a.at
+            end = a.end ?? 0
+            barSec = a.bar_sec ?? 0
+            boxes = a.overlays ?? []
+            if let list = sentOverlays.removeValue(forKey: a.id ?? -1) {
+                for b in boxes where list.indices.contains(b.i) && b.w > 0 { ratios[list[b.i]] = b.h / b.w }
+            }
+            error = nil
+        } else if !ok {
+            error = a.message ?? "Couldn't draw this scene."
+            shown = target
+            sentOverlays.removeValue(forKey: a.id ?? -1)
+        }
+        pump()
+    }
+
+    private func stopped() {
+        proc = nil
+        input = nil
+        if waiting {
+            waiting = false
+            error = "The preview stopped. It starts again on your next edit."
+        }
+        busy = false
+    }
+}
+
+extension Studio {
+    /// what the preview draws for a pane: the hook (with the first scene behind it) for the intro and
+    /// the settings, else the scene on its own
+    func stillRequest(for pane: Pane?) -> (target: String, payload: Dict)? {
+        guard info != nil else { return nil }
+        let included = scenes.filter { $0.d.flag("skip") != true }
+        var target = "intro"
+        var spec: Dict
+        var intro = true
+        switch pane {
+        case .scene(let id)?:
+            guard let item = scenes.first(where: { $0.id == id }) else { return nil }
+            target = id.uuidString
+            spec = item.d
+            intro = false
+        default:
+            guard let first = included.first ?? scenes.first else { return nil }
+            spec = first.d
+            for (k, v) in self.intro { spec[k] = v }
+        }
+        let last = target == "intro" ? included.count <= 1 : included.last.map { $0.id.uuidString == target } ?? false
+        return (target, ["plan": .object(top), "scene": .object(spec), "intro": .bool(intro),
+                         "last": .bool(last), "width": .number(640)])
+    }
+}
+
+/// an overlay on the picture: its place in the list, its middle and size (fractions of the frame), and whether it's up
+struct OverlayBox: Decodable, Hashable {
+    let i: Int
+    let x: Double
+    let y: Double
+    let w: Double
+    let h: Double
+    let on: Bool
+}
+
+// MARK: the pane
+
+struct PreviewPane: View {
+    @Environment(Studio.self) private var studio
+    private let stills = Stills.shared
+
+    var body: some View {
+        let req = studio.stillRequest(for: studio.pane)
+        let target = req?.target
+        let current = target != nil && stills.shown == target
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("PREVIEW").font(Theme.font(11, .semibold)).tracking(1.2).foregroundStyle(Theme.muted)
+                Spacer()
+                if stills.busy {
+                    Text("Drawing…").font(Theme.font(11)).foregroundStyle(Theme.faint)
+                        .transition(.opacity)
+                }
+            }
+            .animation(Motion.fade, value: stills.busy)
+            frame(current: current)
+            if let target, current, stills.end > 0, stills.error == nil {
+                scrubber(target)
+                    .transition(.opacity)
+            }
+            if let e = stills.error, current {
+                Text(e).font(Theme.font(11)).foregroundStyle(Theme.pinkDeep)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .transition(.reveal)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Theme.rail)
+        .animation(Motion.fade, value: current)
+        .animation(Motion.fade, value: stills.error)
+        // waits a moment after each edit, so typing doesn't ask for a picture per key
+        .task(id: req.map { [JSON.string($0.target), JSON.object($0.payload)] }) {
+            guard let req else { return }
+            try? await Task.sleep(for: .milliseconds(stills.shown == req.target ? 160 : 20))
+            if Task.isCancelled { return }
+            stills.show(req.target, req.payload)
+        }
+    }
+
+    private func frame(current: Bool) -> some View {
+        ZStack {
+            Color.white
+            if let img = stills.image {
+                Image(nsImage: img)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .id(stills.path)
+                    .transition(.opacity)
+            } else if studio.info == nil {
+                Text("Waiting for the project…").font(Theme.font(12)).foregroundStyle(Theme.faint)
+            }
+        }
+        .aspectRatio(1080.0 / 1920.0, contentMode: .fit)
+        .frame(maxWidth: .infinity)
+        .opacity(current || stills.image == nil ? 1 : 0.45)
+        .overlay { if current, let t = stills.shown { OverlayHandles(target: t) } }
+        .overlay(alignment: .top) { BusyLine(on: stills.busy) }
+        .animation(Motion.fade, value: stills.path)
+        .help("What this scene looks like in the video. It redraws as you edit; drag the line under it to move through the scene.")
+    }
+
+    @ViewBuilder
+    private func scrubber(_ target: String) -> some View {
+        let t = stills.chosen[target] ?? stills.at ?? 0
+        VStack(alignment: .leading, spacing: 6) {
+            FlatSlider(value: Binding(get: { t }, set: { stills.scrub(target, to: $0) }), range: 0...max(0.01, stills.end))
+            HStack(spacing: 8) {
+                Text(when(t, target)).font(Theme.font(11, .medium)).monospacedDigit().foregroundStyle(Theme.ink)
+                    .contentTransition(.numericText(value: t))
+                Spacer()
+                if stills.chosen[target] != nil {
+                    ResetButton(help: "Back to a moment where everything's in") { stills.scrub(target, to: nil) }
+                        .transition(.opacity)
+                }
+                Text(target == "intro" ? "drops at \(String(format: "%.1f", stills.end)) s"
+                     : String(format: "%.1f s", stills.end))
+                    .font(Theme.font(11)).monospacedDigit().foregroundStyle(Theme.faint)
+            }
+            .animation(Motion.quick, value: stills.chosen[target] != nil)
+        }
+    }
+
+    /// "bar 3, beat 2" for a scene (FL's numbers), seconds for the hook
+    private func when(_ t: Double, _ target: String) -> String {
+        guard target != "intro", stills.barSec > 0 else { return String(format: "%.1f s", t) }
+        let start = studio.scenes.first { $0.id.uuidString == target }?.d.num("start_bar") ?? 0
+        let beats = t / (stills.barSec / 4)
+        let bar = Int(start + (beats / 4).rounded(.down)) + 1
+        let beat = Int(beats.truncatingRemainder(dividingBy: 4)) + 1
+        return "Bar \(bar), beat \(beat)"
+    }
+}
+
+/// a short pink line running along the top while a picture is being drawn
+struct BusyLine: View {
+    var on: Bool
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 60, paused: !on)) { ctx in
+            let p = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.1) / 1.1
+            GeometryReader { g in
+                let w = g.size.width * 0.3
+                Rectangle().fill(Theme.pink)
+                    .frame(width: w, height: 2)
+                    .offset(x: (g.size.width + w) * p - w)
+            }
+        }
+        .frame(height: 2)
+        .clipped()
+        .opacity(on ? 1 : 0)
+        .animation(on ? Motion.fade.delay(0.12) : Motion.fade, value: on)
+    }
+}

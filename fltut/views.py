@@ -1,0 +1,999 @@
+"""Scene renderers, minimal: a white page and one pink. No boxes, no cards, no frames. FL's views
+are broken into their natural pieces (each playlist track is its own strip, the sample is a strip,
+the piano roll is notes + a tiny keyboard) and those pieces are edited like an editor would:
+
+  * they slide in from the edge of the frame one at a time, on the 16th-note grid, decelerating
+    hard, with motion blur while they move;
+  * titles decode letter by letter out of underscores;
+  * words of the hook cut in on the syllable with a couple of frames of RGB split;
+  * the drop is a hard cut-in with a zoom punch, a shake and a few frames of glitch, and every bar
+    after it gets a small bump.
+
+Everything is drawn from project data. Elements are kept as ink on white and multiplied onto the
+page (see motion.py), so overlaps and fades behave like print."""
+from __future__ import annotations
+
+import math
+import re
+import os
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+from . import boil as B
+from . import motion as M
+from . import style as S
+from .audio import SR
+from .flp import Project
+
+W, H = 1080, 1920
+BX0, BX1 = 200, 880               # the content column
+BW = BX1 - BX0
+CENTER_Y = 930
+F32 = np.float32
+PINK_K = M.ink(S.PINK)
+DEEP_K = M.ink(S.PINK_DEEP)
+SLIDE = 0.42                      # seconds for an element to land
+SUB_WEIGHT = 420                  # the credit line's weight
+
+
+def bg_frame() -> np.ndarray:
+    a = np.empty((H, W, 3), np.uint8)
+    a[:] = S.BG
+    return a
+
+
+def envelope(a: np.ndarray, cols: int) -> np.ndarray:
+    """peak envelope per column for (n,) or (n,2) -> (cols,) or (cols,2)"""
+    n = len(a)
+    if n == 0 or cols <= 0:
+        return np.zeros((cols,) + a.shape[1:], np.float32)
+    edges = np.linspace(0, n, cols + 1).astype(int)
+    edges[-1] = n
+    ab = np.abs(a)
+    out = np.maximum.reduceat(ab, np.minimum(edges[:-1], n - 1), axis=0)
+    empty = edges[1:] <= edges[:-1]
+    out[empty] = 0
+    return out.astype(np.float32)
+
+
+def wave_cov(a: np.ndarray, w: int, h: int, gain: float = 1.0):
+    """(peak, rms) coverage masks (h, w) of a mirrored waveform."""
+    mono = np.asarray(a, F32)
+    mono = mono.mean(axis=1) if mono.ndim == 2 else mono
+    n = len(mono)
+    if n == 0:
+        z = np.zeros((h, w), F32)
+        return z, z
+    edges = np.linspace(0, n, w + 1).astype(int)
+    pk = envelope(mono, w)
+    sq = np.concatenate([[0.0], np.cumsum(mono.astype(np.float64) ** 2)])
+    cnt = np.maximum(1, edges[1:] - edges[:-1])
+    rms = np.sqrt(np.maximum(0, sq[edges[1:]] - sq[edges[:-1]]) / cnt).astype(F32)
+    ref = float(np.percentile(pk, 98) or 1.0) / gain
+    half = h / 2
+    hp = np.clip(pk / ref * (half - 6), 0.8, half - 4)
+    hr = np.clip(rms / ref * 1.5 * (half - 6), 0.8, half - 4)
+    rows = np.abs(np.arange(h, dtype=F32)[:, None] + 0.5 - half)
+    return np.clip(hp[None] - rows + 0.5, 0, 1), np.clip(hr[None] - rows + 0.5, 0, 1)
+
+
+# --------------------------------------------------------------------------
+# motion
+# --------------------------------------------------------------------------
+def slide_x(ct: float, t0: float, x_rest: float, w: float, side: str, fps: int, dur: float = SLIDE):
+    """x of an element sliding in from a frame edge, and its motion-blur length (px)."""
+    if side == "none" or ct >= t0 + dur:
+        return x_rest, 0.0
+    start = W + 24 if side == "right" else -w - 24
+
+    def at(t):
+        return start + (x_rest - start) * M.expo_out((t - t0) / dur)
+
+    x = at(ct)
+    v = abs(x - at(ct - 1.0 / fps))
+    return x, min(v * 0.5, 140.0)
+
+
+class El:
+    t0 = 0.0
+    side = "right"
+
+    def draw(self, ct: float, arr: np.ndarray, op: float) -> None:
+        pass
+
+
+# --------------------------------------------------------------------------
+# text
+# --------------------------------------------------------------------------
+class Label(El):
+    """Condensed pink text that decodes in: every letter starts as an underscore and they flip
+    to the real glyphs in a shuffled order."""
+
+    def __init__(self, text: str, size: int, x: float, y: float, t0: float, anchor: str = "l",
+                 font_path=None, color=S.PINK, dur: float = 0.34, weight: int | None = None):
+        weight = weight or S.TEXT_WEIGHT
+        self.text, self.t0, self.dur = text, t0, dur
+        self.mask, base = S.text_mask(text, size, font_path, weight=weight)
+        self.h, self.w = self.mask.shape
+        self.x = x - (self.w if anchor == "r" else (self.w / 2 if anchor == "m" else 0))
+        self.y = y - base                                     # y is the baseline
+        self.K = M.ink_mask(self.mask, color)
+        f = S.font(size, font_path, weight)
+        pad = 3
+        l0 = f.getbbox(text or " ", anchor="ls")[0]
+        xs = [pad - l0 + f.getlength(text[:i]) for i in range(len(text) + 1)]
+        self.cols = [(int(xs[i]), int(math.ceil(xs[i + 1]))) for i in range(len(text))]
+        idx = [i for i, c in enumerate(text) if c != " "]
+        rng = np.random.default_rng(sum(map(ord, text)) + 7)
+        rng.shuffle(idx)
+        self.order = idx
+        und = np.zeros_like(self.mask)
+        by = int(round(base))
+        for i in idx:
+            a, b = self.cols[i]
+            und[max(0, by - 3):by + 1, a + 2:max(a + 3, b - 2)] = 1.0
+        self.U = M.ink_mask(und, color)
+        self._cache = {}
+
+    def frame_ink(self, ct: float):
+        p = (ct - self.t0) / self.dur
+        if p >= 1:
+            return self.K
+        n = len(self.order)
+        k = int(math.floor(M.clamp01(p) * (n + 1)))
+        if k in self._cache:
+            return self._cache[k]
+        sel = np.zeros(self.w, F32)
+        for i in self.order[:k]:
+            a, b = self.cols[i]
+            sel[max(0, a - 1):b + 1] = 1
+        K = self.K * sel[None, :, None] + self.U * (1 - sel)[None, :, None]
+        self._cache[k] = K
+        return K
+
+    def draw(self, ct, arr, op):
+        if ct < self.t0:
+            return
+        M.lay(arr, self.frame_ink(ct), self.x, self.y, op)
+
+
+def title_layout(spec, top: float, bottom: float, t0: float, font_path=None):
+    """First title line sits above the column on the left; the rest of the title and the credit
+    sit under it on the right, the way you'd caption a screenshot."""
+    lines = [ln for ln in (spec.get("title") or "").split("\n") if ln.strip()]
+    sub = spec.get("subtitle") or ""
+    out = []
+    if lines:
+        out.append(Label(lines[0], 62, BX0, top - float(spec.get("title_gap", 26)), t0, "l", font_path))
+    y = bottom + 74
+    for ln in lines[1:]:
+        out.append(Label(ln, 62, BX1, y, t0 + 0.12, "r", font_path))
+        y += 84
+    if sub:
+        out.append(Label(sub, 44, BX1, y - (10 if len(lines) <= 1 else -4), t0 + 0.2, "r", font_path,
+                         weight=SUB_WEIGHT))           # the credit isn't bold
+    return out
+
+
+# --------------------------------------------------------------------------
+# sakura
+# --------------------------------------------------------------------------
+SAKURA_IMAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "sakura.png")
+SAKURA_SPIN = -99.0         # degrees per second, clockwise (about one turn every 3.6 s)
+
+
+class Sakura:
+    """The user's dithered sakura, re-inked pink: line work and dither in pink, fill stays white."""
+
+    def __init__(self, image: str | None = None):
+        src = Image.open(image or SAKURA_IMAGE).convert("RGBA")
+        a = np.asarray(src, np.float32) / 255.0
+        alpha = a[..., 3]
+        lum = a[..., :3].mean(-1)
+        ys, xs = np.nonzero(alpha * lum > 0.5)
+        self.c = (float(xs.mean()), float(ys.mean()))
+        oy, ox = np.nonzero(alpha > 0)
+        self.reach = float(np.hypot(ox - self.c[0], oy - self.c[1]).max())
+        dark = alpha * (1 - lum)
+        self.D = Image.fromarray(dark / max(float(dark.max()), 1e-6), "F")
+
+    def ink(self, size: float, angle: float):
+        k = size / (2 * self.reach)
+        n = int(math.ceil(size)) + 4
+        th = math.radians(angle)
+        c, s_ = math.cos(th), math.sin(th)
+        h = n / 2
+        a, b = c / k, s_ / k
+        coeffs = (a, -b, self.c[0] - a * h + b * h, b, a, self.c[1] - b * h - a * h)
+        d = np.asarray(self.D.transform((n, n), Image.AFFINE, coeffs, Image.BILINEAR), F32)
+        return np.clip(d * 1.9, 0, 1)[..., None] * PINK_K
+
+
+class Flower(El):
+    def __init__(self, cx, cy, size, t0, fps, side="right"):
+        self.cx, self.cy, self.size, self.t0, self.fps, self.side = cx, cy, size, t0, fps, side
+        self.s = Sakura()
+
+    def draw(self, ct, arr, op):
+        if ct < self.t0:
+            return
+        K = self.s.ink(self.size, SAKURA_SPIN * ct)
+        n = K.shape[0]
+        x, blur = slide_x(ct, self.t0, self.cx - n / 2, n, self.side, self.fps)
+        M.lay(arr, K, x, self.cy - n / 2, op, blur)
+
+
+# --------------------------------------------------------------------------
+# small live squares: the visualizer, done as two little pink tiles
+# --------------------------------------------------------------------------
+class Analysis:
+    """Per-frame band levels of the scene audio (for the bar tile)."""
+
+    def __init__(self, audio, rate, nb=6):
+        mono = np.asarray(audio, F32).mean(axis=1) if len(audio) else np.zeros(1, F32)
+        self.mono = mono
+        hop, N = SR // rate, 2048
+        nfr = len(mono) // hop + 1
+        pad = np.concatenate([np.zeros(N, F32), mono, np.zeros(N, F32)])
+        starts = np.arange(nfr) * hop + N - N // 2
+        win = np.hanning(N).astype(F32)
+        edges = np.geomspace(40, 12000, nb + 1)
+        df = SR / N
+        i0 = np.clip(np.floor(edges[:-1] / df).astype(int), 1, N // 2 - 1)
+        i1 = np.maximum(i0 + 1, np.ceil(edges[1:] / df).astype(int))
+        db = np.empty((nfr, nb), F32)
+        for c0 in range(0, nfr, 512):
+            idx = starts[c0:c0 + 512]
+            fr = np.stack([pad[s:s + N] for s in idx]) * win
+            pw = np.abs(np.fft.rfft(fr, axis=1)) ** 2
+            cs = np.concatenate([np.zeros((len(idx), 1)), np.cumsum(pw, axis=1)], axis=1)
+            db[c0:c0 + len(idx)] = 10 * np.log10((cs[:, i1] - cs[:, i0]) / (i1 - i0) + 1e-12)
+        ref = np.percentile(db, 97, axis=0) if len(db) else np.zeros(nb)
+        val = np.clip((db - (ref - 24)) / 24, 0, 1) ** 1.6
+        sm = np.empty_like(val)
+        prev = np.zeros(nb, F32)
+        rel = 0.78 ** (60.0 / rate)
+        for i in range(nfr):
+            prev = np.where(val[i] > prev, val[i], prev * rel + val[i] * (1 - rel))
+            sm[i] = prev
+        self.vals, self.nfr, self.rate = sm, nfr, rate
+        self.gain = 1.0 / max(1e-4, float(np.percentile(np.abs(mono), 99.5)))
+
+
+class BarTile(El):
+    def __init__(self, an: Analysis, x, y, size, t0, fps, side="left"):
+        self.an, self.x, self.y, self.size, self.t0, self.fps, self.side = an, x, y, size, t0, fps, side
+
+    def draw(self, ct, arr, op):
+        if ct < self.t0:
+            return
+        s = self.size
+        tile = np.empty((s, s, 3), F32)
+        tile[:] = PINK_K
+        fi = int(np.clip(round(ct * self.an.rate), 0, self.an.nfr - 1))
+        v = self.an.vals[fi]
+        nb = len(v)
+        pad, gap = s * 0.2, s * 0.07
+        bw = (s - 2 * pad - gap * (nb - 1)) / nb
+        for i in range(nb):
+            hh = max(bw, v[i] * (s - 2 * pad))
+            x0 = int(round(pad + i * (bw + gap)))
+            x1 = int(round(pad + i * (bw + gap) + bw))
+            tile[int(round(s - pad - hh)):int(round(s - pad)), x0:x1] = 0
+        x, blur = slide_x(ct, self.t0, self.x, s, self.side, self.fps)
+        M.lay(arr, tile, x, self.y, op, blur)
+
+
+class ScopeTile(El):
+    def __init__(self, an: Analysis, x, y, size, t0, fps, side="right"):
+        self.an, self.x, self.y, self.size, self.t0, self.fps, self.side = an, x, y, size, t0, fps, side
+
+    def draw(self, ct, arr, op):
+        if ct < self.t0:
+            return
+        s, ss = self.size, 3
+        n = int(0.024 * SR)
+        i0 = int(ct * SR)
+        seg = self.an.mono[i0:i0 + n] if i0 < len(self.an.mono) else np.zeros(n, F32)
+        if len(seg) < n:
+            seg = np.concatenate([seg, np.zeros(n - len(seg), F32)])
+        seg = np.clip(seg * self.an.gain, -1, 1)
+        xs = np.linspace(s * 0.16, s * 0.84, 90)
+        ys = s / 2 - np.interp(np.linspace(0, n - 1, 90), np.arange(n), seg) * s * 0.3
+        im = Image.new("L", (s * ss, s * ss), 0)
+        ImageDraw.Draw(im).line([(x * ss, y * ss) for x, y in zip(xs, ys)], fill=255, width=int(2.6 * ss),
+                                joint="curve")
+        line = np.asarray(im.resize((s, s), Image.BOX), F32) / 255.0
+        tile = (1 - line)[..., None] * PINK_K
+        x, blur = slide_x(ct, self.t0, self.x, s, self.side, self.fps)
+        M.lay(arr, tile, x, self.y, op, blur)
+
+
+# --------------------------------------------------------------------------
+# hook
+# --------------------------------------------------------------------------
+STOP = {"how", "to", "like", "for", "a", "the", "of", "in", "with", "by", "on"}
+
+
+def key_word_indices(words: list[str], accent) -> list[int]:
+    """Which words of the hook are key words. accent: one word, several ("crazy, beats" or a list),
+    or an empty list for none; unset (or a word the hook doesn't have) means the word after "make"."""
+    keys = [re.sub(r"[^a-z0-9]", "", w.lower()) for w in words]
+    if isinstance(accent, str):
+        accent = [a for a in accent.split(",") if a.strip()] or None
+    if isinstance(accent, (list, tuple)):
+        want = {re.sub(r"[^a-z0-9]", "", str(a).lower()) for a in accent}
+        hit = [i for i, k in enumerate(keys) if k and k in want]
+        if hit or not accent:
+            return hit
+    return [keys.index("make") + 1] if "make" in keys[:-1] else []
+
+
+class Hook:
+    """The hook, sung: each word cuts in on its syllable (two frames of RGB split, then clean),
+    stacked loose and left-leaning in three sizes; the key word gets the sakura. A few frames of
+    tearing take it out."""
+
+    ACCENT_FPS = 12           # the key word boils faster and harder than the rest of the page
+    ACCENT_DRAWINGS = 4
+    PIC_BIG = 1.3             # a picture with no room beside its word goes on its own line this much bigger
+
+    def __init__(self, text: str, times: list[float], dur: float, fps: int, font_path=None,
+                 accent_font: str | None = None, accent_color=None, accent_word: str | None = None,
+                 images=None, restrikes=None):
+        """accent_word: the key word, or several (each in its own font, colour and boil, on lines of
+        their own; default the word after "make"). images: [{"word", "path", "size"}], a picture that pops in beside a word
+        the moment it's sung. restrikes: times the first word cuts in again (the voice's stutter)."""
+        self.dur, self.fps = dur, fps
+        words = text.split()
+        low = [w.lower() for w in words]
+        keyed = key_word_indices(words, accent_word)
+        acc = set(keyed)
+
+        def size(i):
+            if i in acc:
+                return 196
+            return 120 if low[i] in STOP else 168
+
+        def mask(i):
+            if i in acc:              # a key word ("BEATS") in its own font, in caps
+                an = accent_font or S.ACCENT_FONT
+                az = int(size(i) * S.ACCENT_SCALE.get(an, 1.0))
+                return S.text_mask(words[i].upper(), az, fobj=S.accent_font(an, az))
+            return S.text_mask(low[i], size(i), font_path)
+
+        masks = [mask(i) for i in range(len(words))]
+        # the pictures, each laid out right after its word as if it were one more word
+        pics = {}
+        for im in images or []:
+            wd = str(im.get("word", "")).lower()
+            if wd not in low or not os.path.exists(str(im.get("path", ""))):
+                continue
+            pic = Image.open(im["path"]).convert("RGBA")
+            bb = pic.getchannel("A").point(lambda a: 255 if a > 8 else 0).getbbox()
+            pics.setdefault(low.index(wd), []).append((pic.crop(bb) if bb else pic, int(im.get("size", 260))))
+
+        def sized(pic, n):
+            k = n / max(pic.size)
+            return np.asarray(pic.resize((max(1, round(pic.width * k)), max(1, round(pic.height * k))),
+                                         Image.LANCZOS), np.float32)
+
+        tokens = []                                   # (word index, None, None) or (its word's, picture, source)
+        for i in range(len(words)):
+            tokens += [(i, None, None)] + [(i, sized(pc, n), (pc, n)) for pc, n in pics.get(i, [])]
+
+        def width(tk):
+            return (tk[1] if tk[1] is not None else masks[tk[0]][0]).shape[1]
+
+        def gap(a, b):
+            return 26 if a[1] is not None or b[1] is not None else 18
+
+        maxw = 900
+        # lines: greedy up to maxw, key words on a line of their own (side by side if they fit); a
+        # picture sits beside its word, or starts the next line when there's no room for it
+        lines, cur, cw, alone = [], [], 0, set()
+        for tk in tokens:
+            w, g = width(tk), (gap(cur[-1], tk) if cur else 0)
+            if cur and tk[1] is not None and cw + g + w > maxw:
+                # no room beside its word: a line of its own, a little bigger and centred
+                pc, n = tk[2]
+                lines += [cur, [(tk[0], sized(pc, n * self.PIC_BIG), None)]]
+                alone.add(len(lines) - 1)
+                cur, cw = [], 0
+                continue
+            if cur and (cw + g + w > maxw or (tk[0] in acc) != (cur[-1][0] in acc)):
+                lines.append(cur)
+                cur, cw, g = [], 0, 0
+            cur.append(tk)
+            cw += g + w
+        if cur:
+            lines.append(cur)
+
+        self.items = []
+        made, placed = [], []                         # words (i, mask, x, y), pictures (i, pic, x, y)
+        indents = [0, 64, 18, 80]
+        y, right, tl = 0.0, 0, 0
+        for li, ln in enumerate(lines):
+            if li in alone:
+                i, pc, _ = ln[0]
+                placed.append((i, pc, None, y))       # x: centred on the frame, once the block's place is known
+                y += pc.shape[0] + 14
+                continue
+            x, xs = indents[tl % len(indents)], []
+            tl += 1
+            for k, tk in enumerate(ln):
+                x += gap(ln[k - 1], tk) if k else 0
+                xs.append(x)
+                x += width(tk)
+            right = max(right, x)
+            wds = [(tk[0], *masks[tk[0]], x0) for tk, x0 in zip(ln, xs) if tk[1] is None]
+            base = max((b for _, _, b, _ in wds), default=0.0)
+            depth = max((m.shape[0] - b for _, m, b, _ in wds), default=0.0)
+            mids = {i: base - b + m.shape[0] / 2 for i, m, b, _ in wds}
+            # a picture centres on its word, else on the line's words, else hangs from the line's top
+            ps = []
+            for tk, x0 in zip(ln, xs):
+                if tk[1] is not None:
+                    ph = tk[1].shape[0]
+                    c = mids.get(tk[0], (base + depth) / 2 if wds else ph / 2)
+                    ps.append((tk[0], tk[1], x0, c - ph / 2))
+            top = min([0.0] + [py for *_, py in ps])
+            bot = max([base + depth] + [py + pc.shape[0] for _, pc, _, py in ps])
+            for i, m, b, x0 in wds:
+                made.append((i, m, x0, y - top + base - b))
+            for i, pc, x0, py in ps:
+                placed.append((i, pc, x0, y - top + py))
+            y += bot - top + 14                       # a little air between lines
+        ox = (W - right) / 2 - 30
+        oy = CENTER_Y - y / 2 - 40
+
+        def when(i):
+            return times[i] if i < len(times) else (times[-1] if times else 0.0)
+
+        def hits(i):
+            return sorted({when(i), *(restrikes or [])}) if i == 0 and restrikes else [when(i)]
+
+        for i, m, x0, y0 in made:
+            if i in acc:            # ...in its own colour, boiling harder: several wobbly drawings
+                sz = size(i)
+                amp, rough = 0.05 * sz, 0.012 * sz
+                p = int(math.ceil(amp + rough)) + 2
+                mp = np.pad(m, p)
+                sd = 401 + 50 * keyed.index(i)        # each key word wobbles its own way
+                ks = [M.ink_mask(np.clip(B.warp(B.warp(mp, sd + d, amp, int(0.22 * sz)), sd + 100 + d, rough,
+                                                    max(3, int(0.045 * sz))), 0, 1),
+                                 tuple(accent_color) if accent_color else S.ACCENT_COLOR)
+                      for d in range(self.ACCENT_DRAWINGS)]
+                self.items.append((ks, ox + x0 - p, oy + y0 - p, hits(i), mp.shape, self.ACCENT_FPS))
+            else:
+                self.items.append(([M.ink_mask(m, S.PINK)], ox + x0, oy + y0, hits(i), m.shape, 0))
+        self.flower = None
+        if acc:                       # the sakura beside the last key word
+            for i, m, x0, y0 in made:
+                if i == keyed[-1]:
+                    self.flower = (ox + x0 + m.shape[1] + 58, oy + y0 + 30, when(i) + 0.1)
+            self.sakura = Sakura()
+        # the pictures pop in as their word is sung
+        self.pics = [(pc, W / 2 if x0 is None else ox + x0 + pc.shape[1] / 2, oy + y0 + pc.shape[0] / 2, when(i))
+                     for i, pc, x0, y0 in placed]
+
+    def draw(self, t: float, arr: np.ndarray) -> np.ndarray:
+        for Ks, x, y, hs, shp, bfps in self.items:
+            if t < hs[0]:
+                continue
+            tw = max(h for h in hs if h <= t)      # the latest cut-in: a stuttered word glitches on every hit
+            K = Ks[int(t * bfps) % len(Ks)] if bfps else Ks[0]
+            k = int((t - tw) * self.fps)
+            split = [10, 5, 2][k] if k < 3 else 0
+            M.lay(arr, M.rgb_split(K, split) if split else K, x - split, y)
+        for pic, cx, cy, tp in self.pics:
+            if t < tp:
+                continue
+            g = M.quint_out((t - tp) / 0.18)           # pops in on the word
+            sc = 0.55 + 0.45 * g
+            h, w = pic.shape[:2]
+            im = Image.fromarray(pic.astype(np.uint8), "RGBA").resize((max(1, int(w * sc)), max(1, int(h * sc))),
+                                                                     Image.BILINEAR)
+            a = np.asarray(im, np.float32)
+            x0, y0 = int(round(cx - a.shape[1] / 2)), int(round(cy - a.shape[0] / 2))
+            xa, ya = max(0, x0), max(0, y0)
+            xb, yb = min(arr.shape[1], x0 + a.shape[1]), min(arr.shape[0], y0 + a.shape[0])
+            if xb > xa and yb > ya:
+                sub = a[ya - y0:yb - y0, xa - x0:xb - x0]
+                al = sub[..., 3:] / 255 * min(1.0, g * 1.6)
+                reg = arr[ya:yb, xa:xb].astype(np.float32)
+                arr[ya:yb, xa:xb] = (reg + (sub[..., :3] - reg) * al + 0.5).astype(np.uint8)
+        if self.flower and t >= self.flower[2]:
+            fx, fy, tf = self.flower
+            g = M.quint_out((t - tf) / 0.25)
+            K = self.sakura.ink(104 * max(0.05, g), SAKURA_SPIN * t)
+            n = K.shape[0]
+            M.lay(arr, K, fx - n / 2, fy - n / 2)
+        left = self.dur - t
+        if left < 3.0 / self.fps:
+            arr = M.glitch(arr, 0.4 + 0.3 * (3 - left * self.fps), seed=int(t * 1000))
+        return arr
+
+
+# --------------------------------------------------------------------------
+# base scene
+# --------------------------------------------------------------------------
+class SceneView:
+    """A scene's own clock: `lead` seconds of blank + silence (or the hook), then the content.
+    Content time 0 is the first frame AND the first sample of its audio; the fade-out ramps
+    picture and sound with the same curve."""
+
+    def __init__(self, ctx, spec, index):
+        self.ctx, self.spec, self.index = ctx, spec, index
+        self.proj: Project = ctx.proj
+        plan = ctx.plan
+        self.fade_out = float(spec.get("fade_out", plan.get("fade", 0.3)))
+        self.fade_in = float(spec.get("fade_in", plan.get("fade_in", 0.05)))
+        enter = spec.get("enter", "build")
+        self.enter = {"pop": "build", "rise": "build"}.get(enter, enter)      # build | drop | cut
+        self.intro_text = spec.get("intro_text") if index == 0 else None
+        self.word_times: list[float] = []
+        self.stutter_hits: list[float] = []              # when the voice's stutter re-hits the first word
+        self.hook = None
+        self.lead = 0.0 if index == 0 else float(spec.get("gap", plan.get("gap", 0.4)))
+        self.content_dur = 0.0
+        self.audio = None
+        self.font_path = plan.get("font")
+        self.fps = int(plan.get("fps", 60))
+        self.bar_sec = self.proj.bars_to_sec(1)
+        self.step = self.bar_sec / 16                    # 16th note
+        self.elements: list[El] = []
+
+    @property
+    def duration(self) -> float:
+        return self.lead + self.content_dur
+
+    def t(self, k: float) -> float:
+        """k sixteenth notes into the scene (0 when the scene drops in whole)."""
+        return 0.0 if self.enter in ("drop", "cut") else k * self.step
+
+    def side(self, s: str) -> str:
+        return "none" if self.enter in ("drop", "cut") else s
+
+    def build(self):
+        pass
+
+    def prepare(self):
+        """Called once the audio and timing are known (render.build_scenes)."""
+        if self.intro_text:
+            self.hook = Hook(self.intro_text, self.word_times, self.lead, self.fps, self.font_path,
+                             self.spec.get("hook_font"), self.spec.get("hook_color"),
+                             self.spec.get("hook_accent"), self.spec.get("hook_images"),
+                             restrikes=self.stutter_hits)
+        self.build()
+
+    def alpha(self, ct: float) -> float:
+        """picture (and sound) level from the fade-out; same formula the audio envelope uses"""
+        if self.fade_out <= 0:
+            return 1.0
+        return float(np.clip((self.content_dur - ct) / self.fade_out, 0.0, 1.0))
+
+    def render(self, lt: float) -> np.ndarray:
+        if lt < self.lead:
+            if self.hook is not None:
+                return self.hook.draw(lt, self.ctx.bg.copy())
+            return self.ctx.bg
+        ct = lt - self.lead
+        op = self.alpha(ct)
+        arr = self.ctx.bg.copy()
+        for e in self.elements:
+            e.draw(ct, arr, op)
+        if self.enter == "drop":
+            arr = self.drop_fx(ct, arr)
+        return arr
+
+    def drop_fx(self, ct: float, arr: np.ndarray) -> np.ndarray:
+        """Zoom punch + shake on the drop, a few frames of glitch, then a small bump every bar."""
+        f = int(ct * self.fps)
+        if f < 3:
+            arr = M.glitch(arr, [0.9, 0.55, 0.25][f], seed=991 + f)
+        if ct < 0.4:
+            d = 1 - M.expo_out(ct / 0.4)
+            rng = np.random.default_rng(f + 5)
+            return M.punch(arr, 1 + 0.075 * d, *(rng.normal(0, 9 * d, 2)))
+        tb = ct % self.bar_sec
+        if tb < 0.25:
+            return M.punch(arr, 1 + 0.014 * math.exp(-tb / 0.07))
+        return arr
+
+
+# --------------------------------------------------------------------------
+# playlist: one strip per track
+# --------------------------------------------------------------------------
+class Row(El):
+    def __init__(self, view, strip_K, y, t0, side):
+        self.v, self.K, self.y, self.t0, self.side = view, strip_K, y, t0, side
+
+    def draw(self, ct, arr, op):
+        if ct < self.t0:
+            return
+        sx = self.v.scroll(ct)
+        K = self.K[:, sx:sx + BW]
+        x, blur = slide_x(ct, self.t0, BX0, BW, self.side, self.v.fps)
+        M.lay(arr, K, x, self.y, op, blur)
+
+
+class Playhead(El):
+    def __init__(self, x, y0, y1, t0):
+        self.x, self.y0, self.y1, self.t0 = x, y0, y1, t0
+        self.K = np.empty((y1 - y0, 2, 3), F32)
+        self.K[:] = DEEP_K
+
+    def draw(self, ct, arr, op):
+        if ct >= self.t0:
+            M.lay(arr, self.K, self.x, self.y0, op * 0.85)
+
+
+class PlaylistView(SceneView):
+    def __init__(self, ctx, spec, index):
+        super().__init__(ctx, spec, index)
+        p = self.proj
+        tr = spec.get("tracks", "all")
+        if tr == "all" or not tr:
+            used = p.used_tracks()
+            self.tracks = sorted(used) if used else [0]
+        else:
+            self.tracks = list(tr)
+        self.vis_bars = float(spec.get("visible_bars", 3))
+        self.ppb = BW / self.vis_bars
+        self.ph_frac = float(spec.get("playhead", 0.33))
+        self.start_bar = float(spec.get("start_bar", 0))
+        self.bars = float(spec["bars"])
+        self.b0 = math.floor(self.start_bar - self.vis_bars)
+        self.b1 = math.ceil(self.start_bar + self.bars + self.vis_bars)
+        n = len(self.tracks)
+        self.gap = 10 if n <= 12 else 9
+        self.rh = int(np.clip((560 - (n - 1) * self.gap) / max(n, 1), 12, 36))
+        self.block_h = n * self.rh + (n - 1) * self.gap
+        self.top = int(CENTER_Y - self.block_h / 2)
+        self.strips = [self._strip(t) for t in self.tracks]
+
+    def scroll(self, ct: float) -> int:
+        cur = self.start_bar + ct / self.bar_sec
+        left = cur - self.ph_frac * self.vis_bars
+        sx = int(round((left - self.b0) * self.ppb))
+        return max(0, min(self.strips[0].shape[1] - BW, sx))
+
+    def _bx(self, bar: float) -> float:
+        return (bar - self.b0) * self.ppb
+
+    def _strip(self, track: int) -> np.ndarray:
+        p = self.proj
+        tpb = p.ticks_per_bar
+        sw = int(math.ceil((self.b1 - self.b0) * self.ppb)) + 2
+        K = np.zeros((self.rh, sw, 3), F32)
+        for clip in p.clips:
+            if clip.track != track:
+                continue
+            cb0, cb1 = clip.pos / tpb, (clip.pos + clip.length) / tpb
+            if cb1 < self.b0 or cb0 > self.b1:
+                continue
+            x0, x1 = int(round(self._bx(cb0))) + 2, int(round(self._bx(cb1))) - 2
+            if x1 - x0 < 3:
+                continue
+            body = np.ones((self.rh, x1 - x0), F32)
+            if clip.kind == "pattern":
+                self._pattern(body, clip)
+            else:
+                self._audio(body, clip)
+            a, b = max(0, x0), min(sw, x1)
+            K[:, a:b] = body[:, a - x0:b - x0, None] * PINK_K
+        return K
+
+    def _pattern(self, body, clip):
+        """notes cut out of the clip in white"""
+        p = self.proj
+        pat = p.patterns.get(clip.ref)
+        if not pat or not pat.notes:
+            return
+        tpb = p.ticks_per_bar
+        bh = body.shape[0]
+        lo = min(n.key for n in pat.notes)
+        hi = max(n.key for n in pat.notes)
+        span = hi - lo
+        th = 2 if bh < 24 else 3
+        loop = pat.length_ticks()
+        loop = int(math.ceil(loop / tpb) * tpb) if loop else clip.length
+        off = 0 if math.isnan(clip.start_off) or clip.start_off < 0 else clip.start_off
+        ppt = self.ppb / tpb
+        rep = 0
+        while rep * loop < clip.length + off and loop > 0:
+            for n in pat.notes:
+                t = n.pos + rep * loop - off
+                if t < 0 or t >= clip.length:
+                    continue
+                y = int(4 + (hi - n.key) / span * (bh - 8 - th)) if span else int(bh / 2 - 1)
+                x = int(t * ppt)
+                x2 = int(min(clip.length, t + max(n.length, tpb // 32)) * ppt)
+                body[y:y + th, max(0, x):max(x + 3, x2 - 1)] = 0
+            rep += 1
+
+    def _audio(self, body, clip):
+        a = self.ctx.sample_for(clip.ref)
+        if a is None:
+            return
+        p = self.proj
+        start = 0.0 if math.isnan(clip.start_off) or clip.start_off <= 0 else clip.start_off / 1000
+        dur = p.ticks_to_sec(clip.length)
+        seg = a[int(start * SR):int((start + dur) * SR)]
+        cw = body.shape[1]
+        ncols = min(cw, int(round(len(seg) / SR / dur * cw))) if dur > 0 else 0
+        if ncols <= 0:
+            return
+        pk, rms = wave_cov(seg, ncols, body.shape[0] - 4, gain=0.9)
+        body[2:-2, :ncols] *= 1 - np.maximum(pk * 0.55, rms)
+
+    def build(self):
+        n = len(self.tracks)
+        k = 1.0 if n <= 10 else 0.5
+        self.elements = []
+        for i, strip in enumerate(self.strips):
+            y = self.top + i * (self.rh + self.gap)
+            self.elements.append(Row(self, strip, y, self.t(i * k), self.side("right")))
+        t_end = self.t((n - 1) * k) + SLIDE * 0.6
+        self.elements.append(Playhead(BX0 + int(self.ph_frac * BW), self.top - 10,
+                                      self.top + self.block_h + 10, 0 if self.enter == "drop" else t_end))
+        self.elements += title_layout(self.spec, self.top, self.top + self.block_h, self.t(2), self.font_path)
+        if self.spec.get("flower"):
+            lift = float(self.spec.get("title_gap", 26)) - 26              # stays level with the title
+            self.elements.append(Flower(BX1 - 34, self.top - 62 - lift, 92, self.t(4), self.fps, self.side("right")))
+        if self.spec.get("visualizer") and self.audio is not None:
+            an = Analysis(self.audio, self.fps)
+            s = 104
+            yc = int(self.top + self.block_h / 2 - s / 2)
+            self.elements.append(BarTile(an, BX0 - 40 - s, yc, s, self.t(3), self.fps, self.side("left")))
+            self.elements.append(ScopeTile(an, BX1 + 40, yc, s, self.t(5), self.fps, self.side("right")))
+
+
+# --------------------------------------------------------------------------
+# piano roll: notes + a tiny gray keyboard
+# --------------------------------------------------------------------------
+class Notes(El):
+    def __init__(self, view, roll, t0, side):
+        self.v, self.r, self.t0, self.side = view, roll, t0, side
+
+    def draw(self, ct, arr, op):
+        if ct < self.t0:
+            return
+        v, r = self.v, self.r
+        sx = v.scroll(ct)
+        K = r.K[:, sx:sx + v.nw].copy()
+        tick = (v.start_bar + ct / v.bar_sec) * v.proj.ticks_per_bar
+        for s, ln, key, x0, y0, w0 in r.boxes:
+            if s <= tick < s + ln:
+                a, b = max(0, x0 - sx), min(v.nw, x0 - sx + w0)
+                if b > a:
+                    K[y0:y0 + r.row - 2, a:b] = DEEP_K
+        x, blur = slide_x(ct, self.t0, v.nx, v.nw, self.side, v.fps)
+        M.lay(arr, K, x, r.top, op, blur)
+
+
+class Keys(El):
+    def __init__(self, view, roll, t0, side):
+        self.v, self.r, self.t0, self.side = view, roll, t0, side
+        self._cache = {}
+
+    def draw(self, ct, arr, op):
+        if ct < self.t0:
+            return
+        v, r = self.v, self.r
+        tick = (v.start_bar + ct / v.bar_sec) * v.proj.ticks_per_bar
+        active = frozenset(k for s, ln, k in r.notes if s <= tick < s + ln)
+        if active not in self._cache:
+            self._cache[active] = r.keyboard(active)
+        x, blur = slide_x(ct, self.t0, BX0, v.kw, self.side, v.fps)
+        M.lay(arr, self._cache[active], x, r.top, op, blur)
+
+
+ROLL_H = 600             # px a piano roll may take
+ROLLS_H = 780            # ...and several stacked, all lanes together (each still gets room for its notes)
+ROLL_GAP = 46            # px between the lanes
+
+
+class Roll:
+    """one pattern's lane in a piano roll scene: its notes where the playlist plays them over the
+    scene's bars (or looped from the scene's start if it isn't in the playlist), its own keyboard
+    range, its place on the page"""
+
+    def __init__(self, view, pat, chans, budget: float, min_row: int):
+        p = view.proj
+        tpb = p.ticks_per_bar
+        self.v, self.pat = view, pat
+        notes = []
+        clips = [c for c in p.clips if c.kind == "pattern" and c.ref == pat.id and not c.muted]
+        loop = pat.length_ticks()
+        loop = int(math.ceil(loop / tpb) * tpb) if loop else tpb * 4
+        if not clips:
+            clips = [type("C", (), {"pos": int(view.start_bar * tpb), "length": int(view.bars * tpb + loop),
+                                    "start_off": math.nan})()]
+        for c in clips:
+            if (c.pos + c.length) / tpb < view.b0 or c.pos / tpb > view.b1:
+                continue
+            off = 0 if math.isnan(c.start_off) or c.start_off < 0 else c.start_off
+            rep = 0
+            while rep * loop < c.length + off:
+                for n in pat.notes:
+                    if n.channel not in chans:
+                        continue
+                    t = n.pos + rep * loop - off
+                    if 0 <= t < c.length:
+                        notes.append((c.pos + t, max(n.length, tpb // 16), n.key))
+                rep += 1
+        self.notes = notes
+        keys = [n.key for n in pat.notes if n.channel in chans] or [60]
+        lo, hi = min(keys) - 3, max(keys) + 3
+        while hi - lo < 24:
+            lo -= 1
+            hi += 1
+        self.lo, self.hi = lo, hi
+        nk = hi - lo + 1
+        self.row = int(np.clip(budget / nk, min_row, 18))
+        self.h = self.row * nk
+        self.top = 0
+        self._render()
+
+    def _ky(self, key):
+        return (self.hi - key) * self.row
+
+    def _render(self):
+        v = self.v
+        tpb = v.proj.ticks_per_bar
+        sw = int(math.ceil((v.b1 - v.b0) * v.ppb)) + 2
+        K = np.zeros((self.h, sw, 3), F32)
+        self.boxes = []
+        for start, length, key in self.notes:
+            x0 = int(round(v._bx(start / tpb))) + 1
+            x1 = int(round(v._bx((start + length) / tpb))) - 1
+            if x1 < 0 or x0 > sw:
+                continue
+            y = self._ky(key) + 1
+            w0 = max(3, x1 - x0)
+            K[y:y + self.row - 2, max(0, x0):min(sw, x0 + w0)] = PINK_K
+            self.boxes.append((start, length, key, x0, y, w0))
+        self.K = K
+
+    def keyboard(self, active):
+        kw = self.v.kw
+        K = np.empty((self.h, kw, 3), F32)
+        kw_ink, kb_ink, pk = M.ink(S.KEY_WHITE), M.ink(S.KEY_BLACK), PINK_K
+        K[:] = kw_ink
+        bx = int(kw * 0.6)
+        for key in range(self.lo, self.hi + 1):
+            y = self._ky(key)
+            if not S.is_black(key) and key in active:
+                K[y:y + self.row] = pk
+            if key % 12 in (5, 0):                                   # E|F and B|C meet flat
+                K[y + self.row - 1:y + self.row] = 0
+        for key in range(self.lo, self.hi + 1):
+            if S.is_black(key):
+                y = self._ky(key)
+                K[y + self.row // 2:y + self.row // 2 + 1, bx:] = 0      # white-key seam behind it
+                K[y + 1:y + self.row - 1, :bx] = pk if key in active else kb_ink
+        return K
+
+
+def scene_patterns(spec: dict) -> list[int]:
+    """the patterns a piano roll scene shows: "patterns": [ids] (stacked, top to bottom), or the one
+    "pattern" """
+    ids = spec.get("patterns")
+    if isinstance(ids, list) and ids:
+        return [int(i) for i in ids]
+    return [int(spec["pattern"])]
+
+
+class PianoRollView(SceneView):
+    """FL's piano roll: one pattern, or several stacked (each its own lane and keyboard), scrolling
+    together under one title. "channels" picks which sounds' notes show (all of each pattern's by
+    default)."""
+
+    def __init__(self, ctx, spec, index):
+        super().__init__(ctx, spec, index)
+        p = self.proj
+        pats = [p.patterns[i] for i in scene_patterns(spec) if i in p.patterns]
+        if not pats:
+            raise ValueError(f"scene {index + 1}: pattern {scene_patterns(spec)} isn't in the project")
+        want = set(spec.get("channels") or [])
+        self.start_bar = float(spec.get("start_bar", 0))
+        self.bars = float(spec["bars"])
+        self.vis_bars = float(spec.get("visible_bars", 2))
+        self.ph_frac = float(spec.get("playhead", 0.3))
+        self.kw = 44
+        self.nx = BX0 + self.kw + 10
+        self.nw = BX1 - self.nx
+        self.ppb = self.nw / self.vis_bars
+        self.b0 = math.floor(self.start_bar - self.vis_bars)
+        self.b1 = math.ceil(self.start_bar + self.bars + self.vis_bars)
+        n = len(pats)
+        budget = ROLL_H if n == 1 else (ROLLS_H - ROLL_GAP * (n - 1)) / n
+        self.rolls = []
+        for pat in pats:
+            chans = (want & pat.channels()) or pat.channels()
+            self.rolls.append(Roll(self, pat, chans, budget, 9 if n == 1 else 6))
+        self.h = sum(r.h for r in self.rolls) + ROLL_GAP * (n - 1)
+        self.top = int(CENTER_Y - self.h / 2)
+        y = self.top
+        for r in self.rolls:
+            r.top = y
+            y += r.h + ROLL_GAP
+        self.pat = pats[0]
+
+    def _bx(self, bar):
+        return (bar - self.b0) * self.ppb
+
+    def scroll(self, ct):
+        cur = self.start_bar + ct / self.bar_sec
+        left = cur - self.ph_frac * self.vis_bars
+        sx = int(round((left - self.b0) * self.ppb))
+        return max(0, min(self.rolls[0].K.shape[1] - self.nw, sx))
+
+    def build(self):
+        n = len(self.rolls)
+        px = self.nx + int(self.ph_frac * self.nw)
+        self.elements = []
+        for i, r in enumerate(self.rolls):            # each lane slides in a sixteenth after the one above
+            self.elements += [Notes(self, r, self.t(i), self.side("right")),
+                              Keys(self, r, self.t(1 + i), self.side("left"))]
+        self.elements += [Playhead(px, r.top - 10, r.top + r.h + 10, self.t(2 + n)) for r in self.rolls]
+        self.elements += title_layout(self.spec, self.top, self.top + self.h, self.t(1 + n), self.font_path)
+
+
+# --------------------------------------------------------------------------
+# sample view: the whole loop + a close-up that scrolls
+# --------------------------------------------------------------------------
+class WaveStrip(El):
+    def __init__(self, view, kind, y, h, t0, side):
+        self.v, self.kind, self.y, self.h, self.t0, self.side = view, kind, y, h, t0, side
+
+    def draw(self, ct, arr, op):
+        if ct < self.t0:
+            return
+        v = self.v
+        frac = min(1.0, ct / max(v.content_dur, 1e-3))
+        if self.kind == "all":
+            px = int(frac * BW)
+            K = v.unplayed.copy()
+            K[:, :px] = v.played[:, :px]
+            K[:, px:px + 3] = 0
+        else:
+            c = int(frac * v.zoom.shape[1])
+            sx = c - BW // 2
+            K = np.zeros((self.h, BW, 3), F32)
+            a, b = max(0, sx), min(v.zoom.shape[1], sx + BW)
+            if b > a:
+                K[:, a - sx:b - sx] = v.zoom[:, a:b]
+            K[:, BW // 2:BW // 2 + 3] = 0
+        x, blur = slide_x(ct, self.t0, BX0, BW, self.side, v.fps)
+        M.lay(arr, K, x, self.y, op, blur)
+
+
+class WaveformView(SceneView):
+    def __init__(self, ctx, spec, index, display_audio: np.ndarray):
+        super().__init__(ctx, spec, index)
+        self.ha, self.hz, self.g = 132, 78, 14
+        self.h = self.ha + self.g + self.hz
+        self.top = int(CENTER_Y - self.h / 2)
+        a = display_audio
+        pk, rms = wave_cov(a, BW, self.ha)
+        bars = float(spec["bars"])
+        grid = np.zeros(BW, F32)
+        for beat in range(1, int(bars * 4)):
+            grid[int(beat / (bars * 4) * BW)] = 0.10 if beat % 4 else 0.22
+        cut = np.maximum(pk * 0.5, rms)
+        self.played = (1 - np.maximum(cut, grid[None])[..., None]) * PINK_K
+        self.unplayed = (1 - np.maximum(cut * 0.45, grid[None])[..., None]) * PINK_K
+        secs = len(a) / SR
+        zw = int(max(BW * 2, secs / max(self.bar_sec / 2, 1e-3) * BW))
+        zpk, zrms = wave_cov(a, zw, self.hz, gain=0.9)
+        self.zoom = (1 - np.maximum(zpk * 0.5, zrms)[..., None]) * PINK_K
+
+    def build(self):
+        self.elements = [WaveStrip(self, "all", self.top, self.ha, self.t(0), self.side("right")),
+                         WaveStrip(self, "zoom", self.top + self.ha + self.g, self.hz, self.t(2),
+                                   self.side("right"))]
+        self.elements += title_layout(self.spec, self.top, self.top + self.h, self.t(3), self.font_path)

@@ -1,0 +1,243 @@
+{
+  "fade" : 0.3,
+  "fade_in" : 0.05,
+  "fps" : 60,
+  "gap" : 0.4,
+  "height" : 1920,
+  "missing_samples" : [
+
+  ],
+  "project" : "/Users/zishine/prod/wip/glacier/glacier.flp",
+  "scenes" : [
+    {
+      "audio" : "mix",
+      "bars" : 10,
+      "drop_fx" : [
+        22
+      ],
+      "drop_fx_bar" : 16,
+      "drop_gap" : 0.634,
+      "enter" : "drop",
+      "fade_out" : 1.35,
+      "flower" : true,
+      "hook_accent" : "slayr",
+      "hook_color" : [
+        254,
+        46,
+        79
+      ],
+      "hook_images" : [
+        {
+          "path" : "/Users/zishine/VSCODE/videoplugin/examples/slayr.png",
+          "size" : 260,
+          "word" : "slayr"
+        }
+      ],
+      "intro_text" : "here's how to make crazy beats for slayr",
+      "intro_voice" : "/Users/zishine/Downloads/teto-2026-12-01-04-44-Here's-how-to-make-[emphasis]-CRAZY-beats-for-sl.mp3",
+      "kind" : "playlist",
+      "playhead" : 0.03,
+      "pre_curve" : 1.2,
+      "pre_roll" : 3.137,
+      "shot_bars" : 2,
+      "start_bar" : 2,
+      "style" : "cam",
+      "subtitle" : "@yearofziova",
+      "title" : "beat preview",
+      "title_gap" : 64,
+      "tracks" : "all",
+      "visualizer" : true,
+      "voice_crush" : 0.23,
+      "voice_db" : -6,
+      "voice_eq" : [
+        {
+          "hz" : 69,
+          "q" : 0.3,
+          "type" : "lowcut"
+        },
+        {
+          "db" : -14.5,
+          "hz" : 160,
+          "q" : 0.707,
+          "type" : "lowshelf"
+        },
+        {
+          "db" : -14.2,
+          "hz" : 205,
+          "q" : 18,
+          "type" : "bell"
+        },
+        {
+          "db" : -14.2,
+          "hz" : 725,
+          "q" : 1,
+          "type" : "bell"
+        },
+        {
+          "db" : 0,
+          "hz" : 2500,
+          "q" : 1,
+          "type" : "bell"
+        },
+        {
+          "db" : 0,
+          "hz" : 7000,
+          "q" : 0.19,
+          "type" : "highshelf"
+        },
+        {
+          "hz" : 16000,
+          "on" : false,
+          "q" : 0.707,
+          "type" : "highcut"
+        }
+      ],
+      "voice_pitch" : 0.9,
+      "voice_stutter_beats" : 0.463
+    },
+    {
+      "audio" : [
+        20
+      ],
+      "bars" : 4,
+      "channel" : 20,
+      "kind" : "waveform",
+      "label" : "mel",
+      "skip" : true,
+      "start_bar" : 0,
+      "subtitle" : "",
+      "title" : "the loop"
+    },
+    {
+      "audio" : [
+        0
+      ],
+      "bars" : 4,
+      "channels" : [
+        0
+      ],
+      "kind" : "pianoroll",
+      "master" : true,
+      "pattern" : 1,
+      "start_bar" : 0,
+      "subtitle" : "",
+      "title" : "serum 2 chords"
+    },
+    {
+      "audio" : [
+        1
+      ],
+      "bars" : 4,
+      "channels" : [
+        1
+      ],
+      "kind" : "pianoroll",
+      "pattern" : 2,
+      "start_bar" : 0,
+      "subtitle" : "",
+      "title" : "serum 2 main mel"
+    },
+    {
+      "audio" : [
+        2
+      ],
+      "bars" : 4,
+      "channels" : [
+        2
+      ],
+      "kind" : "pianoroll",
+      "pattern" : 3,
+      "start_bar" : 8,
+      "subtitle" : "",
+      "title" : "serum 2 lead"
+    },
+    {
+      "audio" : [
+        3
+      ],
+      "bars" : 4,
+      "channels" : [
+        3
+      ],
+      "kind" : "pianoroll",
+      "pattern" : 4,
+      "start_bar" : 0,
+      "subtitle" : "",
+      "title" : "serum 2 arp w/ shaperbox"
+    },
+    {
+      "audio" : [
+        4
+      ],
+      "bars" : 4,
+      "channels" : [
+        4
+      ],
+      "kind" : "pianoroll",
+      "pattern" : 5,
+      "start_bar" : 0,
+      "subtitle" : "",
+      "title" : "serum 2 keys"
+    },
+    {
+      "audio" : [
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        17,
+        18,
+        19,
+        21,
+        22
+      ],
+      "bars" : 4,
+      "flower" : false,
+      "kind" : "playlist",
+      "ring_out" : [
+        19,
+        21,
+        22
+      ],
+      "start_bar" : 12,
+      "subtitle" : "",
+      "title" : "hard hitting drums ",
+      "tracks" : [
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        18,
+        19,
+        20,
+        21,
+        22
+      ],
+      "visualizer" : false
+    },
+    {
+      "audio" : "mix",
+      "bars" : 24,
+      "enter" : "drop",
+      "fade_out" : 2.5,
+      "flower" : true,
+      "kind" : "playlist",
+      "playhead" : 0.036641650633770936,
+      "seamless" : true,
+      "start_bar" : 8,
+      "style" : "cam",
+      "subtitle" : "@yearofziova",
+      "title" : "final beat!",
+      "title_gap" : 64,
+      "tracks" : "all",
+      "visualizer" : true
+    }
+  ],
+  "width" : 1080
+}

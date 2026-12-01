@@ -1,0 +1,566 @@
+import AppKit
+import AVFoundation
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// one of fltut/overlays.py's presets, and where it starts out (keep in step with PRESETS there)
+struct OverlayPreset: Identifiable {
+    let name: String
+    let label: String
+    let symbol: String
+    var w: Double
+    var x: Double
+    var y: Double
+    /// height / width
+    var aspect: Double
+    var blend = "normal"
+    var enter = "pop"
+    var feather = 0.0
+    var clip = false
+    /// made of many little things placed at random: "Shuffle" places them again
+    var particles = false
+    var id: String { name }
+
+    static let all: [OverlayPreset] = [
+        .init(name: "sakura", label: "Sakura", symbol: "camera.macro", w: 0.3, x: 0.8, y: 0.14, aspect: 1),
+        .init(name: "petals", label: "Falling petals", symbol: "leaf", w: 1, x: 0.5, y: 0.5, aspect: 16 / 9, enter: "fade", particles: true),
+        .init(name: "sparkles", label: "Sparkles", symbol: "sparkles", w: 0.5, x: 0.5, y: 0.3, aspect: 1, particles: true),
+        .init(name: "hearts", label: "Hearts", symbol: "heart.fill", w: 0.28, x: 0.78, y: 0.7, aspect: 1.5, particles: true),
+        .init(name: "notes", label: "Music notes", symbol: "music.note", w: 0.28, x: 0.22, y: 0.7, aspect: 1.5, particles: true),
+        .init(name: "confetti", label: "Confetti", symbol: "party.popper", w: 1, x: 0.5, y: 0.5, aspect: 16 / 9, enter: "fade", particles: true),
+        .init(name: "circle", label: "Circle it", symbol: "circle", w: 0.55, x: 0.5, y: 0.45, aspect: 0.62, enter: "fade"),
+        .init(name: "arrow", label: "Arrow", symbol: "arrow.up.right", w: 0.34, x: 0.3, y: 0.62, aspect: 0.5, enter: "fade"),
+        .init(name: "underline", label: "Underline", symbol: "underline", w: 0.55, x: 0.5, y: 0.56, aspect: 0.2, enter: "fade"),
+        .init(name: "burst", label: "Burst", symbol: "rays", w: 0.5, x: 0.5, y: 0.45, aspect: 1, enter: "cut"),
+        .init(name: "vinyl", label: "Record", symbol: "record.circle", w: 0.26, x: 0.8, y: 0.84, aspect: 1),
+        .init(name: "blossoms", label: "Pink blossoms", symbol: "film", w: 1.2, x: 0.5, y: 0.13, aspect: 406.0 / 720,
+              blend: "multiply", enter: "fade", feather: 0.3, clip: true),
+        .init(name: "white_blossoms", label: "White blossoms", symbol: "film", w: 1.2, x: 0.5, y: 0.13, aspect: 406.0 / 720,
+              blend: "multiply", enter: "fade", feather: 0.3, clip: true),
+        .init(name: "sakura_clip", label: "Sakura branch", symbol: "film", w: 1.2, x: 0.5, y: 0.13, aspect: 406.0 / 720,
+              blend: "multiply", enter: "fade", feather: 0.3, clip: true),
+    ]
+
+    static func named(_ src: String) -> OverlayPreset? { all.first { $0.name == src } }
+
+    /// where your own file starts out
+    static let file = OverlayPreset(name: "", label: "", symbol: "photo", w: 0.5, x: 0.5, y: 0.5, aspect: 1)
+}
+
+extension Dictionary where Key == String, Value == JSON {
+    /// an overlay's preset (or the defaults for a file of your own)
+    var overlayBase: OverlayPreset { OverlayPreset.named(str("src") ?? "") ?? .file }
+
+    var overlayTitle: String {
+        let src = str("src") ?? ""
+        return OverlayPreset.named(src)?.label ?? (src as NSString).lastPathComponent
+    }
+}
+
+/// a scene's (or the hook's) overlays, read from and written to the plan
+struct OverlayList {
+    let d: Binding<Dict>
+    let key: String
+
+    var items: [Dict] {
+        d.wrappedValue[key]?.array?.compactMap { $0.object ?? $0.string.map { ["src": .string($0)] } } ?? []
+    }
+
+    func store(_ list: [Dict]) {
+        if list.isEmpty { d.wrappedValue.removeValue(forKey: key) } else { d.wrappedValue[key] = .array(list.map { .object($0) }) }
+    }
+
+    func update(_ i: Int, _ f: (inout Dict) -> Void) {
+        var list = items
+        guard list.indices.contains(i) else { return }
+        f(&list[i])
+        store(list)
+    }
+}
+
+func round4(_ v: Double) -> Double { (v * 10000).rounded() / 10000 }
+/// to a tenth of a percent: what dragging on the preview can place
+func round3(_ v: Double) -> Double { (v * 1000).rounded() / 1000 }
+
+// MARK: the tab
+
+/// GIFs, videos and the presets over a scene (or the hook): pick one to set where it goes and when;
+/// drag it about on the preview
+struct OverlaysSection: View {
+    @Environment(Studio.self) private var studio
+    let d: Binding<Dict>
+    /// "overlays", or "intro_overlays" on the hook
+    let key: String
+    /// what the preview calls it: "intro" or the scene's id
+    let target: String
+    var hook = false
+    private let stills = Stills.shared
+
+    var body: some View {
+        let list = OverlayList(d: d, key: key)
+        let items = list.items
+        EditorSection(title: "") {
+            if items.isEmpty {
+                Text(hook ? "GIFs, videos and drawn loops over the hook. Add one, then drag it about on the preview."
+                     : "GIFs, videos and drawn loops over this scene, like the sakura. Add one, then drag it about on the preview.")
+                    .font(Theme.font(12)).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.offset) { i, o in
+                    OverlayRow(list: list, i: i, o: o, target: target, hook: hook)
+                    Rectangle().fill(Theme.hair).frame(height: 1)
+                }
+            }
+            .animation(Motion.snappy, value: stills.picked[target])
+            AddOverlayMenu(empty: items.isEmpty) { add(list, $0) }
+                .padding(.top, items.isEmpty ? 0 : 4)
+        }
+    }
+
+    private func add(_ list: OverlayList, _ src: String) {
+        let base = OverlayPreset.named(src) ?? .file
+        var all = list.items
+        var o: Dict = ["src": .string(src), "x": .number(base.x), "y": .number(base.y), "w": .number(base.w)]
+        if OverlayPreset.named(src) == nil, let n = all.last?.num("x"), all.last?.overlayBase.name == "" {
+            o["x"] = .number(round4(min(0.8, n + 0.08)))           // (a second file doesn't land exactly on the first)
+        }
+        all.append(o)
+        list.store(all)
+        withAnimation(Motion.snappy) { stills.picked[target] = all.count - 1 }
+    }
+}
+
+/// "Add an overlay": the presets, the clips, and a file of your own
+struct AddOverlayMenu: View {
+    var empty: Bool
+    let add: (String) -> Void
+
+    var body: some View {
+        Menu {
+            Section("Drawn in the pink") {
+                ForEach(OverlayPreset.all.filter { !$0.clip }) { p in
+                    Button { add(p.name) } label: { Label(p.label, systemImage: p.symbol) }
+                }
+            }
+            Section("Clips") {
+                ForEach(OverlayPreset.all.filter(\.clip)) { p in
+                    Button { add(p.name) } label: { Label(p.label, systemImage: p.symbol) }
+                }
+            }
+            Divider()
+            Button { if let p = chooseOverlayFile() { add(p) } } label: {
+                Label("Your own GIF, video or picture…", systemImage: "folder")
+            }
+        } label: {
+            Label(empty ? "Add an overlay" : "Add another", systemImage: "plus")
+        }
+        .menuStyle(.borderlessButton).fixedSize().font(Theme.font(13))
+    }
+}
+
+func chooseOverlayFile() -> String? {
+    let p = NSOpenPanel()
+    var types: [UTType] = [.gif, .png, .jpeg, .webP, .image, .movie, .mpeg4Movie, .quickTimeMovie]
+    if let webm = UTType(filenameExtension: "webm") { types.append(webm) }
+    p.allowedContentTypes = types
+    p.message = "A GIF, a video (.mp4 .mov .webm) or a picture. A .webm or .mov keeps its see-through parts."
+    return p.runModal() == .OK ? p.url?.path : nil
+}
+
+/// one overlay: a line with its name and when it's up; picked, everything about it
+private struct OverlayRow: View {
+    @Environment(Studio.self) private var studio
+    let list: OverlayList
+    let i: Int
+    let o: Dict
+    let target: String
+    let hook: Bool
+    @State private var hover = false
+    private let stills = Stills.shared
+
+    var body: some View {
+        let picked = stills.picked[target] == i
+        let off = o.flag("off") == true
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                OverlayThumb(src: o.str("src") ?? "")
+                    .opacity(off ? 0.4 : 1)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(o.overlayTitle).font(Theme.font(13, .medium)).foregroundStyle(off ? Theme.faint : Theme.ink)
+                        .lineLimit(1).truncationMode(.middle)
+                    Text(caption).font(Theme.font(11)).foregroundStyle(Theme.faint).monospacedDigit()
+                }
+                Spacer(minLength: 8)
+                Button { list.update(i) { if off { $0.removeValue(forKey: "off") } else { $0["off"] = .bool(true) } } } label: {
+                    Image(systemName: off ? "eye.slash" : "eye").font(.system(size: 12))
+                }
+                .buttonStyle(.quiet).opacity(hover || off ? 1 : 0)
+                .help(off ? "Show it again" : "Leave it out of the video (it stays here)")
+                Button { remove() } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)) }
+                    .buttonStyle(.quiet).opacity(hover || picked ? 1 : 0)
+                    .help("Remove this overlay")
+            }
+            .padding(.vertical, 9).padding(.horizontal, 10)
+            .background { Rectangle().fill(picked ? Theme.field : hover ? Theme.rail : Color.white.opacity(0.001)) }
+            .overlay(alignment: .leading) { if picked { Rectangle().fill(Theme.pink).frame(width: 2) } }
+            .contentShape(Rectangle())
+            .onTapGesture { pick(!picked) }
+            .onHover { h in withAnimation(Motion.quick) { hover = h } }
+            if picked {
+                OverlayControls(list: list, i: i, o: o, target: target, hook: hook)
+                    .padding(.leading, 10).padding(.top, 16).padding(.bottom, 20)
+                    .transition(.reveal)
+            }
+        }
+    }
+
+    private var caption: String {
+        let beat = studio.info?.beatSeconds ?? 0.5
+        let at = o.num("at") ?? 0
+        let start = hook ? String(format: "from %.1f s", at * beat)
+            : "bar \(Int(at / 4) + 1), beat \(String(format: "%g", at.truncatingRemainder(dividingBy: 4) + 1))"
+        let n = o.num("beats") ?? 0
+        let stays = n > 0 ? "for \(String(format: "%g", n)) beats" : hook ? "until the drop" : "to the end"
+        return "\(start) · \(stays)"
+    }
+
+    private func pick(_ on: Bool) {
+        withAnimation(Motion.snappy) { stills.picked[target] = on ? i : nil }
+        guard on else { return }
+        // the preview goes to a moment it's up, if it isn't up now
+        if let b = stills.boxes.first(where: { $0.i == i }), stills.shown == target, !b.on {
+            let beat = studio.info?.beatSeconds ?? 0.5
+            stills.scrub(target, to: (o.num("at") ?? 0) * beat + 0.4)
+        }
+    }
+
+    private func remove() {
+        var all = list.items
+        guard all.indices.contains(i) else { return }
+        all.remove(at: i)
+        withAnimation(Motion.snappy) {
+            list.store(all)
+            if let p = stills.picked[target] { stills.picked[target] = p == i ? nil : p > i ? p - 1 : p }
+        }
+    }
+}
+
+/// everything about the picked overlay
+private struct OverlayControls: View {
+    @Environment(Studio.self) private var studio
+    let list: OverlayList
+    let i: Int
+    let o: Dict
+    let target: String
+    let hook: Bool
+
+    var body: some View {
+        let base = o.overlayBase
+        let src = o.str("src") ?? ""
+        let file = OverlayPreset.named(src) == nil
+        let beat = studio.info?.beatSeconds ?? 0.5
+        VStack(alignment: .leading, spacing: 14) {
+            Field(label: "Left – right", help: "Slide it across the frame. Or drag it on the preview.") {
+                ValueSlider(value: num("x", base.x, scale: 100), range: -25...125, step: 0.5, defaultValue: base.x * 100,
+                            format: { where_($0, "left", "right") })
+            }
+            Field(label: "Up – down", help: "Slide it up or down the frame. Or drag it on the preview.") {
+                ValueSlider(value: num("y", base.y, scale: 100), range: -25...125, step: 0.5, defaultValue: base.y * 100,
+                            format: { where_($0, "top", "bottom") })
+            }
+            Field(label: "Size", help: "Its width, in % of the frame's width. Or drag its corner on the preview.") {
+                ValueSlider(value: num("w", base.w, scale: 100), range: 3...200, step: 1, defaultValue: base.w * 100, unit: "%")
+            }
+            if hook {
+                Field(label: "Starts", help: "Seconds into the hook") {
+                    NumberField(value: Binding(get: { (o.num("at") ?? 0) * beat }, set: { v in
+                        list.update(i) { if v <= 0 { $0.removeValue(forKey: "at") } else { $0["at"] = .number(round4(v / beat)) } }
+                    }), range: 0...60, step: 0.1, unit: "s", width: 48)
+                }
+            } else {
+                let at = o.num("at") ?? 0
+                Field(label: "Starts", help: "The bar and beat of the scene it comes in on (FL's numbers)") {
+                    HStack(spacing: 8) {
+                        Text("Bar").font(Theme.font(12)).foregroundStyle(Theme.muted)
+                        NumberField(value: Binding(get: { floor(at / 4) + 1 }, set: { v in
+                            setAt((v - 1) * 4 + at.truncatingRemainder(dividingBy: 4))
+                        }), range: 1...999, width: 40)
+                        Text("beat").font(Theme.font(12)).foregroundStyle(Theme.muted)
+                        NumberField(value: Binding(get: { at.truncatingRemainder(dividingBy: 4) + 1 }, set: { v in
+                            setAt(floor(at / 4) * 4 + v - 1)
+                        }), range: 1...4.75, step: 0.25, width: 46)
+                    }
+                }
+            }
+            let n = o.num("beats") ?? 0
+            Field(label: "Stays") {
+                HStack(spacing: 10) {
+                    Segments(selection: Binding(get: { n > 0 }, set: { v in
+                        list.update(i) { if v { $0["beats"] = .number(8) } else { $0.removeValue(forKey: "beats") } }
+                    }), options: [(false, hook ? "Until the drop" : "To the end"), (true, "For")])
+                    if n > 0 {
+                        NumberField(value: Binding(get: { n }, set: { v in list.update(i) { $0["beats"] = .number(max(0.25, v)) } }),
+                                    range: 0.25...512, step: 1, unit: "beats", width: 44)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(Motion.quick, value: n > 0)
+            }
+            Field(label: "Comes in", help: "How it comes in and goes: pops in with a bounce, fades, slides in from the nearest side, or just cuts") {
+                Segments(selection: text("enter", base.enter), options: [("pop", "Pop"), ("fade", "Fade"), ("slide", "Slide"), ("cut", "Cut")])
+            }
+            Field(label: "Blend", help: "Multiply: white goes see-through (drawings on white paper). Screen: black goes see-through (sparkles and light on black).") {
+                Segments(selection: text("blend", base.blend), options: [("normal", "Normal"), ("multiply", "Multiply"), ("screen", "Screen")])
+            }
+            Field(label: "Opacity") {
+                ValueSlider(value: num("opacity", 1, scale: 100), range: 0...100, step: 1, defaultValue: 100, unit: "%")
+            }
+            Field(label: "Turn", help: "Degrees, clockwise") {
+                HStack(spacing: 16) {
+                    ValueSlider(value: num("rotate", 0), range: -180...180, step: 1, defaultValue: 0, unit: "°")
+                    Toggle("Mirror", isOn: Binding(get: { o.flag("flip") == true }, set: { v in
+                        list.update(i) { if v { $0["flip"] = .bool(true) } else { $0.removeValue(forKey: "flip") } }
+                    }))
+                    .toggleStyle(.square).font(Theme.font(12)).foregroundStyle(Theme.muted)
+                }
+            }
+            Field(label: "Speed", help: "How fast it plays") {
+                ValueSlider(value: num("speed", 1), range: 0.25...3, step: 0.05, defaultValue: 1, format: { String(format: "%.2g×", $0) })
+            }
+            Field(label: "Soft edges", help: "Its edges fade into the page over this much of its shorter side") {
+                ValueSlider(value: num("feather", base.feather, scale: 100), range: 0...50, step: 1, defaultValue: base.feather * 100, unit: "%")
+            }
+            if file {
+                Field(label: "Wobble", help: "Drawn under the page's hand-drawn wobble, so it boils like everything else") {
+                    Toggle("Boil with the page", isOn: Binding(get: { o.flag("wobble") == true }, set: { v in
+                        list.update(i) { if v { $0["wobble"] = .bool(true) } else { $0.removeValue(forKey: "wobble") } }
+                    }))
+                    .toggleStyle(.square).font(Theme.font(13))
+                }
+            }
+            HStack(spacing: 14) {
+                if file {
+                    Button("Other file…") { if let p = chooseOverlayFile() { list.update(i) { $0["src"] = .string(p) } } }
+                    Text(src).font(Theme.font(11)).foregroundStyle(Theme.faint).lineLimit(1).truncationMode(.head)
+                } else if base.particles {
+                    Button("Shuffle") { list.update(i) { $0["seed"] = .number((o.num("seed") ?? 0) + 1) } }
+                        .help("Place its \(base.label.lowercased()) again, differently")
+                }
+                Button("Duplicate") {
+                    var all = list.items
+                    var c = o
+                    c["x"] = .number(round4((o.num("x") ?? base.x) + 0.05))
+                    c["y"] = .number(round4((o.num("y") ?? base.y) + 0.03))
+                    all.insert(c, at: i + 1)
+                    list.store(all)
+                    withAnimation(Motion.snappy) { Stills.shared.picked[target] = i + 1 }
+                }
+            }
+            .buttonStyle(.text).font(Theme.font(12))
+            .padding(.leading, Theme.labelWidth + 16)
+        }
+    }
+
+    /// where along the frame, in words: "middle", "left 20", "right 35"... (off the edge past 0 and 100)
+    private func where_(_ v: Double, _ lo: String, _ hi: String) -> String {
+        let d = v - 50
+        if abs(d) < 0.25 { return "middle" }
+        return "\(d < 0 ? lo : hi) \(Int(abs(d).rounded()))"
+    }
+
+    private func setAt(_ v: Double) {
+        list.update(i) { if v <= 0 { $0.removeValue(forKey: "at") } else { $0["at"] = .number(v) } }
+    }
+
+    /// a number of the overlay's; its default leaves the key out
+    private func num(_ k: String, _ def: Double, scale: Double = 1) -> Binding<Double> {
+        Binding(get: { (o.num(k) ?? def) * scale }, set: { v in
+            let x = v / scale
+            list.update(i) { if abs(x - def) < 1e-9 && !["x", "y", "w"].contains(k) { $0.removeValue(forKey: k) } else { $0[k] = .number(round4(x)) } }
+        })
+    }
+
+    private func text(_ k: String, _ def: String) -> Binding<String> {
+        Binding(get: { o.str(k) ?? def }, set: { v in list.update(i) { if v == def { $0.removeValue(forKey: k) } else { $0[k] = .string(v) } } })
+    }
+}
+
+/// a small square picture of an overlay: the preset's symbol in pink, your file's first frame
+struct OverlayThumb: View {
+    let src: String
+    @State private var image: NSImage?
+
+    var body: some View {
+        ZStack {
+            Rectangle().fill(Theme.field)
+            if let p = OverlayPreset.named(src) {
+                Image(systemName: p.symbol).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.pink)
+            } else if let image {
+                Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+            } else {
+                Image(systemName: "photo").font(.system(size: 14)).foregroundStyle(Theme.faint)
+            }
+        }
+        .frame(width: 38, height: 38)
+        .clipped()
+        .task(id: src) { image = await Self.load(src) }
+    }
+
+    static func load(_ src: String) async -> NSImage? {
+        guard OverlayPreset.named(src) == nil, FileManager.default.fileExists(atPath: src) else { return nil }
+        let ext = (src as NSString).pathExtension.lowercased()
+        if ["gif", "png", "jpg", "jpeg", "webp", "apng"].contains(ext) { return NSImage(contentsOfFile: src) }
+        let g = AVAssetImageGenerator(asset: AVURLAsset(url: URL(fileURLWithPath: src)))
+        g.appliesPreferredTrackTransform = true
+        g.maximumSize = CGSize(width: 120, height: 120)
+        guard let cg = try? await g.image(at: .zero).image else { return nil }
+        return NSImage(cgImage: cg, size: .zero)
+    }
+}
+
+// MARK: on the preview
+
+/// the overlays' boxes over the preview: pick one, drag it to move it, drag its corner to size it
+struct OverlayHandles: View {
+    @Environment(Studio.self) private var studio
+    let target: String
+    @AppStorage("sceneTab") private var sceneTab: SceneTab = .sound
+    @AppStorage("introTab") private var introTab: IntroTab = .words
+    @State private var drag: Grab?
+    @State private var hover = false
+    private let stills = Stills.shared
+
+    private struct Grab {
+        var i: Int
+        var resize: Bool
+        var x: Double, y: Double, w: Double
+        var moved = false
+    }
+
+    struct Box {
+        let i: Int
+        let src: String
+        let x: Double, y: Double, w: Double
+        let rect: CGRect
+    }
+
+    private var list: OverlayList? {
+        if target == "intro" { return OverlayList(d: studio.introBinding, key: "intro_overlays") }
+        guard let id = UUID(uuidString: target) else { return nil }
+        return OverlayList(d: studio.scene(id), key: "overlays")
+    }
+
+    var body: some View {
+        GeometryReader { g in
+            let size = g.size
+            let boxes = self.boxes(size)
+            let picked = stills.picked[target]
+            ZStack(alignment: .topLeading) {
+                Color.clear
+                ForEach(boxes, id: \.i) { b in
+                    let on = b.i == picked
+                    Rectangle()
+                        .strokeBorder(on ? Theme.pink : Theme.ink.opacity(hover ? 0.22 : 0), lineWidth: 1)
+                        .frame(width: max(1, b.rect.width), height: max(1, b.rect.height))
+                        .offset(x: b.rect.minX, y: b.rect.minY)
+                    if on {
+                        Rectangle().fill(Theme.pink).frame(width: 8, height: 8)
+                            .offset(x: b.rect.maxX - 4, y: b.rect.maxY - 4)
+                    }
+                }
+                if let d = drag, d.moved, !d.resize, let b = boxes.first(where: { $0.i == d.i }) {
+                    if abs(b.x - 0.5) < 1e-6 {               // on the middle: a guide down it
+                        Rectangle().fill(Theme.pink.opacity(0.6)).frame(width: 1, height: size.height).offset(x: size.width / 2)
+                    }
+                    if abs(b.y - 0.5) < 1e-6 {
+                        Rectangle().fill(Theme.pink.opacity(0.6)).frame(width: size.width, height: 1).offset(y: size.height / 2)
+                    }
+                }
+            }
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { v in changed(v, size, boxes) }
+                .onEnded { _ in ended() })
+            .onHover { h in withAnimation(Motion.quick) { hover = h } }
+            .onContinuousHover { phase in cursor(phase, size, boxes) }
+        }
+    }
+
+    private func boxes(_ size: CGSize) -> [Box] {
+        guard let list else { return [] }
+        return list.items.enumerated().compactMap { i, o in
+            guard o.flag("off") != true else { return nil }
+            let base = o.overlayBase
+            let src = o.str("src") ?? ""
+            let x = o.num("x") ?? base.x, y = o.num("y") ?? base.y, w = o.num("w") ?? base.w
+            let h = w * ratio(src, base)
+            let r = CGRect(x: (x - w / 2) * size.width, y: (y - h / 2) * size.height, width: w * size.width, height: h * size.height)
+            return Box(i: i, src: src, x: x, y: y, w: w, rect: r)
+        }
+    }
+
+    /// its height over its width, both as fractions of the frame (from the preview, else the preset's shape)
+    private func ratio(_ src: String, _ base: OverlayPreset) -> Double {
+        stills.ratios[src] ?? base.aspect * 1080 / 1920
+    }
+
+    private func changed(_ v: DragGesture.Value, _ size: CGSize, _ boxes: [Box]) {
+        guard let list else { return }
+        if drag == nil {
+            let p = v.startLocation
+            if let sel = stills.picked[target], let b = boxes.first(where: { $0.i == sel }),
+               hypot(p.x - b.rect.maxX, p.y - b.rect.maxY) < 12 {
+                drag = Grab(i: sel, resize: true, x: b.x, y: b.y, w: b.w)
+            } else if let b = boxes.last(where: { $0.rect.contains(p) }) ?? boxes.first(where: { $0.i == stills.picked[target] && $0.rect.insetBy(dx: -6, dy: -6).contains(p) }) {
+                pick(b.i)
+                drag = Grab(i: b.i, resize: false, x: b.x, y: b.y, w: b.w)
+            } else {
+                drag = Grab(i: -1, resize: false, x: 0, y: 0, w: 0)
+            }
+        }
+        guard var g = drag, g.i >= 0 else { return }
+        if !g.moved && hypot(v.translation.width, v.translation.height) < 2 { return }
+        g.moved = true
+        drag = g
+        if g.resize {
+            let src = list.items.indices.contains(g.i) ? list.items[g.i].str("src") ?? "" : ""
+            let r = ratio(src, list.items.indices.contains(g.i) ? list.items[g.i].overlayBase : .file)
+            let cx = g.x * size.width, cy = g.y * size.height
+            let w1 = 2 * abs(v.location.x - cx) / size.width
+            let w2 = 2 * abs(v.location.y - cy) / size.height / max(r, 1e-3)
+            let w = min(2, max(0.03, max(w1, w2)))
+            list.update(g.i) { $0["w"] = .number(round3(w)) }
+        } else {
+            var x = g.x + v.translation.width / size.width
+            var y = g.y + v.translation.height / size.height
+            if abs(x - 0.5) < 0.015 { x = 0.5 }                // snaps to the middle
+            if abs(y - 0.5) < 0.009 { y = 0.5 }
+            list.update(g.i) { $0["x"] = .number(round3(x)); $0["y"] = .number(round3(y)) }
+        }
+    }
+
+    private func ended() {
+        if let g = drag, g.i < 0 { withAnimation(Motion.snappy) { stills.picked[target] = nil } }
+        drag = nil
+    }
+
+    private func pick(_ i: Int) {
+        withAnimation(Motion.snappy) {
+            stills.picked[target] = i
+            if target == "intro" { introTab = .overlays } else { sceneTab = .overlays }
+        }
+    }
+
+    private func cursor(_ phase: HoverPhase, _ size: CGSize, _ boxes: [Box]) {
+        guard case .active(let p) = phase else { NSCursor.arrow.set(); return }
+        if let sel = stills.picked[target], let b = boxes.first(where: { $0.i == sel }), hypot(p.x - b.rect.maxX, p.y - b.rect.maxY) < 12 {
+            NSCursor.crosshair.set()
+        } else if boxes.contains(where: { $0.rect.contains(p) }) {
+            NSCursor.openHand.set()
+        } else {
+            NSCursor.arrow.set()
+        }
+    }
+}

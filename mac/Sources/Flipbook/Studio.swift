@@ -1,0 +1,594 @@
+import AppKit
+import AVFoundation
+import Foundation
+import Observation
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// the first scene's keys that belong to the hook; the editor keeps them apart ("Intro") and
+/// writes them onto whichever scene ends up first, so reordering never loses the hook
+let introKeys: Set<String> = Set(["intro_text", "intro_voice", "pre_roll", "intro_word_times", "hook_accent",
+                              "hook_images", "hook_font", "hook_color", "voice_gain", "voice_db", "intro_seconds",
+                              "voice_crush", "voice_crush_on", "voice_stutter", "voice_stutter_beats",
+                              "voice_pitch", "voice_pitch_tape", "voice_eq",
+                              "drop_gap", "pre_curve", "pre_db", "pre_duck", "intro_overlays"])
+                              .union(VoiceEQ.oldKeys)
+let voiceFXKeys: Set<String> = Set(["voice_crush", "voice_stutter", "voice_pitch", "voice_eq"]).union(VoiceEQ.oldKeys)
+
+struct SceneItem: Identifiable, Equatable {
+    var id = UUID()
+    var d: Dict
+}
+
+enum Pane: Hashable {
+    case intro, settings
+    case scene(UUID)
+}
+
+@Observable
+final class Studio {
+    static let shared = Studio()
+
+    var top: Dict = [:]
+    var intro: Dict = [:]
+    var scenes: [SceneItem] = []
+    var planURL: URL?
+    var videoURL: URL?
+    var info: ProjectInfo?
+    var infoError: String?
+    var pane: Pane? = .intro
+    var saved = Data()
+    var alert: String?
+    var job: Job?
+    var listen: Listen?
+    var preview: VideoItem?
+    var loadingProject = false
+    /// the hook as it was opened, with its word timings (so editing it and going back restores them)
+    var openedHook: (text: String, times: JSON?)?
+
+    var hasPlan: Bool { !top.isEmpty || !scenes.isEmpty }
+
+    // MARK: plan <-> JSON
+
+    func planDict() -> Dict {
+        var d = top
+        var sc = scenes.map { $0.d.filter { !introKeys.contains($0.key) } }
+        if let i = sc.firstIndex(where: { $0.flag("skip") != true }) ?? (sc.isEmpty ? nil : 0) {
+            for (k, v) in intro { sc[i][k] = v }
+        }
+        d["scenes"] = .array(sc.map { .object($0) })
+        return d
+    }
+
+    func encoded() -> Data { (try? JSON.encodePretty(planDict())) ?? Data() }
+
+    var dirty: Bool { hasPlan && encoded() != saved }
+
+    var title: String {
+        guard hasPlan else { return "Flipbook" }
+        return planURL?.deletingPathExtension().lastPathComponent ?? "Untitled plan"
+    }
+
+    var projectPath: String? { top.str("project") }
+
+    func load(_ url: URL) throws {
+        let data = try Data(contentsOf: url)
+        guard case .object(var d) = try JSONDecoder().decode(JSON.self, from: data) else {
+            throw Backend.Failure(message: "That file isn't a tutorial plan.")
+        }
+        let raw = d.removeValue(forKey: "scenes")?.array?.compactMap(\.object) ?? []
+        guard d["project"] != nil else { throw Backend.Failure(message: "That file isn't a tutorial plan (no \"project\").") }
+        let first = raw.firstIndex { $0["intro_text"] != nil } ?? raw.firstIndex { $0.flag("skip") != true }
+        intro = first.map { i in raw[i].filter { introKeys.contains($0.key) } } ?? [:]
+        scenes = raw.map { SceneItem(d: $0.filter { !introKeys.contains($0.key) }) }
+        top = d
+        planURL = url
+        videoURL = url.deletingPathExtension().appendingPathExtension("mp4")
+        openedHook = (intro.str("intro_text") ?? "", intro["intro_word_times"])
+        listen?.stop()
+        listen = nil
+        pane = .intro
+        saved = encoded()
+        UserDefaults.standard.set(url.path, forKey: "lastPlan")
+        Task { await inspect() }
+    }
+
+    func save(to url: URL) throws {
+        try encoded().write(to: url, options: .atomic)
+        planURL = url
+        if videoURL == nil { videoURL = url.deletingPathExtension().appendingPathExtension("mp4") }
+        saved = encoded()
+        UserDefaults.standard.set(url.path, forKey: "lastPlan")
+    }
+
+    func open(_ url: URL) {
+        if url.pathExtension.lowercased() == "flp" {
+            Task { await newPlan(from: url) }
+            return
+        }
+        do { try load(url) } catch { alert = error.localizedDescription }
+    }
+
+    @MainActor
+    func newPlan(from flp: URL) async {
+        loadingProject = true
+        defer { loadingProject = false }
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("fltut-new-\(UUID().uuidString).json")
+        do {
+            _ = try await Backend.run(["plan", flp.path, "--out", tmp.path])
+            try load(tmp)
+            planURL = nil                                   // untitled until saved
+            let base = flp.deletingPathExtension().lastPathComponent + " tutorial"
+            videoURL = flp.deletingLastPathComponent().appendingPathComponent(base + ".mp4")
+            saved = Data()                                  // a new plan counts as unsaved
+        } catch {
+            alert = "Couldn't read \(flp.lastPathComponent):\n\(error.localizedDescription)"
+        }
+    }
+
+    /// the intro voice with its bitcrush, stutter and EQ, made by the Python side (about a second)
+    var makingVoice = false
+    var voicePreview: String?
+
+    @MainActor
+    func playVoice() async {
+        guard !makingVoice else { return }
+        makingVoice = true
+        defer { makingVoice = false }
+        do {
+            let plan = try writeTemp(planDict(), "voice")
+            let out = FileManager.default.temporaryDirectory.appendingPathComponent("fltut-voice-\(UUID().uuidString).wav")
+            _ = try await Backend.run(["voice", plan.path, "--out", out.path])
+            voicePreview = out.path
+            Audition.shared.toggle(out.path)
+        } catch {
+            alert = "Couldn't make the voice:\n\(error.localizedDescription)"
+        }
+    }
+
+    /// the voice going into the EQ: its spectrum (behind the graph EQ), its length and loudness (the
+    /// intro timeline), made by the Python side with its pitch, crush and stutter
+    struct VoiceShape: Decodable {
+        let db: [Double]
+        let seconds: Double
+        let env: [Double]
+    }
+    var voiceShape: VoiceShape?
+
+    // MARK: sound previews
+
+    /// a few seconds of each sound on its own (`fltut sounds`), made once per project and stems
+    var soundPreviews: [Int: String]?
+    var makingPreviews = false
+    private var pendingPreview: Int?
+
+    @MainActor
+    func loadSoundPreviews() async {
+        guard soundPreviews == nil, !makingPreviews, let p = projectPath else { return }
+        makingPreviews = true
+        var args = ["sounds", p]
+        if let s = top.str("stems"), !s.isEmpty { args += ["--stems", s] }
+        if let out = try? await Backend.run(args),
+           let m = try? JSONDecoder().decode([String: String].self, from: Data((out.split(separator: "\n").last.map(String.init) ?? "").utf8)) {
+            soundPreviews = Dictionary(uniqueKeysWithValues: m.compactMap { k, v in Int(k).map { ($0, v) } })
+        } else {
+            soundPreviews = [:]
+        }
+        makingPreviews = false
+        if let ch = pendingPreview {
+            pendingPreview = nil
+            if let path = soundPreviews?[ch] { Audition.shared.toggle(path) }
+        }
+    }
+
+    /// plays (or stops) a sound's preview; the first one waits for them to be made
+    @MainActor
+    func previewSound(_ ch: Int) {
+        if let path = soundPreviews?[ch] { Audition.shared.toggle(path); return }
+        guard soundPreviews == nil else { return }
+        pendingPreview = ch
+        Task { await loadSoundPreviews() }
+    }
+
+    func previewState(_ ch: Int) -> PreviewState {
+        if let path = soundPreviews?[ch] { return Audition.shared.playingPath == path ? .playing : .ready }
+        if soundPreviews == nil { return pendingPreview == ch ? .loading : .ready }
+        return .none
+    }
+
+    enum PreviewState { case ready, loading, playing, none }
+
+    @MainActor
+    func loadVoiceShape() async {
+        do {
+            let plan = try writeTemp(planDict(), "voiceshape")
+            let out = try await Backend.run(["voice", plan.path, "--spectrum"])
+            let last = out.split(separator: "\n").last.map(String.init) ?? ""
+            voiceShape = try JSONDecoder().decode(VoiceShape.self, from: Data(last.utf8))
+        } catch {
+            voiceShape = nil
+        }
+    }
+
+    /// when each hook word is said, from the Mac's speech model listening to the voice line
+    struct HeardWords: Decodable {
+        let times: [Double]
+        let heard: [String]
+        let found: [Bool]
+        let source: String
+    }
+    var heardWords: HeardWords?
+
+    @MainActor
+    func loadHeardWords() async {
+        do {
+            let plan = try writeTemp(planDict(), "words")
+            let out = try await Backend.run(["words", plan.path])
+            let last = out.split(separator: "\n").last.map(String.init) ?? ""
+            heardWords = try JSONDecoder().decode(HeardWords.self, from: Data(last.utf8))
+        } catch {
+            heardWords = nil
+        }
+    }
+
+    static func heardWordsKey(_ s: Dict) -> String {
+        ["intro_voice", "intro_text"].map { s[$0].map { "\($0)" } ?? "-" }.joined(separator: "|")
+    }
+
+    /// the hook's key words (by wordKey), as the render picks them: hook_accent is one word, a list,
+    /// or an empty list for none; unset or not in the hook means the word after "make"
+    static func keyWords(_ s: Dict, _ words: [String]) -> Set<String> {
+        let keys = words.map(wordKey)
+        var want: [String]?
+        switch s["hook_accent"] {
+        case .string(let a)?: want = a.split(separator: ",").map { wordKey(String($0)) }.filter { !$0.isEmpty }
+        case .array(let a)?: want = a.compactMap(\.string).map(wordKey)
+        default: break
+        }
+        if let want {
+            if case .array(let a)? = s["hook_accent"], a.isEmpty { return [] }
+            let hit = Set(want.filter(keys.contains))
+            if !hit.isEmpty { return hit }
+        }
+        if let i = keys.dropLast().firstIndex(of: "make") { return [keys[i + 1]] }
+        return []
+    }
+
+    /// what changes the voice going into the EQ (reload its shape when this changes)
+    static func voiceShapeKey(_ s: Dict) -> String {
+        ["intro_voice", "intro_text", "voice_pitch", "voice_pitch_tape", "voice_crush", "voice_crush_on", "voice_stutter", "voice_stutter_beats"]
+            .map { s[$0].map { "\($0)" } ?? "-" }.joined(separator: "|")
+    }
+
+    @MainActor
+    func inspect() async {
+        guard let p = projectPath else { return }
+        soundPreviews = nil
+        var args = ["inspect", p, "--json"]
+        if let s = top.str("stems"), !s.isEmpty { args += ["--stems", s] }
+        do {
+            let out = try await Backend.run(args)
+            info = try JSONDecoder().decode(ProjectInfo.self, from: Data(out.utf8))
+            infoError = nil
+        } catch {
+            info = nil
+            infoError = error.localizedDescription
+        }
+    }
+
+    // MARK: scenes
+
+    func index(of id: UUID) -> Int? { scenes.firstIndex { $0.id == id } }
+
+    func scene(_ id: UUID) -> Binding<Dict> {
+        Binding(get: { [weak self] in self?.scenes.first { $0.id == id }?.d ?? [:] },
+                set: { [weak self] v in
+                    guard let self, let i = self.index(of: id), self.scenes[i].d != v else { return }
+                    self.scenes[i].d = v
+                })
+    }
+
+    var introBinding: Binding<Dict> {
+        Binding(get: { [weak self] in self?.intro ?? [:] }, set: { [weak self] v in self?.intro = v })
+    }
+
+    var topBinding: Binding<Dict> {
+        Binding(get: { [weak self] in self?.top ?? [:] }, set: { [weak self] v in self?.top = v })
+    }
+
+    var selectedSceneID: UUID? { if case .scene(let id) = pane { return id }; return nil }
+
+    func included(_ id: UUID) -> Bool { scenes.first { $0.id == id }?.d.flag("skip") != true }
+
+    func add(kind: String) {
+        var d: Dict = ["kind": .string(kind), "title": .string("new scene"), "subtitle": .string(""),
+                       "start_bar": .number(0), "bars": .number(kind == "playlist" ? 8 : 4)]
+        switch kind {
+        case "pianoroll":
+            let p = info?.patterns.first
+            d["pattern"] = .number(Double(p?.id ?? 1))
+            d["channels"] = .ints(p?.channels ?? [])
+            d["audio"] = .ints(p?.channels ?? [])
+            if let p { d["title"] = .string(p.name.lowercased()) }
+        case "waveform":
+            let ch = info?.channels.first { $0.role == "loop" } ?? info?.channels.first
+            d["channel"] = .number(Double(ch?.index ?? 0))
+            d["label"] = .string(ch?.name ?? "")
+            d["audio"] = .ints(ch.map { [$0.index] } ?? [])
+            d["title"] = .string("the loop")
+        default:
+            d["audio"] = .string("mix")
+            d["tracks"] = .string("all")
+            d["visualizer"] = .bool(true)
+            d["flower"] = .bool(false)
+        }
+        let item = SceneItem(d: d)
+        let at = selectedSceneID.flatMap(index(of:)).map { $0 + 1 } ?? scenes.count
+        scenes.insert(item, at: at)
+        pane = .scene(item.id)
+    }
+
+    func duplicate(_ id: UUID) {
+        guard let i = index(of: id) else { return }
+        var item = SceneItem(d: scenes[i].d)
+        item.d["title"] = .string((item.d.str("title") ?? "") + " copy")
+        scenes.insert(item, at: i + 1)
+        pane = .scene(item.id)
+    }
+
+    func delete(_ id: UUID) {
+        guard let i = index(of: id) else { return }
+        scenes.remove(at: i)
+        if scenes.isEmpty { pane = .intro } else { pane = .scene(scenes[min(i, scenes.count - 1)].id) }
+    }
+
+    func setIncluded(_ id: UUID, _ on: Bool) {
+        guard let i = index(of: id) else { return }
+        if on { scenes[i].d.removeValue(forKey: "skip") } else { scenes[i].d["skip"] = .bool(true) }
+    }
+
+    func move(_ id: UUID, by delta: Int) {
+        guard let i = index(of: id) else { return }
+        let j = max(0, min(scenes.count - 1, i + delta))
+        guard i != j else { return }
+        scenes.move(fromOffsets: IndexSet(integer: i), toOffset: j > i ? j + 1 : j)
+    }
+
+    /// rough running time of the video, before rendering
+    var estimatedSeconds: Double {
+        guard let spb = info?.sec_per_bar else { return 0 }
+        let gap = top.num("gap") ?? 0.4
+        var t = 0.0
+        for (n, s) in scenes.filter({ $0.d.flag("skip") != true }).enumerated() {
+            t += (s.d.num("bars") ?? 4) * spb
+            if n == 0, intro.str("intro_text") != nil { t += 3 } else if s.d.flag("seamless") != true {
+                t += s.d.num("gap") ?? gap
+            }
+        }
+        return t
+    }
+
+    var defaultVideoURL: URL {
+        if let v = videoURL { return v }
+        if let p = planURL { return p.deletingPathExtension().appendingPathExtension("mp4") }
+        let flp = URL(fileURLWithPath: projectPath ?? NSHomeDirectory() + "/tutorial.flp")
+        return flp.deletingLastPathComponent()
+            .appendingPathComponent(flp.deletingPathExtension().lastPathComponent + " tutorial.mp4")
+    }
+
+    // MARK: jobs
+
+    var busy: Bool { job.map { !$0.finished } ?? false }
+
+    private func writeTemp(_ d: Dict, _ name: String) throws -> URL {
+        let u = FileManager.default.temporaryDirectory.appendingPathComponent("fltut-\(name)-\(UUID().uuidString).json")
+        try JSON.encodePretty(d).write(to: u)
+        return u
+    }
+
+    /// render the whole video (saves the plan first when it has a file)
+    func render() {
+        guard !busy, hasPlan else { return }
+        if let u = planURL { try? save(to: u) }
+        do {
+            let plan = try writeTemp(planDict(), "render")
+            let out = defaultVideoURL
+            videoURL = out
+            run(.render, "Rendering video", ["render", plan.path, "--out", out.path, "--progress"], output: out)
+        } catch { alert = error.localizedDescription }
+    }
+
+    /// a quick, lower-quality video of just one scene
+    func previewScene(_ id: UUID) {
+        guard !busy, let i = index(of: id) else { return }
+        var d = planDict()
+        var sc = d["scenes"]?.array?.compactMap(\.object) ?? []
+        guard i < sc.count else { return }
+        var one = sc[i]
+        one.removeValue(forKey: "skip")
+        one.removeValue(forKey: "seamless")
+        sc = [one]
+        d["scenes"] = .array(sc.map { .object($0) })
+        d["fps"] = .number(30)
+        d["x264_preset"] = .string("veryfast")
+        d["crf"] = .number(21)
+        do {
+            let plan = try writeTemp(d, "preview")
+            let out = FileManager.default.temporaryDirectory.appendingPathComponent("fltut-preview-\(UUID().uuidString).mp4")
+            let name = (scenes[i].d.str("title") ?? "scene").replacingOccurrences(of: "\n", with: " ")
+            run(.preview, "Previewing \u{201C}\(name)\u{201D}", ["render", plan.path, "--out", out.path, "--progress"], output: out)
+        } catch { alert = error.localizedDescription }
+    }
+
+    /// just the soundtrack (a few seconds): hear volumes, sounds and transitions
+    func listenNow(from id: UUID? = nil) {
+        guard !busy, hasPlan else { return }
+        let ids = scenes.filter { $0.d.flag("skip") != true }.map(\.id)
+        let snap = encoded()
+        do {
+            let plan = try writeTemp(planDict(), "listen")
+            let out = FileManager.default.temporaryDirectory.appendingPathComponent("fltut-listen-\(UUID().uuidString).wav")
+            var starts: [Double] = []
+            listen?.stop()
+            run(.listen, "Mixing the soundtrack", ["render", plan.path, "--out", out.path, "--audio-only"], output: out,
+                onLine: { l in
+                    if l.hasPrefix("@@scenes ") { starts = l.dropFirst(9).split(separator: " ").compactMap { Double($0) } }
+                }, onDone: { [weak self] in
+                    guard let self, let l = Listen(url: out, ids: ids, starts: starts, snapshot: snap) else { return }
+                    self.listen = l
+                    self.job = nil
+                    let at = (id ?? self.selectedSceneID).flatMap { l.start(of: $0) } ?? 0
+                    l.play(at: at)
+                })
+        } catch { alert = error.localizedDescription }
+    }
+
+    private func run(_ kind: Job.Kind, _ title: String, _ args: [String], output: URL,
+                     onLine: ((String) -> Void)? = nil, onDone: (() -> Void)? = nil) {
+        let job = Job(kind: kind, title: title, output: output)
+        self.job = job
+        job.process = Backend.stream(args, line: { l in
+            if l.hasPrefix("@@progress ") {
+                job.progress = Double(l.dropFirst(11)) ?? job.progress
+            } else if !l.hasPrefix("@@") {
+                let t = l.trimmingCharacters(in: .whitespaces)
+                if !t.isEmpty { job.status = t }
+            }
+            onLine?(l)
+        }, done: { [weak self] err in
+            job.finished = true
+            job.error = err
+            if err == nil {
+                if kind == .preview { self?.preview = VideoItem(url: output, temporary: true) }
+                onDone?()
+            }
+        })
+    }
+
+    func stopJob() { job?.process?.terminate() }
+}
+
+@Observable
+final class Job {
+    enum Kind { case render, preview, listen }
+    let kind: Kind
+    let title: String
+    let output: URL
+    let started = Date()
+    var progress: Double?
+    var status = "Starting…"
+    var finished = false
+    var error: String?
+    var process: Process?
+
+    init(kind: Kind, title: String, output: URL) {
+        self.kind = kind
+        self.title = title
+        self.output = output
+    }
+
+    var remaining: String? {
+        guard let p = progress, p > 0.02, p < 1 else { return nil }
+        let left = Date().timeIntervalSince(started) / p * (1 - p)
+        if left < 60 { return "under a minute left" }
+        return "about \(Int((left / 60).rounded())) min left"
+    }
+}
+
+struct VideoItem: Identifiable {
+    let url: URL
+    var temporary = false
+    var id: URL { url }
+}
+
+/// the soundtrack player behind Listen
+@Observable
+final class Listen {
+    let url: URL
+    let player: AVAudioPlayer
+    let ids: [UUID]
+    let starts: [Double]
+    let snapshot: Data
+    var time: Double = 0
+    var playing = false
+    private var timer: Timer?
+
+    init?(url: URL, ids: [UUID], starts: [Double], snapshot: Data) {
+        guard let p = try? AVAudioPlayer(contentsOf: url) else { return nil }
+        self.url = url
+        player = p
+        self.ids = ids
+        self.starts = starts.count == ids.count ? starts : ids.indices.map { _ in 0 }
+        self.snapshot = snapshot
+        p.prepareToPlay()
+    }
+
+    var duration: Double { player.duration }
+
+    func start(of id: UUID) -> Double? { ids.firstIndex(of: id).map { starts[$0] } }
+
+    func scene(at t: Double) -> UUID? {
+        guard let i = starts.lastIndex(where: { $0 <= t + 0.001 }) else { return ids.first }
+        return ids[i]
+    }
+
+    func play(at t: Double? = nil) {
+        if let t { player.currentTime = max(0, min(t, duration)) }
+        player.play()
+        playing = true
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 1 / 30, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.time = self.player.currentTime
+            if !self.player.isPlaying { self.playing = false; self.timer?.invalidate() }
+        }
+    }
+
+    func pause() {
+        player.pause()
+        playing = false
+        timer?.invalidate()
+        time = player.currentTime
+    }
+
+    func toggle() { playing ? pause() : play() }
+
+    func seek(_ t: Double) {
+        player.currentTime = max(0, min(t, duration))
+        time = player.currentTime
+    }
+
+    func stop() {
+        player.stop()
+        playing = false
+        timer?.invalidate()
+    }
+}
+
+/// plays a voice line or other short file from the editor
+@Observable
+final class Audition {
+    static let shared = Audition()
+    var playingPath: String?
+    private var player: AVAudioPlayer?
+    private var timer: Timer?
+
+    func toggle(_ path: String) {
+        if playingPath == path { stop(); return }
+        stop()
+        guard let p = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: path)) else { return }
+        player = p
+        p.play()
+        playingPath = path
+        timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            if self?.player?.isPlaying != true { self?.stop() }
+        }
+    }
+
+    func stop() {
+        player?.stop()
+        player = nil
+        playingPath = nil
+        timer?.invalidate()
+    }
+}

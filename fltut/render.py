@@ -1,0 +1,556 @@
+"""Assemble scenes + audio and encode the final MP4 through ffmpeg."""
+from __future__ import annotations
+
+import math
+import os
+import signal
+import subprocess
+import tempfile
+import time
+
+import numpy as np
+
+from . import audio as A
+from . import boil, flp, views
+from . import overlays as O
+from . import reactions as R
+from .audio import SR
+
+
+MIX_DB = -20.0           # dBFS RMS: what the intro voice is set against
+MIX_LUFS = -19.0         # how loud the full beat plays (perceived loudness, LUFS)
+SOLO_UNDER = 2.5         # LU: a single sound (an instrument, the drums, a sample) plays this much under it
+
+
+class Ctx:
+    def __init__(self, proj, src, plan):
+        self.proj, self.src, self.plan = proj, src, plan
+        self.bg = views.bg_frame()
+        self._samples = {}
+        self._gains = {}
+
+    def sample_for(self, ch_index: int):
+        if ch_index in self._samples:
+            return self._samples[ch_index]
+        ch = self.proj.channels.get(ch_index)
+        a = A.channel_sample(self.proj, ch) if ch else None
+        self._samples[ch_index] = a
+        return a
+
+
+def _source(ctx: Ctx, spec: dict):
+    """(full source audio, start sample, loudness target LUFS, length in samples) for a scene"""
+    p, src = ctx.proj, ctx.src
+    n = int(round(p.bars_to_sec(float(spec["bars"])) * SR))
+    kind = spec.get("audio", "mix")
+    s0 = int(round(p.bars_to_sec(float(spec.get("start_bar", 0))) * SR))
+    if kind == "sample":
+        full = ctx.sample_for(spec["channel"])
+        if full is None:
+            full = np.zeros((n, 2), np.float32)
+        s0 = int(float(spec.get("sample_offset", 0)) * SR)
+        target = MIX_LUFS - SOLO_UNDER
+    elif kind == "mix":
+        full = src.mix
+        target = MIX_LUFS
+    else:
+        full = src.solo([int(c) for c in kind])
+        target = MIX_LUFS - SOLO_UNDER
+    return full, s0, target, n
+
+
+def master_fx(ctx: Ctx, spec: dict, kind=None):
+    """Your master chain (audio.fit_master), for a scene's soloed sound: the stems are pre-master, so
+    without it a drums-only scene is the raw stems while the full mix is your mastered export. Nothing
+    for the full mix (it is the master already), or with "master": false on the scene or the plan."""
+    f = ctx.src.master_fx
+    kind = spec.get("audio", "mix") if kind is None else kind
+    if f is None or kind == "mix" or not spec.get("master", ctx.plan.get("master", True)):
+        return lambda a: a
+    pre = 1.0
+    if kind == "sample":                      # the raw file: at its channel's volume, like FL plays it
+        ch = ctx.proj.channels.get(spec.get("channel"))
+        pre = ch.volume ** 1.5 if ch else 1.0
+    return lambda a: A.clipper(a * pre, f["gain"], f["ceil"], f["knee"])
+
+
+def _cut(full: np.ndarray, a: int, b: int) -> np.ndarray:
+    seg = np.zeros((b - a, 2), np.float32)
+    lo, hi = max(a, 0), min(b, len(full))
+    if hi > lo:
+        seg[lo - a:hi - a] = full[lo:hi]
+    return seg
+
+
+def db_gain(spec: dict) -> float:
+    """the scene's own volume knob ("gain_db", set in the Mac app), as a factor"""
+    return 10 ** (float(spec.get("gain_db", 0) or 0) / 20)
+
+
+def scene_gain(ctx: Ctx, spec: dict, knob: bool = True) -> float:
+    """the gain that brings the scene's own stretch of audio to its loudness target (times its
+    volume knob). Perceived loudness (LUFS), not RMS: RMS is mostly the 808, so a full beat matched
+    by it sounds quieter than a lone melody at the same number."""
+    if id(spec) not in ctx._gains:
+        full, s0, target, n = _source(ctx, spec)
+        lufs = A.lufs(master_fx(ctx, spec)(_cut(full, s0, s0 + n)))
+        ctx._gains[id(spec)] = min(10 ** ((target - lufs) / 20), 10 ** (18 / 20))
+    g = ctx._gains[id(spec)]
+    return g * db_gain(spec) if knob else g
+
+
+def scene_audio(ctx: Ctx, spec: dict, pre: float = 0.0, gain: float | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """(loudness-matched audio for playback, raw audio for waveform display).
+    The playback audio starts `pre` seconds before the scene's start (intro pre-roll). `gain`
+    overrides the loudness match (a scene that runs straight into the next one plays at the
+    next one's gain, so whatever carries over keeps its level)."""
+    full, s0, target, n = _source(ctx, spec)
+    fx = master_fx(ctx, spec)
+    seg = fx(_cut(full, s0, s0 + n))
+    g = scene_gain(ctx, spec) if gain is None else gain
+    npre = int(round(pre * SR))
+    play = A.soft_limit(fx(_cut(full, s0 - npre, s0 + n)) * g)
+    return play.astype(np.float32), seg
+
+
+def scene_tail(ctx: Ctx, spec: dict, gain: float, secs: float) -> np.ndarray:
+    """what the scene's audio would play next, right after its end (to crossfade a seamless cut)"""
+    full, s0, target, n = _source(ctx, spec)
+    k = int(round(secs * SR))
+    return A.soft_limit(master_fx(ctx, spec)(_cut(full, s0 + n, s0 + n + k)) * gain).astype(np.float32)
+
+
+SPLICE = 0.01        # seconds of equal-power crossfade where a scene runs straight into the next
+RING_BARS = 4.0      # longest a build-up FX tail may ring on into the next scene
+
+
+def scene_ring(ctx: Ctx, spec: dict, gain: float) -> np.ndarray | None:
+    """The build-up FX the scene leads into the next one with (risers, crashes, rolls: its
+    "ring_out" channels), ringing on past its end. The next scene starts somewhere else in the
+    song, so its own audio doesn't hold these tails; laid over its start they make the cut a drop."""
+    chans = [int(c) for c in spec.get("ring_out", [])]
+    if not chans:
+        return None
+    _, s0, _, n = _source(ctx, spec)
+    k = int(round(ctx.proj.bars_to_sec(RING_BARS) * SR))
+    ring = master_fx(ctx, spec, kind=chans)(_cut(ctx.src.solo(chans), s0 + n, s0 + n + k)) * gain
+    loud = np.flatnonzero(np.abs(ring).max(1) > 10 ** (-60 / 20))
+    if not len(loud):
+        return None
+    ring = ring[:loud[-1] + 1]
+    f = min(len(ring), int(0.05 * SR))
+    ring[len(ring) - f:] *= np.linspace(1, 0, f, dtype=np.float32)[:, None]
+    return ring
+
+
+def drop_fx(ctx: Ctx, spec: dict, gain: float, before: int) -> tuple[np.ndarray, np.ndarray] | None:
+    """The song's own drop FX (transitions like a stadium riser and a car crash: the scene's
+    "drop_fx" channels), lifted from the bar they land on in the song ("drop_fx_bar") and laid so
+    they land on this scene's first beat instead. Returns (the `before` samples leading in, the tail
+    ringing on after the drop), at the scene's gain."""
+    chans = [int(c) for c in spec.get("drop_fx") or []]
+    if not chans or spec.get("drop_fx_bar") is None:
+        return None
+    p = ctx.proj
+    at = int(round(p.bars_to_sec(float(spec["drop_fx_bar"])) * SR))
+    fx = ctx.src.solo(chans)
+    mfx = master_fx(ctx, spec, kind=chans)
+    lead = mfx(_cut(fx, at - before, at)) * gain
+    f = min(len(lead), int(0.03 * SR))                 # in case a riser is already going where it's cut
+    lead[:f] *= np.linspace(0, 1, f, dtype=np.float32)[:, None]
+    tail = mfx(_cut(fx, at, at + int(round(p.bars_to_sec(RING_BARS) * SR)))) * gain
+    loud = np.flatnonzero(np.abs(tail).max(1) > 10 ** (-60 / 20))
+    tail = tail[:loud[-1] + 1] if len(loud) else tail[:0]
+    f = min(len(tail), int(0.05 * SR))
+    tail[len(tail) - f:] *= np.linspace(1, 0, f, dtype=np.float32)[:, None]
+    return lead, tail
+
+
+def intro_layout(spec: dict, voice_sec: float, pre: float) -> tuple[float, float]:
+    """When the intro drops into the first scene, and how late the voice starts (seconds).
+    drop_gap: the drop lands this long after the voice ends. Without it the drop waits just long
+    enough for the pre-drop to start under the voice's tail (the original timing). A pre-drop longer
+    than everything before the drop starts the song first and brings the voice in over it."""
+    secs = spec.get("intro_seconds")
+    if secs:
+        drop = float(secs)
+    elif not voice_sec:
+        drop = max(1.5, pre)
+    elif spec.get("drop_gap") is not None:
+        drop = voice_sec + max(0.0, float(spec["drop_gap"]))
+    else:
+        drop = voice_sec + max(0.19, pre - 0.15)
+    vo = max(0.0, pre - drop)
+    return drop + vo, vo
+
+
+def pre_drop_gain(spec: dict, n: int) -> np.ndarray:
+    """the pre-drop's level over its n samples, ending at full on the drop. pre_curve: the fade's
+    shape (1 straight, under 1 loud early, over 1 a late swell; 1.6 by default). pre_db: the level it
+    starts from (none: silence)."""
+    x = np.linspace(0, 1, n, dtype=np.float32)
+    g0 = spec.get("pre_db")
+    g0 = 10 ** (float(g0) / 20) if g0 is not None else 0.0
+    g = g0 + (1 - g0) * x ** max(0.1, float(spec.get("pre_curve", 1.6) or 1.6))
+    if g0 > 0:                                        # a 20 ms fade so starting partway up doesn't click
+        k = min(n, int(0.02 * SR))
+        g[:k] *= np.linspace(0, 1, k, dtype=np.float32)
+    return g.astype(np.float32)
+
+
+def build_scenes(ctx: Ctx, log=print, prepare: bool = True):
+    specs = [s for s in ctx.plan["scenes"] if not s.get("skip")]
+    scenes = []
+    carry = ring = None
+    for idx, spec in enumerate(specs):
+        k = spec["kind"]
+        last = idx == len(specs) - 1
+        pre = float(spec.get("pre_roll", 0.25)) if (idx == 0 and spec.get("intro_text")) else 0.0
+        nxt = specs[idx + 1] if idx + 1 < len(specs) else None
+        into = bool(nxt is not None and nxt.get("seamless"))         # runs straight into the next scene
+        # runs on at the next scene's loudness match, so nothing jumps at the cut; its own knob on top
+        gain = scene_gain(ctx, nxt, knob=False) * db_gain(spec) if into else None
+        play, raw = scene_audio(ctx, spec, pre, gain)
+        if k == "playlist" and spec.get("style") == "cam":
+            from .camview import CameraPlaylistView
+            v = CameraPlaylistView(ctx, spec, idx)
+        elif k == "playlist" and spec.get("style") == "3d":
+            from .stage_view import Stage3DView
+            v = Stage3DView(ctx, spec, idx)
+        elif k == "playlist":
+            v = views.PlaylistView(ctx, spec, idx)
+        elif k == "pianoroll":
+            v = views.PianoRollView(ctx, spec, idx)
+        elif k == "waveform":
+            v = views.WaveformView(ctx, spec, idx, raw)
+        else:
+            raise ValueError(f"unknown scene kind {k}")
+        if last and "fade_out" not in spec:
+            v.fade_out = 2.5
+        seamless = bool(spec.get("seamless")) and idx > 0
+        if seamless:                                  # no gap, no fade: the music never stops
+            v.lead, v.fade_in = 0.0, 0.0
+        if into:
+            v.fade_out = 0.0
+        npre = int(round(pre * SR))
+        content = play[npre:].copy()
+        if seamless and carry is not None:            # crossfade out of the previous scene's audio
+            m = min(len(carry), len(content))
+            ph = np.linspace(0, np.pi / 2, m, dtype=np.float32)[:, None]
+            content[:m] = content[:m] * np.sin(ph) + carry[:m] * np.cos(ph)
+            if ring is not None:                      # the build-up's tails ring on over the drop
+                r = min(len(ring), len(content))
+                ring = ring[:r].copy()
+                ring[:m] *= 1 - np.cos(ph[:min(m, r)])   # the crossfade already carries their first ms
+                content[:r] = A.soft_limit(content[:r] + ring)
+        carry = scene_tail(ctx, spec, gain, SPLICE) if into else None
+        ring = scene_ring(ctx, spec, gain) if into else None
+        if nxt is not None and nxt.get("on_beat") and not into:
+            # the next clip starts exactly where this one's next bar would: its blank gap comes out
+            # of the end of this clip instead of being added, so the downbeat stays on the grid
+            carve = int(round(float(nxt.get("gap", ctx.plan.get("gap", 0.4))) * SR))
+            content = content[:max(int(0.5 * SR), len(content) - carve)]
+            v.fade_out = min(v.fade_out, 0.2)
+        n = len(content)
+        v.content_dur = n / SR
+        # one envelope for picture and sound: fade in from the first visible frame, fade out together
+        env = np.ones(n, np.float32)
+        fi = min(n, int(round(v.fade_in * SR))) if not npre else 0
+        if fi:
+            env[:fi] = np.linspace(0, 1, fi, dtype=np.float32)
+        if v.fade_out > 0:
+            t = np.arange(n, dtype=np.float32) / SR
+            env *= np.clip((v.content_dur - t) / v.fade_out, 0, 1)
+        content *= env[:, None]
+        if v.intro_text:
+            vpath = spec.get("intro_voice") or A.find_voice(v.intro_text)
+            voice = A.load_audio(vpath) if vpath and os.path.exists(vpath) else None
+            if voice is None:
+                log(f"no voice line for {v.intro_text!r} (add one to fltut/voices) - intro is silent")
+            raw, hits, shift, scale = voice, [], 0.0, 1.0
+            if voice is not None:                     # pitch, bitcrush, the stutter in front of the line, EQ
+                voice, hits, shift, scale = A.voice_fx(voice, spec, 60.0 / ctx.proj.tempo)
+            secs = spec.get("intro_seconds")
+            vsec = len(voice) / SR if voice is not None else 0.0
+            drop, vo = intro_layout(spec, vsec, pre)
+            secs = float(secs) if secs else drop
+            nl = max(int(round(drop * SR)), npre)
+            no = int(round(vo * SR))                  # the song comes in first: the voice starts this late
+            lead = np.zeros((nl, 2), np.float32)
+            if voice is not None:
+                m = max(0, min(len(voice), nl - no))
+                vg = spec.get("voice_gain")
+                if vg is None:                        # voice sits ~1 dB under the beat, like the reference
+                    vr = 20 * math.log10(float(np.sqrt(np.mean(voice ** 2))) + 1e-9)
+                    vg = min(4.0, max(0.5, 10 ** ((MIX_DB - 1.0 - vr) / 20)))
+                vg = float(vg) * 10 ** (float(spec.get("voice_db", 0) or 0) / 20)
+                lead[no:no + m] += voice[:m] * vg
+            if npre:                                  # the pre-drop builds in, full exactly on the drop
+                g = pre_drop_gain(spec, npre)
+                duck = float(spec.get("pre_duck", 0) or 0)
+                if duck > 0 and voice is not None:    # dips under the voice so the hook stays clear
+                    env = np.zeros(nl, np.float32)
+                    env[no:no + len(voice)] = A.envelope(voice)[:max(0, nl - no)]
+                    g = g * 10 ** (-duck * env[nl - npre:] / 20)
+                lead[nl - npre:] += play[:npre] * g[:, None]
+            dfx = drop_fx(ctx, spec, gain if gain is not None else scene_gain(ctx, spec), nl)
+            if dfx is not None:                       # the stadium/crash land on the drop
+                lead += dfx[0]
+                r = min(len(dfx[1]), len(content))
+                content[:r] = A.soft_limit(content[:r] + dfx[1][:r])
+            lead = A.soft_limit(lead)
+            given = spec.get("intro_word_times")     # seconds into the voice file each word starts
+            starts = given or A.word_times(raw, v.intro_text.split(), secs, vpath if raw is not None else None)
+            nudge = 0.03 if given or raw is not None else 0.0    # the text lands with the sound, not after it
+            v.word_times = [max(0.0, float(t) - nudge) * scale + shift + vo for t in starts]
+            if hits and v.word_times:                 # the first word cuts in on the first stutter
+                v.stutter_hits = [max(0.0, h - 0.02) + vo for h in hits] + [v.word_times[0]]
+                v.word_times[0] = v.stutter_hits[0]
+        else:
+            lead = np.zeros((int(round(v.lead * SR)), 2), np.float32)
+        v.lead = len(lead) / SR
+        v.audio = content                              # what the visualizer listens to
+        v.track = np.concatenate([lead, content])
+        R.attach(v, spec, 60.0 / ctx.proj.tempo, 900 + idx, log, pictures=prepare)   # memes + their sounds
+        if prepare:                                    # (audio-only renders skip building the pictures)
+            v.prepare()
+            O.attach(v, spec, 60.0 / ctx.proj.tempo, log)                             # GIFs, videos, presets
+        scenes.append(v)
+    return scenes
+
+
+def _frame(scenes, starts, fb, f: int, fps: int, eye=None) -> np.ndarray:
+    """frame f of the video: its scene's picture, the hand-drawn boil over everything, then the
+    peeking eye and any reaction meme that's up (both boil on their own)"""
+    t = f / fps
+    si = max(0, min(len(scenes) - 1, int(np.searchsorted(starts, t, side="right")) - 1))
+    lt = t - starts[si]
+    frame = scenes[si].render(lt)
+    if fb is not None and not getattr(scenes[si], "boiled", False):
+        frame = fb.apply(O.draw(scenes[si], lt, frame, under=True), t)
+        frame = O.draw(scenes[si], lt, frame, under=False)
+    else:
+        frame = O.draw(scenes[si], lt, frame)
+    if eye is not None:
+        frame = eye.draw(t, frame)
+    return R.draw(scenes[si], t - starts[si], frame)
+
+
+def peek_eye(plan: dict, scenes, starts, total: float, log=print):
+    """the peeking logo (mascot.py), its peeks planned around what each moment of the video shows;
+    None with "peek_eye": false"""
+    if not plan.get("peek_eye", True):
+        return None
+    from .mascot import PeekEye
+
+    def bare(t):
+        si = max(0, min(len(scenes) - 1, int(np.searchsorted(starts, t, side="right")) - 1))
+        lt = t - starts[si]
+        return R.draw(scenes[si], lt, O.draw(scenes[si], lt, scenes[si].render(lt)))   # (it keeps off the memes and overlays too)
+
+    eye = PeekEye(views.W, views.H, int(plan.get("peek_size", 300)), int(plan.get("peek_seed", 5)))
+    busy = [(starts[i] + r.t0, starts[i] + r.t1) for i, sc in enumerate(scenes) for r in getattr(sc, "reactions", ())]
+    eye.plan(total, bare, log, busy)
+    return eye
+
+
+def _x264(plan: dict, fps: int, out: str, audio: str | None = None, threads: int | None = None) -> list[str]:
+    """ffmpeg reading raw frames on stdin and writing H.264 (with the soundtrack when given)"""
+    cmd = [A.ffmpeg_bin(), "-y", "-v", "error",
+           "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{views.W}x{views.H}", "-r", str(fps), "-i", "-"]
+    if audio:
+        cmd += ["-i", audio]
+    cmd += ["-c:v", "libx264", "-preset", plan.get("x264_preset", "medium"), "-crf", str(plan.get("crf", 16)),
+            "-pix_fmt", "yuv420p"]
+    if threads:
+        cmd += ["-threads", str(threads)]
+    if audio:
+        cmd += ["-c:a", "aac", "-b:a", "320k", "-shortest", "-movflags", "+faststart"]
+    else:
+        cmd += ["-an"]
+    return cmd + [out]
+
+
+# --------------------------------------------------------------------------
+# drawing on every core: the video is cut into parts, forked worker processes draw and encode a
+# part each, and the parts are joined without re-encoding. Every frame is a function of its time
+# (no state carries from frame to frame beyond caches), so a part can start anywhere.
+# --------------------------------------------------------------------------
+WARMUP_FRAMES = 6           # drawn and thrown away before each part, as the stills mode does
+PART_SECONDS = 2.0          # small parts, so a worker that drew an easy stretch picks up another
+X264_THREADS = 2            # per part: the drawing is the slow side, the encoders share what's left
+_JOB = None                 # what the forked workers draw from, set just before they fork
+
+
+def _workers(plan: dict, nframes: int, fps: int) -> int:
+    """how many processes draw the video: plan "workers", else all but two cores (max 8). Short
+    renders, and runs where the fork wouldn't be safe, draw in this process."""
+    from . import FORK_SAFE
+    w = plan.get("workers")
+    w = int(w) if w is not None else max(1, min(8, (os.cpu_count() or 2) - 2))
+    if w <= 1 or nframes < fps * 6 or not FORK_SAFE:
+        return 1
+    return w
+
+
+def _part(task):
+    k, f0, f1, path = task
+    scenes, starts, fb, plan, fps, done, eye = _JOB
+    proc = subprocess.Popen(_x264(plan, fps, path, threads=X264_THREADS), stdin=subprocess.PIPE)
+    try:
+        for f in range(max(0, f0 - WARMUP_FRAMES), f0):
+            _frame(scenes, starts, fb, f, fps, eye)
+        n = 0
+        for f in range(f0, f1):
+            proc.stdin.write(np.ascontiguousarray(_frame(scenes, starts, fb, f, fps, eye)).tobytes())
+            n += 1
+            if n == 15:
+                with done.get_lock():
+                    done.value += n
+                n = 0
+        with done.get_lock():
+            done.value += n
+    finally:
+        proc.stdin.close()
+        rc = proc.wait()
+    if rc != 0:
+        raise RuntimeError(f"ffmpeg failed on part {k} ({rc})")
+    return path
+
+
+def _render_parallel(scenes, starts, fb, plan, fps, nframes, wav, out_path, workers, tmpdir, log, progress,
+                     t_start, total, eye=None):
+    global _JOB
+    import multiprocessing as mp
+    mpc = mp.get_context("fork")
+    parts = max(workers, min(workers * 8, int(nframes / (fps * PART_SECONDS))))
+    bounds = np.linspace(0, nframes, parts + 1).round().astype(int)
+    tasks = [(k, int(a), int(b), os.path.join(tmpdir, f"part{k:03d}.mp4"))
+             for k, (a, b) in enumerate(zip(bounds[:-1], bounds[1:])) if b > a]
+    done = mpc.Value("i", 0)
+    _JOB = (scenes, starts, fb, plan, fps, done, eye)
+    log(f"drawing on {workers} cores, {len(tasks)} parts")
+    pool = mpc.Pool(workers)
+    old = signal.getsignal(signal.SIGTERM)
+
+    def stop(*_):                                      # the app's Stop: take the workers down too
+        pool.terminate()
+        raise SystemExit(143)
+
+    signal.signal(signal.SIGTERM, stop)
+    try:
+        res = pool.map_async(_part, tasks, chunksize=1)
+        last = time.time()
+        while not res.ready():
+            res.wait(0.5)
+            d = done.value
+            if progress:
+                progress(min(0.99, d / nframes))
+            if time.time() - last >= 10:
+                last = time.time()
+                log(f"  {d / fps:5.1f}s / {total:.1f}s   ({d / max(last - t_start, 1e-3):.0f} fps)")
+        paths = res.get()
+        pool.close()
+        pool.join()
+    except BaseException:
+        pool.terminate()
+        raise
+    finally:
+        signal.signal(signal.SIGTERM, old)
+        _JOB = None
+    lst = os.path.join(tmpdir, "parts.txt")
+    with open(lst, "w") as fh:
+        fh.writelines(f"file '{p}'\n" for p in paths)
+    subprocess.run([A.ffmpeg_bin(), "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", lst, "-i", wav,
+                    "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "320k", "-shortest",
+                    "-movflags", "+faststart", out_path], check=True)
+    for p in paths:
+        os.remove(p)
+
+
+def render(plan: dict, out_path: str, stem_dir: str | None = None, log=print, progress=None,
+           max_seconds: float | None = None, stills_dir: str | None = None, still_times=None,
+           audio_only: bool = False) -> str:
+    t_start = time.time()
+    proj = flp.load(plan["project"])
+    log(f"project: {proj.name}  {proj.tempo:g} BPM")
+    src = A.build_sources(proj, stem_dir or plan.get("stems"), log=log)
+    for w in src.warnings:
+        log("warning: " + w)
+    ctx = Ctx(proj, src, plan)
+    scenes = build_scenes(ctx, log=log, prepare=not audio_only)
+    if not audio_only:
+        R.place_all(scenes, log)                       # memes go under the FL picture
+    fps = int(plan.get("fps", 60))
+    total = sum(s.duration for s in scenes)
+    if max_seconds:
+        total = min(total, max_seconds)
+    log(f"{len(scenes)} scenes, {total:.1f}s @ {fps}fps")
+
+    # audio track
+    full = np.concatenate([s.track for s in scenes])[: int(total * SR)]
+    tmpdir = tempfile.mkdtemp(prefix="fltut_")
+    wav = os.path.join(tmpdir, "audio.wav")
+    A.write_wav(wav, full)
+    if audio_only:                                    # just the soundtrack: a quick listen
+        A.write_wav(out_path, full)
+        log("@@scenes " + " ".join(f"{x:.3f}" for x in np.cumsum([0] + [s.duration for s in scenes])[:-1]))
+        log(f"done: {out_path}  ({time.time() - t_start:.0f}s)")
+        return out_path
+
+    # stills mode (for quick checks)
+    if stills_dir:
+        from PIL import Image
+        os.makedirs(stills_dir, exist_ok=True)
+        starts = np.cumsum([0] + [s.duration for s in scenes])
+        eye = peek_eye(plan, scenes, starts, total, log)
+        out = []
+        for t in still_times or []:
+            i = int(np.searchsorted(starts, t, side="right") - 1)
+            i = max(0, min(i, len(scenes) - 1))
+            lt = t - starts[i]
+            sc = scenes[i]
+            # step through earlier frames so stateful meters settle
+            for k in range(6, 0, -1):
+                sc.render(max(0.0, lt - k / fps))
+            fn = os.path.join(stills_dir, f"still_{t:06.2f}.png")
+            fr = sc.render(lt)
+            if plan.get("boil", True) and not getattr(sc, "boiled", False):
+                fr = boil.FrameBoil(views.W, views.H).apply(O.draw(sc, lt, fr, under=True), t)
+                fr = O.draw(sc, lt, fr, under=False)
+            else:
+                fr = O.draw(sc, lt, fr)
+            if eye is not None:
+                fr = eye.draw(t, fr)
+            fr = R.draw(sc, lt, fr)
+            Image.fromarray(fr).save(fn)
+            out.append(fn)
+        return "\n".join(out)
+
+    nframes = int(round(total * fps))
+    starts = np.cumsum([0] + [s.duration for s in scenes])
+    fb = boil.FrameBoil(views.W, views.H) if plan.get("boil", True) else None
+    eye = peek_eye(plan, scenes, starts, total, log)
+    workers = _workers(plan, nframes, fps)
+    if workers > 1:
+        _render_parallel(scenes, starts, fb, plan, fps, nframes, wav, out_path, workers, tmpdir, log, progress,
+                         t_start, total, eye)
+    else:
+        proc = subprocess.Popen(_x264(plan, fps, out_path, audio=wav), stdin=subprocess.PIPE)
+        try:
+            for f in range(nframes):
+                proc.stdin.write(np.ascontiguousarray(_frame(scenes, starts, fb, f, fps, eye)).tobytes())
+                if progress and f % 15 == 0:
+                    progress(f / nframes)
+                if f and f % (fps * 10) == 0:
+                    el = time.time() - t_start
+                    log(f"  {f / fps:5.1f}s / {total:.1f}s   ({f / max(el, 1e-3):.0f} fps)")
+        finally:
+            proc.stdin.close()
+            rc = proc.wait()
+        if rc != 0:
+            raise RuntimeError(f"ffmpeg failed ({rc})")
+    if progress:
+        progress(1.0)
+    log(f"done: {out_path}  ({time.time() - t_start:.0f}s)")
+    return out_path

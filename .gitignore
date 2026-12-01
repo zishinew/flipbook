@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.mp4
+Flipbook.app/
+graphify-out/
+mac/.build/
+mac/.swiftpm/
+.DS_Store
+examples/*.wav
+examples/*.png

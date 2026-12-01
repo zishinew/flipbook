@@ -1,0 +1,102 @@
+{
+  "project": "/Users/zishine/prod/wip/flower/flower.flp",
+  "fps": 60,
+  "width": 1080,
+  "height": 1920,
+  "gap": 0.55,
+  "fade": 0.45,
+  "scenes": [
+    {
+      "kind": "playlist",
+      "title": "beat preview",
+      "subtitle": "@yearofziova + @_sen0wya_",
+      "start_bar": 16,
+      "bars": 8,
+      "audio": "mix",
+      "flower": true,
+      "visualizer": true,
+      "tracks": "all",
+      "intro_text": "how to make beats like",
+      "intro_seconds": 1.6
+    },
+    {
+      "kind": "waveform",
+      "title": "original loop by @_sen0wya_",
+      "subtitle": "",
+      "channel": 14,
+      "label": "agony 130 d#min -117c",
+      "sample_offset": 0.0,
+      "bars": 4,
+      "audio": "sample"
+    },
+    {
+      "kind": "waveform",
+      "title": "flipped and processed",
+      "subtitle": "",
+      "channel": 6,
+      "label": "loop flipped",
+      "start_bar": 0,
+      "bars": 4,
+      "audio": [
+        6
+      ]
+    },
+    {
+      "kind": "pianoroll",
+      "title": "serum 2 lead",
+      "subtitle": "",
+      "pattern": 6,
+      "channels": [
+        7
+      ],
+      "start_bar": 16,
+      "bars": 4,
+      "audio": [
+        7
+      ]
+    },
+    {
+      "kind": "playlist",
+      "title": "hard hitting drums\n+ atmospheric sounds",
+      "subtitle": "",
+      "start_bar": 8,
+      "bars": 8,
+      "audio": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        10,
+        11,
+        12
+      ],
+      "tracks": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        7,
+        8,
+        9,
+        10
+      ],
+      "visualizer": false,
+      "flower": false
+    },
+    {
+      "kind": "playlist",
+      "title": "final beat!",
+      "subtitle": "@yearofziova + @_sen0wya_",
+      "start_bar": 12,
+      "bars": 12,
+      "audio": "mix",
+      "flower": false,
+      "visualizer": true,
+      "tracks": "all",
+      "fade_out": 1.4
+    }
+  ]
+}

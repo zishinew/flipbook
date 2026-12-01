@@ -82,7 +82,7 @@ private struct GuideStep {
                   art: .hook),
         GuideStep(eyebrow: "IN FLIPBOOK \u{00B7} 3 OF 3", short: "Shape it, render it",
                   title: "Shape the scenes, then render.",
-                  body: "Click a scene to choose its bars and the sounds it plays; the preview on the right redraws as you go. **Listen** (\u{2318}L) to check it, then **Render video** (\u{2318}R). The MP4 is saved next to your project.",
+                  body: "Click a scene to choose its bars and the sounds it plays; the preview on the right redraws as you go. **Listen** (\u{2318}L) to check it, then **Render video** (\u{2318}R) and choose where the MP4 goes. Later renders go to the same place; **Render Video As\u{2026}** (\u{21E7}\u{2318}R) picks another.",
                   art: .render),
     ]
 }
@@ -853,7 +853,7 @@ struct EditorTour: View {
              body: "A still of the scene as it will look in the video, redrawn a moment after each change. Drag the line under it to move through the scene.",
              side: .left),
         Stop(id: "actions", title: "Hear it, then render it",
-             body: "Listen (\u{2318}L) plays the soundtrack from the selected scene. Render video (\u{2318}R) makes the MP4, saved next to your project.",
+             body: "Listen (\u{2318}L) plays the soundtrack from the selected scene. Render video (\u{2318}R) makes the MP4: the first time, you choose where it goes. Right-click it to pick another place.",
              side: .below),
     ]
 

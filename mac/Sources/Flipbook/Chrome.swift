@@ -102,10 +102,17 @@ struct TopBar: View {
                 }
                 .buttonStyle(BarButtonStyle(on: showPreview))
                 .help(showPreview ? "Hide the picture of the scene (⌥⌘P)" : "Show a picture of the scene that redraws as you edit (⌥⌘P)")
-                Button("Render video") { studio.render() }
+                Button("Render video") { renderVideo(studio) }
                     .buttonStyle(PinkButtonStyle(compact: true))
                     .disabled(studio.busy)
-                    .help("Render the whole video. Saves the plan first. (⌘R)")
+                    .help(studio.chosenVideoURL.map { "Render the whole video to \(($0.path as NSString).abbreviatingWithTildeInPath). Saves the plan first. Right-click to render somewhere else. (⌘R)" }
+                          ?? "Render the whole video. The first time, you choose where it goes. Saves the plan first. (⌘R)")
+                    .contextMenu {
+                        Button("Render To\u{2026}") { renderVideo(studio, choosing: true) }
+                        if let v = studio.chosenVideoURL, FileManager.default.fileExists(atPath: v.path) {
+                            Button("Show the Video in Finder") { NSWorkspace.shared.activateFileViewerSelecting([v]) }
+                        }
+                    }
                     .padding(.leading, 10)
             }
             .tourAnchor("actions")

@@ -75,7 +75,7 @@ the arrangement, or per-channel audio, so it can't build these scenes. This tool
      in on); **Voice**, the line (with play), its volume, effects and EQ; **Key word & picture**, its font and
      colour, the picture and its size; **Into the drop**, how many beats the beat fades in for before the drop;
      **Overlays**, the same as a scene's, over the hook (until the drop unless you give it a length).
-   - **Settings:** the .flp, stems folder, output file, 30/60 fps, final or draft quality, boil, and the
+   - **Settings:** the .flp, stems folder, where the video renders to, 30/60 fps, final or draft quality, boil, and the
      silence and fades between scenes.
    - **Preview** (the column on the right; the top bar's panel button or ⌥⌘P hides it): a still of the scene
      you're editing, as it will look in the video, redrawn a moment after each change. Drag the line
@@ -87,7 +87,9 @@ the arrangement, or per-channel audio, so it can't build these scenes. This tool
 4. **Listen** (⌘L) mixes the whole soundtrack in a few seconds and plays it from the selected scene, with
    the scenes laid out under it to click through. **Preview scene** (⇧⌘P) renders just the selected scene
    quickly (30 fps). **Render video** (⌘R) saves the plan and renders the full video with a progress bar.
-   ⌘S saves the plan.
+   The first time, it asks where to save the MP4; the plan remembers it, so later renders go to the same
+   file. **Render Video As…** (⇧⌘R, or right-click Render video) picks another place, and so does
+   *Render to* in Settings. ⌘S saves the plan.
 
 The old Tk window is still there as `python3 -m fltut gui` if the Mac app can't be built.
 

@@ -79,7 +79,9 @@ struct FlipbookApp: App {
                     .disabled(studio.selectedSceneID == nil || studio.busy)
                 Button(showPreview ? "Hide Preview" : "Show Preview") { withAnimation(Motion.snappy) { showPreview.toggle() } }
                     .keyboardShortcut("p", modifiers: [.command, .option]).disabled(!studio.hasPlan)
-                Button("Render Video") { studio.render() }.keyboardShortcut("r").disabled(!studio.hasPlan || studio.busy)
+                Button("Render Video") { renderVideo(studio) }.keyboardShortcut("r").disabled(!studio.hasPlan || studio.busy)
+                Button("Render Video As\u{2026}") { renderVideo(studio, choosing: true) }
+                    .keyboardShortcut("r", modifiers: [.command, .shift]).disabled(!studio.hasPlan || studio.busy)
                 Divider()
                 Button("Stop") { studio.stopJob() }.keyboardShortcut(".").disabled(!studio.busy)
             }

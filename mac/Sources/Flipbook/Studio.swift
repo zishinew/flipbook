@@ -84,7 +84,7 @@ final class Studio {
         scenes = raw.map { SceneItem(d: $0.filter { !introKeys.contains($0.key) }) }
         top = d
         planURL = url
-        videoURL = url.deletingPathExtension().appendingPathExtension("mp4")
+        videoURL = chosenVideoURL ?? url.deletingPathExtension().appendingPathExtension("mp4")
         openedHook = (intro.str("intro_text") ?? "", intro["intro_word_times"])
         listen?.stop()
         listen = nil
@@ -521,8 +521,11 @@ final class Studio {
         return t
     }
 
+    /// where Render video saves, once you've chosen (kept in the plan as "video")
+    var chosenVideoURL: URL? { top.str("video").map { URL(fileURLWithPath: $0) } }
+
     var defaultVideoURL: URL {
-        if let v = videoURL { return v }
+        if let v = chosenVideoURL ?? videoURL { return v }
         if let p = planURL { return p.deletingPathExtension().appendingPathExtension("mp4") }
         let flp = URL(fileURLWithPath: projectPath ?? NSHomeDirectory() + "/tutorial.flp")
         return flp.deletingLastPathComponent()

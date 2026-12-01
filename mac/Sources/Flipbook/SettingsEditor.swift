@@ -29,8 +29,8 @@ struct SettingsEditor: View {
                         Task { await studio.inspect() }
                     }) { chooseStems(studio) }
                 }
-                Field(label: "Video file") {
-                    PathRow(path: studio.defaultVideoURL.path, empty: "") { chooseVideo(studio) }
+                Field(label: "Render to", help: "Where Render video saves the MP4. You choose it the first time you render; change it here, with Video \u{25B8} Render Video As\u{2026} (\u{21E7}\u{2318}R), or by right-clicking Render video.") {
+                    PathRow(path: studio.chosenVideoURL?.path, empty: "Asked the first time you render") { chooseVideo(studio) }
                 }
                 if let m = studio.info?.missing_samples, !m.isEmpty {
                     Field(label: "Missing samples", note: "Their sounds are silent. Export stems or put the samples back.") {
@@ -129,12 +129,34 @@ func chooseStems(_ studio: Studio) {
     }
 }
 
-func chooseVideo(_ studio: Studio) {
+/// where the video goes: kept in the plan, so the next render (and the next time you open it) goes there too
+@discardableResult
+func chooseVideo(_ studio: Studio, rendering: Bool = false) -> Bool {
     let p = NSSavePanel()
     p.allowedContentTypes = [.mpeg4Movie]
+    p.canCreateDirectories = true
+    p.isExtensionHidden = false
+    p.title = rendering ? "Render Video" : "Render To"
+    p.message = "Choose where to save the video."
+    p.prompt = rendering ? "Render" : "Choose"
     p.nameFieldStringValue = studio.defaultVideoURL.lastPathComponent
     p.directoryURL = studio.defaultVideoURL.deletingLastPathComponent()
-    if p.runModal() == .OK, let u = p.url { studio.videoURL = u }
+    guard p.runModal() == .OK, let u = p.url else { return false }
+    studio.top["video"] = .string(u.path)
+    studio.videoURL = u
+    return true
+}
+
+/// Render video: the first time (or when the folder it went to is gone, or `choosing`), ask where it goes
+func renderVideo(_ studio: Studio, choosing: Bool = false) {
+    guard !studio.busy, studio.hasPlan else { return }
+    let folderGone = studio.chosenVideoURL.map {
+        !FileManager.default.fileExists(atPath: $0.deletingLastPathComponent().path)
+    } ?? true
+    if choosing || folderGone {
+        guard chooseVideo(studio, rendering: true) else { return }
+    }
+    studio.render()
 }
 
 func openPlanPanel(_ studio: Studio) {

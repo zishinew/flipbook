@@ -36,7 +36,10 @@ the arrangement, or per-channel audio, so it can't build these scenes. This tool
    as `/Applications/Flipbook.app`, replacing the one there, so Spotlight finds it (`FLIPBOOK_APP=/path/Flipbook.app`
    installs it somewhere else; an open Flipbook keeps running until you reopen it). Run `mac/make_signing_cert.sh`
    once first: it makes a signing certificate on your Mac, so macOS remembers that Flipbook may read your
-   Downloads (or Desktop, Documents) folder instead of asking again after every rebuild. It opens on **Projects**: your recent plans as covers (the hook as the preview
+   Downloads (or Desktop, Documents) folder instead of asking again after every rebuild. The first time it
+   opens, a guide walks through what to do in FL Studio and then in Flipbook, and the first project you open
+   gets a short tour of the editor; both show once, and *Help ▸ Flipbook Guide* / *Tour the Editor* bring
+   them back. It opens on **Projects**: your recent plans as covers (the hook as the preview
    last drew it, else a frame of the rendered video, which plays when you rest the pointer on it). **New
    project** (⌘N) takes an `.flp` and plans the scenes for you; **Open…** (⌘O) takes a saved plan (`.json`);
    dropping either anywhere on the window or on the icon works too. Search (⌘F, Return opens the first

@@ -67,6 +67,11 @@ struct FlipbookApp: App {
                 Button("Move Down") { if let id = studio.selectedSceneID { studio.move(id, by: 1) } }
                     .keyboardShortcut(.downArrow, modifiers: [.command, .option]).disabled(studio.selectedSceneID == nil)
             }
+            CommandGroup(replacing: .help) {
+                Button("Flipbook Guide") { GuideModel.shared.showGuide() }
+                Button("Tour the Editor") { GuideModel.shared.startTour() }
+                    .disabled(!studio.hasPlan || studio.opening != nil)
+            }
             CommandMenu("Video") {
                 Button("Listen") { studio.listenNow() }.keyboardShortcut("l").disabled(!studio.hasPlan || studio.busy)
                 Button("Preview Scene") { if let id = studio.selectedSceneID { studio.previewScene(id) } }

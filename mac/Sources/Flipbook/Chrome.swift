@@ -10,23 +10,28 @@ enum Chrome {
 }
 
 struct Workspace: View {
+    @Environment(Studio.self) private var studio
     @AppStorage("showPreview") private var showPreview = true
     @AppStorage("sidebarWidth") private var sidebarWidth: Double = 264
     @AppStorage("previewWidth") private var previewWidth: Double = 300
+    @State private var guide = GuideModel.shared
 
     var body: some View {
         HStack(spacing: 0) {
             Sidebar().frame(width: sidebarWidth)
+                .tourAnchor("sidebar")
             ResizeHandle(width: $sidebarWidth, range: 220...400)
             VStack(spacing: 0) {
                 TopBar(showPreview: $showPreview)
                 HStack(spacing: 0) {
                     DetailView()
                         .safeAreaInset(edge: .bottom, spacing: 0) { BottomBar() }
+                        .tourAnchor("editor")
                     if showPreview {
                         HStack(spacing: 0) {
                             ResizeHandle(width: $previewWidth, range: 240...520, fromRight: true)
                             PreviewPane().frame(width: previewWidth)
+                                .tourAnchor("preview")
                         }
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
@@ -35,6 +40,21 @@ struct Workspace: View {
             .background(Color.white)
         }
         .ignoresSafeArea(.container, edges: .top)
+        .overlayPreferenceValue(TourAnchorKey.self) { anchors in
+            if guide.touring {
+                GeometryReader { g in
+                    EditorTour(rects: anchors.mapValues { g[$0] }, size: g.size)
+                }
+                .ignoresSafeArea()
+                .transition(.opacity)
+            }
+        }
+        // the first time a project opens, once it has settled in: the tour
+        .task(id: studio.opening == nil) {
+            guard studio.opening == nil else { return }
+            try? await Task.sleep(for: .milliseconds(700))
+            if !Task.isCancelled { guide.offerTour() }
+        }
     }
 }
 
@@ -65,27 +85,30 @@ struct TopBar: View {
             }
             .animation(Motion.fade, value: studio.dirty)
             Spacer(minLength: 16)
-            Button { studio.listenNow() } label: { Label("Listen", systemImage: "headphones") }
+            HStack(spacing: 2) {
+                Button { studio.listenNow() } label: { Label("Listen", systemImage: "headphones") }
+                    .buttonStyle(BarButtonStyle())
+                    .disabled(studio.busy)
+                    .help("Hear the whole soundtrack from the selected scene (⌘L)")
+                Button { if let id = studio.selectedSceneID { studio.previewScene(id) } } label: {
+                    Label("Preview video", systemImage: "play.rectangle")
+                }
                 .buttonStyle(BarButtonStyle())
-                .disabled(studio.busy)
-                .help("Hear the whole soundtrack from the selected scene (⌘L)")
-            Button { if let id = studio.selectedSceneID { studio.previewScene(id) } } label: {
-                Label("Preview video", systemImage: "play.rectangle")
+                .disabled(studio.busy || studio.selectedSceneID == nil)
+                .help("A quick, lower quality video of the selected scene (⇧⌘P)")
+                Button { withAnimation(Motion.snappy) { showPreview.toggle() } } label: {
+                    Label(showPreview ? "Hide preview" : "Show preview", systemImage: "sidebar.right")
+                        .labelStyle(.iconOnly)
+                }
+                .buttonStyle(BarButtonStyle(on: showPreview))
+                .help(showPreview ? "Hide the picture of the scene (⌥⌘P)" : "Show a picture of the scene that redraws as you edit (⌥⌘P)")
+                Button("Render video") { studio.render() }
+                    .buttonStyle(PinkButtonStyle(compact: true))
+                    .disabled(studio.busy)
+                    .help("Render the whole video. Saves the plan first. (⌘R)")
+                    .padding(.leading, 10)
             }
-            .buttonStyle(BarButtonStyle())
-            .disabled(studio.busy || studio.selectedSceneID == nil)
-            .help("A quick, lower quality video of the selected scene (⇧⌘P)")
-            Button { withAnimation(Motion.snappy) { showPreview.toggle() } } label: {
-                Label(showPreview ? "Hide preview" : "Show preview", systemImage: "sidebar.right")
-                    .labelStyle(.iconOnly)
-            }
-            .buttonStyle(BarButtonStyle(on: showPreview))
-            .help(showPreview ? "Hide the picture of the scene (⌥⌘P)" : "Show a picture of the scene that redraws as you edit (⌥⌘P)")
-            Button("Render video") { studio.render() }
-                .buttonStyle(PinkButtonStyle(compact: true))
-                .disabled(studio.busy)
-                .help("Render the whole video. Saves the plan first. (⌘R)")
-                .padding(.leading, 10)
+            .tourAnchor("actions")
         }
         .padding(.leading, 12).padding(.trailing, 12)
         .frame(height: Chrome.barHeight)

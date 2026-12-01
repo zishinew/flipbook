@@ -8,6 +8,7 @@ struct ContentView: View {
     @AppStorage("showPreview") private var showPreview = true
     @State private var window: NSWindow?
     @State private var dropping = false
+    @State private var guide = GuideModel.shared
     @Namespace private var ns
 
     /// the preview takes a column of its own: widen the window (smoothly, within the screen) so the
@@ -39,6 +40,9 @@ struct ContentView: View {
             }
             .overlay {
                 if dropping && studio.opening == nil && studio.hasPlan { DropOverlay().transition(.opacity) }
+            }
+            .overlay {
+                if guide.showingGuide { Guide().transition(.opacity).zIndex(3) }
             }
             .animation(Motion.fade, value: dropping)
             .navigationTitle(studio.title)

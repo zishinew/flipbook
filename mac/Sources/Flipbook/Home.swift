@@ -153,6 +153,7 @@ struct Home: View {
             try? await Task.sleep(for: .milliseconds(30))
             withAnimation(.easeOut(duration: 0.3)) { appeared = true }
             gridFocused = true
+            offerGuide()
             return
         }
         Launch.fresh = false
@@ -160,6 +161,7 @@ struct Home: View {
             splash = false
             lettersIn = true
             appeared = true
+            offerGuide()
             return
         }
         try? await Task.sleep(for: .milliseconds(60))
@@ -176,6 +178,15 @@ struct Home: View {
             try? await Task.sleep(for: .milliseconds(skip ? 60 : 200))
             withAnimation(.easeOut(duration: 0.3)) { appeared = true }
             gridFocused = true
+            offerGuide()
+        }
+    }
+
+    /// the very first time: the guide to FL Studio and Flipbook, once home has come in
+    private func offerGuide() {
+        Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            if studio.opening == nil, !studio.hasPlan { GuideModel.shared.offerGuide() }
         }
     }
 

@@ -41,6 +41,22 @@ struct SettingsEditor: View {
                     Field(label: "Problem") { Text(e).font(Theme.font(12)).foregroundStyle(Theme.pinkDeep) }
                 }
             }
+            EditorSection(title: "Look") {
+                Field(label: "Colour", help: "The one colour the video is drawn in: titles, clips, notes, the visualizer, the petals.") {
+                    AccentPicker(hex: Binding(get: { s.str("accent") }, set: { v in
+                        if let v, v.lowercased() != VideoLook.defaultAccent {
+                            t.wrappedValue["accent"] = .string(v)
+                        } else {
+                            t.wrappedValue.removeValue(forKey: "accent")
+                        }
+                    }))
+                }
+                Field(label: "Style", help: VideoLook.help(s.str("look"))) {
+                    Segments(selection: Binding(get: { VideoLook.normal(s.str("look")) }, set: { v in
+                        if v == "filled" { t.wrappedValue.removeValue(forKey: "look") } else { t.wrappedValue["look"] = .string(v) }
+                    }), options: VideoLook.looks)
+                }
+            }
             EditorSection(title: "Video") {
                 Field(label: "Frame rate") {
                     Segments(selection: t.number("fps", 60), options: [(30.0, "30 fps"), (60.0, "60 fps")])
@@ -84,7 +100,146 @@ struct SettingsEditor: View {
                 }
             }
         }
+        .onDisappear { ColorPanelLink.shared.detach() }
     }
+}
+
+/// the video's accent colour and style, as the engine reads them (fltut/style.py: "accent", "look")
+enum VideoLook {
+    static let defaultAccent = "#ff2d6f"
+    static let presets: [(String, String)] = [("#ff2d6f", "Pink"), ("#e8262b", "Red"), ("#ff6a13", "Orange"),
+                                              ("#13a05a", "Green"), ("#2a62ff", "Blue"), ("#7b3cf0", "Violet")]
+    static let looks: [(String, String)] = [("filled", "Filled"), ("outline", "Outline"), ("tint", "Tint"), ("mono", "Mono")]
+
+    static func normal(_ look: String?) -> String { looks.contains { $0.0 == look } ? look! : "filled" }
+
+    static func help(_ look: String?) -> String {
+        switch normal(look) {
+        case "outline": return "Clips, notes and the visualizer as outlines, with what's in them drawn in the colour. The hook is outlined too."
+        case "tint": return "Pale blocks of the colour, with what's in them drawn in the colour itself."
+        case "mono": return "Black ink, with the colour only on what's playing: the playhead, the notes that sound, the hook's key word."
+        default: return "Solid blocks of the colour, with what's in them cut out in white."
+        }
+    }
+
+    static func rgb(_ hex: String?) -> [Double]? {
+        guard var h = hex?.trimmingCharacters(in: .whitespaces) else { return nil }
+        if h.hasPrefix("#") { h.removeFirst() }
+        if h.count == 3 { h = h.map { "\($0)\($0)" }.joined() }
+        guard h.count == 6, let v = UInt32(h, radix: 16) else { return nil }
+        return [Double(v >> 16 & 0xff), Double(v >> 8 & 0xff), Double(v & 0xff)]
+    }
+
+    static func color(_ hex: String?) -> Color {
+        let c = rgb(hex) ?? rgb(defaultAccent)!
+        return Color(red: c[0] / 255, green: c[1] / 255, blue: c[2] / 255)
+    }
+
+    static func hex(_ c: Color) -> String? {
+        guard let n = NSColor(c).usingColorSpace(.sRGB) else { return nil }
+        let v = [n.redComponent, n.greenComponent, n.blueComponent].map { Int(($0 * 255).rounded()).clamped(0, 255) }
+        return String(format: "#%02x%02x%02x", v[0], v[1], v[2])
+    }
+
+    /// the hook's key word colour when the scene doesn't set one: a lighter tint of the accent (the
+    /// accent itself in mono), as style.set_look works it out
+    static func keyWordTint(accent: String?, look: String?) -> [Double] {
+        let c = rgb(accent) ?? rgb(defaultAccent)!
+        if normal(look) == "mono" { return c }
+        if c == rgb(defaultAccent)! { return [255, 128, 168] }
+        return c.map { ($0 + (255 - $0) * 0.395).rounded() }
+    }
+}
+
+private extension Int {
+    func clamped(_ lo: Int, _ hi: Int) -> Int { Swift.min(hi, Swift.max(lo, self)) }
+}
+
+/// a few accent colours as flat squares (the chosen one framed in ink), then any colour
+struct AccentPicker: View {
+    @Binding var hex: String?
+    @State private var hovered: String?
+
+    var body: some View {
+        let current = (hex ?? VideoLook.defaultAccent).lowercased()
+        let custom = !VideoLook.presets.contains { $0.0 == current }
+        HStack(spacing: 4) {
+            ForEach(VideoLook.presets, id: \.0) { p in
+                let on = p.0 == current
+                Button { withAnimation(Motion.quick) { hex = p.0 } } label: {
+                    Rectangle().fill(VideoLook.color(p.0)).frame(width: 18, height: 18)
+                        .padding(3)
+                        .overlay(Rectangle().strokeBorder(on ? Theme.ink : hovered == p.0 ? Color(white: 0.78) : .clear,
+                                                          lineWidth: 1.5))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(p.1)
+                .onHover { h in withAnimation(Motion.quick) { hovered = h ? p.0 : (hovered == p.0 ? nil : hovered) } }
+                .accessibilityLabel(p.1)
+                .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+            }
+            Rectangle().fill(Theme.hair).frame(width: 1, height: 18).padding(.horizontal, 6)
+            Button {
+                ColorPanelLink.shared.open(NSColor(VideoLook.color(current))) { c in
+                    if let h = VideoLook.hex(Color(nsColor: c)) { hex = h }
+                }
+            } label: {
+                ZStack {
+                    Rectangle().fill(custom ? VideoLook.color(current) : hovered == "custom" ? Theme.hover : Theme.field)
+                    if !custom {
+                        Image(systemName: "eyedropper").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.muted)
+                    }
+                }
+                .frame(width: 18, height: 18)
+                .padding(3)
+                .overlay(Rectangle().strokeBorder(custom ? Theme.ink : hovered == "custom" ? Color(white: 0.78) : .clear,
+                                                  lineWidth: 1.5))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Any colour")
+            .onHover { h in withAnimation(Motion.quick) { hovered = h ? "custom" : (hovered == "custom" ? nil : hovered) } }
+            .accessibilityLabel("Any colour")
+            if custom {
+                Text(current.uppercased()).font(Theme.font(12, .medium)).foregroundStyle(Theme.muted)
+                    .padding(.leading, 4)
+            }
+            if hex != nil {
+                ResetButton(help: "Back to the pink") { hex = nil }.padding(.leading, 2)
+            }
+        }
+    }
+}
+
+/// the shared colour panel, wired to one setter at a time (SwiftUI's own colour well is a rounded pill)
+@MainActor
+final class ColorPanelLink: NSObject {
+    static let shared = ColorPanelLink()
+    private var set: ((NSColor) -> Void)?
+
+    func open(_ color: NSColor, set: @escaping (NSColor) -> Void) {
+        let p = NSColorPanel.shared
+        p.setTarget(nil)
+        p.setAction(nil)
+        p.showsAlpha = false
+        p.isContinuous = true
+        p.color = color
+        self.set = set
+        p.setTarget(self)
+        p.setAction(#selector(changed(_:)))
+        p.orderFront(nil)
+    }
+
+    /// stop sending colours (the panel stays open)
+    func detach() {
+        guard set != nil else { return }
+        set = nil
+        NSColorPanel.shared.setTarget(nil)
+        NSColorPanel.shared.setAction(nil)
+    }
+
+    @objc private func changed(_ p: NSColorPanel) { set?(p.color) }
 }
 
 struct PathRow: View {

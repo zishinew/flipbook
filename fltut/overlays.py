@@ -42,9 +42,17 @@ from . import boil as B
 from . import style as S
 
 W, H = 1080, 1920
-PINK = S.PINK
+PINK = S.ACCENT                      # the plan's accent (see style.set_look)
 SOFT = (255, 150, 185)
 DARK = (34, 30, 38)
+
+
+@S.on_change
+def _recolor():
+    global PINK, SOFT
+    PINK = S.ACCENT
+    SOFT = (255, 150, 185) if S.ACCENT == S.DEFAULT_ACCENT else S._mix(S.ACCENT, S.BG, 0.5)
+
 CACHE = os.path.join(os.path.expanduser("~"), ".cache", "fltut", "overlays")
 CACHE_LIMIT = 4 << 30                # bytes of decoded video kept; the oldest go first
 VIDEO_SECONDS = 12.0
@@ -233,14 +241,14 @@ def _straight(canvas: np.ndarray) -> np.ndarray:
     return np.concatenate([np.clip(rgb, 0, 255), np.clip(a * 255, 0, 255)], -1).astype(np.uint8)
 
 
-def _mask_sprite(size: int, draw, color=PINK, ss: int = 4, aspect: float = 1.0) -> np.ndarray:
+def _mask_sprite(size: int, draw, color=None, ss: int = 4, aspect: float = 1.0) -> np.ndarray:
     """an RGBA sprite in one colour, its shape drawn by draw(ImageDraw, w, h) at ss times the size"""
     w, h = size, max(1, round(size * aspect))
     m = Image.new("L", (w * ss, h * ss), 0)
     draw(ImageDraw.Draw(m), w * ss, h * ss)
     m = np.asarray(m.resize((w, h), Image.BOX), np.uint8)
     out = np.zeros((h, w, 4), np.uint8)
-    out[..., :3] = color
+    out[..., :3] = PINK if color is None else color
     out[..., 3] = m
     return out
 

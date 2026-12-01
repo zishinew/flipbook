@@ -350,9 +350,9 @@ struct NoteLengthSlider: View {
 
 struct LookSection: View {
     let d: Binding<Dict>
+    @Environment(Studio.self) private var studio
     static let fonts = [("got heroin", "Got Heroin"), ("bodoni italic", "Bodoni italic"), ("didot italic", "Didot italic"),
                         ("snell", "Snell Roundhand"), ("new york italic", "New York italic")]
-    static let defaultColor = [255.0, 128, 168]
 
     var body: some View {
         let s = d.wrappedValue
@@ -365,7 +365,8 @@ struct LookSection: View {
             }
             Field(label: "Key word colour") {
                 HStack(spacing: 12) {
-                    let rgb = s["hook_color"]?.doubles ?? Self.defaultColor
+                    let rgb = s["hook_color"]?.doubles
+                        ?? VideoLook.keyWordTint(accent: studio.top.str("accent"), look: studio.top.str("look"))
                     ColorPicker("", selection: Binding(get: {
                         Color(red: rgb[0] / 255, green: rgb[1] / 255, blue: rgb[2] / 255)
                     }, set: { c in

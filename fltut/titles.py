@@ -12,15 +12,23 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from . import boil as B
+from . import style as S
 from .audio import SR
 from .stage3d import FONT as GEIST, SAKURA_SHADOW, petal_image
 
 W, H = 1080, 1920
-PINK = np.array([255, 45, 111], np.float32)
+PINK = np.array(S.PINK, np.float32)          # the plan's accent (see style.set_look)
 PLUM = np.array([60, 10, 27], np.float32)
 VIEW_Y = 390                     # top of the 3D picture
 VIEW_SIZE = (984, 1110)          # the 3D picture, inset with padding like the user's video.mp4
 BOX = PINK                       # the visualizer's box: the same pink as the title and petals
+
+
+@S.on_change
+def _recolor():
+    global PINK, BOX
+    PINK = BOX = np.array(S.PINK, np.float32)
+
 DECAL = (150, 200)               # the corner sakura's center
 
 FONTS = {                        # name -> (path, collection index[, weight])
@@ -88,11 +96,11 @@ class InkText:
     """centered text in one solid color with the osunn wordmark's dry-brush edge: a slight wobble
     and a few specks where the paint skipped. Optionally boils (several drawings cycled)."""
 
-    def __init__(self, text: str, font: str, px: int, cx: float, cy: float, color=PINK, track: float = 0.0,
+    def __init__(self, text: str, font: str, px: int, cx: float, cy: float, color=None, track: float = 0.0,
                  drawings: int = 1, fps_boil: int = 12, shadow=PLUM, shadow_alpha: float = 0.16, seed: int = 0):
         m = _mask(text, font, px, track) if text else np.zeros((2, 2), np.float32)
         h, w = m.shape
-        self.color = np.asarray(color, np.float32)
+        self.color = np.asarray(PINK if color is None else color, np.float32)
         cols = np.where(m.max(0) > 0.1)[0]
         rows = np.where(m.max(1) > 0.1)[0]
         a, b = (cols.min(), cols.max()) if len(cols) else (0, 1)
@@ -148,7 +156,7 @@ class PagePetals:
 
     def __init__(self, n: int = 14, seed: int = 3):
         rng = np.random.default_rng(seed)
-        spr = petal_image(96, base=tuple(PINK.astype(int)), tip=tuple(PINK.astype(int)))
+        spr = petal_image(96, base=S.ACCENT, tip=S.ACCENT)
         self.front = [Image.fromarray(d) for d in B.sprite_drawings(spr, seed)]      # boiled like the page
         self.back = [im.transpose(Image.FLIP_LEFT_RIGHT) for im in self.front]
         self.p = [dict(x=rng.uniform(-40, W), y=rng.uniform(-200, H), vy=rng.uniform(70, 150),
@@ -179,7 +187,7 @@ class WaveBox:
     SS = 3
 
     def __init__(self, mono: np.ndarray, cx: float, cy: float, w: int = 560, h: int = 170,
-                 color=BOX, span: float = 0.5, gain: float = 0.95, delay: float = 0.25):
+                 color=None, span: float = 0.5, gain: float = 0.95, delay: float = 0.25):
         m = np.asarray(mono, np.float32)
         # the top end only (the mix minus a ~0.6 ms moving average): hats, snares and the edges of
         # every hit, so the line is spiky and alive instead of riding the 808 at full scale
@@ -191,7 +199,8 @@ class WaveBox:
         self.mono = m - avg
         self.peak = float(np.percentile(np.abs(self.mono), 99.8)) or 1.0
         self.x0, self.y0 = int(round(cx - w / 2)), int(round(cy - h / 2))
-        self.w, self.h, self.color, self.span, self.gain = w, h, np.asarray(color, np.float32), span, gain
+        self.w, self.h, self.span, self.gain = w, h, span, gain
+        self.color = np.asarray(BOX if color is None else color, np.float32)
         self.delay = delay
         self.inset = 26
         self.n = (w - 2 * self.inset) // 2
@@ -222,17 +231,25 @@ class WaveBox:
             return
         x0, w, h = self.x0 - origin[0], self.w, self.h
         y0 = self.y0 - origin[1] + int(round((1 - g) * 60))   # the box drops in from below
-        f[y0:y0 + h, x0:x0 + w] += (self.color - f[y0:y0 + h, x0:x0 + w]) * g
-        S = self.SS
+        # filled / mono: a solid box, the wave cut out in white; outline: the box's border and the wave
+        # in the colour on white; tint: a pale box, the wave and border in the colour
+        c = self.color
+        fill, wave = {"outline": (np.full(3, 255, np.float32), c),
+                      "tint": (c + (255 - c) * 0.72, c)}.get(S.LOOK, (c, np.full(3, 255, np.float32)))
+        reg = f[y0:y0 + h, x0:x0 + w]
+        reg += (fill - reg) * g
+        if S.LOOK in ("outline", "tint"):
+            e = S.edge(h, w, 3 if S.LOOK == "outline" else 2)
+            reg += (c - reg) * (e * g)[..., None]
+        ss = self.SS
         amp = (h / 2 - 22) * g
         y = h / 2 - self._line(t) * amp
         xs = self.inset + np.arange(self.n) * 2
-        im = Image.new("L", (w * S, h * S), 0)
-        ImageDraw.Draw(im).line([(x * S, yy * S) for x, yy in zip(xs, y)], fill=255, width=int(1.6 * S),
+        im = Image.new("L", (w * ss, h * ss), 0)
+        ImageDraw.Draw(im).line([(x * ss, yy * ss) for x, yy in zip(xs, y)], fill=255, width=int(1.6 * ss),
                                 joint="curve")
         m = np.asarray(im.resize((w, h), Image.BOX), np.float32) / 255
-        reg = f[y0:y0 + h, x0:x0 + w]
-        reg += (255 - reg) * (m * g)[..., None]
+        reg += (wave - reg) * (m * g)[..., None]
 
 
 class PageBoil:
@@ -279,7 +296,7 @@ class ShotTitles:
     waveform box at the bottom."""
 
     def __init__(self, title: str, credit: str, spectrum=None, view_y: int = VIEW_Y, font: str = "osunn",
-                 credit_font: str = "osunn credit", title_w: int = 380, credit_px: int = 30, color=PINK,
+                 credit_font: str = "osunn credit", title_w: int = 380, credit_px: int = 30, color=None,
                  credit_color=(156, 156, 162), petals: bool = True):
         self.view_y = view_y
         self.spectrum = spectrum

@@ -14,6 +14,7 @@ from . import audio as A
 from . import boil, flp, views
 from . import overlays as O
 from . import reactions as R
+from . import style as S
 from .audio import SR
 
 
@@ -25,6 +26,7 @@ SOLO_UNDER = 2.5         # LU: a single sound (an instrument, the drums, a sampl
 class Ctx:
     def __init__(self, proj, src, plan):
         self.proj, self.src, self.plan = proj, src, plan
+        S.use(plan)                      # the plan's accent colour and look, for everything drawn
         self.bg = views.bg_frame()
         self._samples = {}
         self._gains = {}

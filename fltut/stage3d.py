@@ -453,6 +453,11 @@ def petal_image(size: int = 128, base=(240, 120, 165), tip=(255, 214, 228)) -> n
     return out
 
 
+def _petal_color():
+    from . import style
+    return list(style.ACCENT)
+
+
 def _boil_key():
     from . import boil
     return [boil.FPS, boil.DRAWINGS, boil.SPRITE_AMP, boil.SPRITE_GRAIN]
@@ -464,7 +469,8 @@ def petal_pngs(out_dir: str, fps: int) -> tuple[list[str], int]:
     frame. Returns (first image of each sequence, sequence length in frames)."""
     from . import boil
     hold = max(1, int(round(fps / boil.FPS)))
-    spr = petal_image(256, (255, 45, 111), (255, 45, 111))
+    from . import style
+    spr = petal_image(256, style.ACCENT, style.ACCENT)
     for d, im in enumerate(boil.sprite_drawings(spr, 11)):
         pim = Image.fromarray(im)
         for k in range(hold):
@@ -691,6 +697,7 @@ def render_playlist(proj, tracks, start_bar: float, bars: float, fps: int, nfram
         "movies": movies,
         "petals": petals(b0, b1, nframes, fps), "camera": cam, "frames": frames,
         "petal_boil": _boil_key(),
+        "petal_color": _petal_color(),
         "shadow": {"x": (XL + XR) / 2 + 0.12, "y": (wb + top) / 2 - 0.22, "z": -0.35,
                    "w": XR - XL, "h": top - wb, "blur": 0.4, "color": "#202126", "alpha": 0.34},
     }

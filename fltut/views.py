@@ -33,6 +33,13 @@ CENTER_Y = 930
 F32 = np.float32
 PINK_K = M.ink(S.PINK)
 DEEP_K = M.ink(S.PINK_DEEP)
+ACC_K = M.ink(S.ACCENT)
+
+
+@S.on_change
+def _recolor():
+    global PINK_K, DEEP_K, ACC_K
+    PINK_K, DEEP_K, ACC_K = M.ink(S.PINK), M.ink(S.PINK_DEEP), M.ink(S.ACCENT)
 SLIDE = 0.42                      # seconds for an element to land
 SUB_WEIGHT = 420                  # the credit line's weight
 
@@ -111,8 +118,9 @@ class Label(El):
     to the real glyphs in a shuffled order."""
 
     def __init__(self, text: str, size: int, x: float, y: float, t0: float, anchor: str = "l",
-                 font_path=None, color=S.PINK, dur: float = 0.34, weight: int | None = None):
+                 font_path=None, color=None, dur: float = 0.34, weight: int | None = None):
         weight = weight or S.TEXT_WEIGHT
+        color = color or S.PINK
         self.text, self.t0, self.dur = text, t0, dur
         self.mask, base = S.text_mask(text, size, font_path, weight=weight)
         self.h, self.w = self.mask.shape
@@ -207,7 +215,7 @@ class Sakura:
         a, b = c / k, s_ / k
         coeffs = (a, -b, self.c[0] - a * h + b * h, b, a, self.c[1] - b * h - a * h)
         d = np.asarray(self.D.transform((n, n), Image.AFFINE, coeffs, Image.BILINEAR), F32)
-        return np.clip(d * 1.9, 0, 1)[..., None] * PINK_K
+        return np.clip(d * 1.9, 0, 1)[..., None] * ACC_K
 
 
 class Flower(El):
@@ -269,8 +277,7 @@ class BarTile(El):
         if ct < self.t0:
             return
         s = self.size
-        tile = np.empty((s, s, 3), F32)
-        tile[:] = PINK_K
+        bars = np.zeros((s, s), F32)
         fi = int(np.clip(round(ct * self.an.rate), 0, self.an.nfr - 1))
         v = self.an.vals[fi]
         nb = len(v)
@@ -280,7 +287,8 @@ class BarTile(El):
             hh = max(bw, v[i] * (s - 2 * pad))
             x0 = int(round(pad + i * (bw + gap)))
             x1 = int(round(pad + i * (bw + gap) + bw))
-            tile[int(round(s - pad - hh)):int(round(s - pad)), x0:x1] = 0
+            bars[int(round(s - pad - hh)):int(round(s - pad)), x0:x1] = 1
+        tile = S.block(bars, line=3)
         x, blur = slide_x(ct, self.t0, self.x, s, self.side, self.fps)
         M.lay(arr, tile, x, self.y, op, blur)
 
@@ -305,7 +313,7 @@ class ScopeTile(El):
         ImageDraw.Draw(im).line([(x * ss, y * ss) for x, y in zip(xs, ys)], fill=255, width=int(2.6 * ss),
                                 joint="curve")
         line = np.asarray(im.resize((s, s), Image.BOX), F32) / 255.0
-        tile = (1 - line)[..., None] * PINK_K
+        tile = S.block(line, line=3)
         x, blur = slide_x(ct, self.t0, self.x, s, self.side, self.fps)
         M.lay(arr, tile, x, self.y, op, blur)
 
@@ -467,7 +475,8 @@ class Hook:
                       for d in range(self.ACCENT_DRAWINGS)]
                 self.items.append((ks, ox + x0 - p, oy + y0 - p, hits(i), mp.shape, self.ACCENT_FPS))
             else:
-                self.items.append(([M.ink_mask(m, S.PINK)], ox + x0, oy + y0, hits(i), m.shape, 0))
+                self.items.append(([M.ink_mask(S.letter_mask(m, size(i)), S.PINK)], ox + x0, oy + y0, hits(i),
+                                   m.shape, 0))
         self.flower = None
         if acc:                       # the sakura beside the last key word
             for i, m, x0, y0 in made:
@@ -683,7 +692,7 @@ class PlaylistView(SceneView):
             else:
                 self._audio(body, clip)
             a, b = max(0, x0), min(sw, x1)
-            K[:, a:b] = body[:, a - x0:b - x0, None] * PINK_K
+            K[:, a:b] = S.block(1 - body)[:, a - x0:b - x0]
         return K
 
     def _pattern(self, body, clip):
@@ -854,14 +863,16 @@ class Roll:
                 continue
             y = self._ky(key) + 1
             w0 = max(3, x1 - x0)
-            K[y:y + self.row - 2, max(0, x0):min(sw, x0 + w0)] = PINK_K
+            a, b = max(0, x0), min(sw, x0 + w0)
+            if b > a:
+                K[y:y + self.row - 2, a:b] = S.block(None, self.row - 2, w0)[:, a - x0:b - x0]
             self.boxes.append((start, length, key, x0, y, w0))
         self.K = K
 
     def keyboard(self, active):
         kw = self.v.kw
         K = np.empty((self.h, kw, 3), F32)
-        kw_ink, kb_ink, pk = M.ink(S.KEY_WHITE), M.ink(S.KEY_BLACK), PINK_K
+        kw_ink, kb_ink, pk = M.ink(S.KEY_WHITE), M.ink(S.KEY_BLACK), ACC_K
         K[:] = kw_ink
         bx = int(kw * 0.6)
         for key in range(self.lo, self.hi + 1):
@@ -959,7 +970,7 @@ class WaveStrip(El):
             px = int(frac * BW)
             K = v.unplayed.copy()
             K[:, :px] = v.played[:, :px]
-            K[:, px:px + 3] = 0
+            K[:, px:px + 3] = v.cursor
         else:
             c = int(frac * v.zoom.shape[1])
             sx = c - BW // 2
@@ -967,7 +978,7 @@ class WaveStrip(El):
             a, b = max(0, sx), min(v.zoom.shape[1], sx + BW)
             if b > a:
                 K[:, a - sx:b - sx] = v.zoom[:, a:b]
-            K[:, BW // 2:BW // 2 + 3] = 0
+            K[:, BW // 2:BW // 2 + 3] = v.cursor[:self.h]
         x, blur = slide_x(ct, self.t0, BX0, BW, self.side, v.fps)
         M.lay(arr, K, x, self.y, op, blur)
 
@@ -985,12 +996,13 @@ class WaveformView(SceneView):
         for beat in range(1, int(bars * 4)):
             grid[int(beat / (bars * 4) * BW)] = 0.10 if beat % 4 else 0.22
         cut = np.maximum(pk * 0.5, rms)
-        self.played = (1 - np.maximum(cut, grid[None])[..., None]) * PINK_K
-        self.unplayed = (1 - np.maximum(cut * 0.45, grid[None])[..., None]) * PINK_K
+        self.played = S.block(np.maximum(cut, grid[None]))
+        self.unplayed = S.block(np.maximum(cut * 0.45, grid[None]))
+        self.cursor = S.block(np.ones((self.ha, 3), F32))         # the play line: cut out, or drawn
         secs = len(a) / SR
         zw = int(max(BW * 2, secs / max(self.bar_sec / 2, 1e-3) * BW))
         zpk, zrms = wave_cov(a, zw, self.hz, gain=0.9)
-        self.zoom = (1 - np.maximum(zpk * 0.5, zrms)[..., None]) * PINK_K
+        self.zoom = S.block(np.maximum(zpk * 0.5, zrms))
 
     def build(self):
         self.elements = [WaveStrip(self, "all", self.top, self.ha, self.t(0), self.side("right")),

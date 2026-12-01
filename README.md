@@ -75,8 +75,9 @@ the arrangement, or per-channel audio, so it can't build these scenes. This tool
      in on); **Voice**, the line (with play), its volume, effects and EQ; **Key word & picture**, its font and
      colour, the picture and its size; **Into the drop**, how many beats the beat fades in for before the drop;
      **Overlays**, the same as a scene's, over the hook (until the drop unless you give it a length).
-   - **Settings:** the .flp, stems folder, where the video renders to, 30/60 fps, final or draft quality, boil, and the
-     silence and fades between scenes.
+   - **Settings:** the .flp, stems folder, where the video renders to, the video's look (its colour: six to
+     pick from or any colour, and its style: Filled, Outline, Tint or Mono), 30/60 fps, final or draft quality,
+     boil, and the silence and fades between scenes.
    - **Preview** (the column on the right; the top bar's panel button or ⌥⌘P hides it): a still of the scene
      you're editing, as it will look in the video, redrawn a moment after each change. Drag the line
      under it to move through the scene (bar and beat; the intro counts seconds up to the drop); the
@@ -136,7 +137,8 @@ hit, in beats, any value: 0.25 is a 16th, 0.375 a dotted 16th), then `voice_eq`,
 q above 0.71 adds resonance). The app draws its curve with the same filters the render uses. Global: `fps`, `gap` (silent blank
 between clips, default 0.4 s), `fade` (0.3 s), `fade_in`, `font`, `boil`, `master`, `x264_preset`, `crf`,
 `workers` (how many processes draw the video: all but two cores, at most 8, by default; 1 draws in one process),
-`peek_eye` (false: no peeking eye), `peek_size` (the eye's width, 300 px).
+`peek_eye` (false: no peeking eye), `peek_size` (the eye's width, 300 px), `accent` (the video's colour, hex,
+default `"#ff2d6f"`), `look` (`"filled"`, `"outline"`, `"tint"` or `"mono"`).
 
 **Speed**: the video is cut into 2-second parts that forked processes draw and encode at the same time, then
 joined without re-encoding (`render._render_parallel`). Every frame depends only on its time, so a part can start
@@ -150,6 +152,14 @@ dry-brush specks in the ink (`fltut/boil.py`, `"boil": false` in the plan turns 
 word, **BEATS**, is set in caps in Got Heroin (`~/Library/Fonts/Got_Heroin.ttf`) in a lighter pink and
 boils harder and faster than the rest (`hook_font` / `hook_color` on the first scene; defaults in
 `fltut/style.py`).
+
+**Colour and style**: `accent` swaps the pink for any colour (the deep shade, the pale tint and the key word's
+lighter tint are worked out from it), and `look` changes how the blocks (clips, notes, the waveform, the
+visualizer) are drawn: **filled**, solid with what's in them cut out in white (the default); **outline**, just
+their edges with what's in them drawn in the colour, and the hook outlined too; **tint**, pale blocks with what's in
+them in the colour; **mono**, black ink with the colour only on what's playing (the playhead, the notes that sound,
+the keys pressed) and on the key word, the petals and the overlays. `style.set_look` sets both for everything drawn;
+`render.Ctx` calls it with the plan, so renders and the preview agree.
 
 **The beat preview** lands like a drop: the hook plays, the beat fades in over 2 beats (`pre_roll`) and hits
 full volume exactly on the first frame of the preview (`"enter": "drop"`), with the song's own drop FX

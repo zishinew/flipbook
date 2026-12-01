@@ -9,9 +9,14 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 BG = (255, 255, 255)
-PINK = (255, 45, 111)           # #ff2d6f: the one ink every element is drawn in
+DEFAULT_ACCENT = (255, 45, 111)  # #ff2d6f
+PINK = DEFAULT_ACCENT           # the one ink every element is drawn in (the plan's "accent")
 PINK_DEEP = (212, 19, 76)       # #d4134c (the site's deep accent): playhead, notes that are sounding
 PINK_SOFT = (255, 196, 212)
+ACCENT = DEFAULT_ACCENT         # the accent itself: the same as PINK except in the mono look
+MONO_INK = (22, 20, 26)         # the mono look's ink
+LOOKS = ("filled", "outline", "tint", "mono")
+LOOK = "filled"                 # how blocks (clips, notes, the waveform, the visualizer) are drawn
 KEY_WHITE = (232, 232, 234)     # the mini keyboard stays gray, like a real screenshot
 KEY_BLACK = (88, 88, 92)
 
@@ -49,6 +54,124 @@ ACCENT_FONTS = {                # name -> (path, collection index): for the hook
 ACCENT_FONT = "got heroin"      # the hook's key word ("BEATS", in caps): its own font...
 ACCENT_COLOR = (255, 128, 168)  # ...in a lighter tint of the pink
 ACCENT_SCALE = {"got heroin": 1.45}      # its caps run small: drawn bigger so the key word leads
+
+
+# --------------------------------------------------------------------------
+# the plan's accent colour and look
+# --------------------------------------------------------------------------
+_refreshers = []
+
+
+def on_change(fn):
+    """fn() runs whenever the accent or look changes (modules recompute what they derived from it)"""
+    _refreshers.append(fn)
+    return fn
+
+
+def parse_hex(v) -> tuple | None:
+    if isinstance(v, (list, tuple)) and len(v) >= 3:
+        return tuple(int(max(0, min(255, c))) for c in v[:3])
+    if not isinstance(v, str):
+        return None
+    h = v.strip().lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    try:
+        return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4)) if len(h) == 6 else None
+    except ValueError:
+        return None
+
+
+def _mix(a, b, t):
+    return tuple(int(round(x + (y - x) * t)) for x, y in zip(a, b))
+
+
+def _deep(rgb):
+    """the same hue, darker and a touch more saturated (#ff2d6f -> #d4134c)"""
+    import colorsys
+    h, s, v = colorsys.rgb_to_hsv(*(c / 255 for c in rgb))
+    r, g, b = colorsys.hsv_to_rgb(h, s + (1 - s) * 0.5, v * 0.83)
+    return tuple(int(round(c * 255)) for c in (r, g, b))
+
+
+def set_look(accent=None, look=None) -> None:
+    """use this accent (hex or rgb; None: the default pink) and look ("filled", "outline", "tint",
+    "mono") for everything drawn from here on"""
+    global PINK, PINK_DEEP, PINK_SOFT, ACCENT, ACCENT_COLOR, LOOK
+    rgb = parse_hex(accent) or DEFAULT_ACCENT
+    LOOK = look if look in LOOKS else "filled"
+    if rgb == DEFAULT_ACCENT:
+        deep, soft, light = (212, 19, 76), (255, 196, 212), (255, 128, 168)
+    else:
+        deep, soft, light = _deep(rgb), _mix(rgb, BG, 0.72), _mix(rgb, BG, 0.395)
+    ACCENT, PINK_SOFT = rgb, soft
+    if LOOK == "mono":              # black ink; the accent only on what's playing and the key word
+        PINK, PINK_DEEP, ACCENT_COLOR = MONO_INK, rgb, rgb
+    else:
+        PINK, PINK_DEEP, ACCENT_COLOR = rgb, deep, light
+    for fn in _refreshers:
+        fn()
+
+
+def use(plan: dict) -> None:
+    """the plan's accent and look"""
+    plan = plan or {}
+    set_look(plan.get("accent"), plan.get("look"))
+
+
+def _ink(rgb):
+    return 255.0 - np.asarray(rgb, np.float32)
+
+
+def erode(m: np.ndarray, r: int) -> np.ndarray:
+    """m shrunk by r px (a square neighbourhood; outside counts as empty)"""
+    if r <= 0:
+        return m
+    h, w = m.shape
+    p = np.pad(m, r)
+    out = p[r:r + h, :].copy()
+    for d in range(-r, r + 1):
+        np.minimum(out, p[r + d:r + d + h, :], out=out)
+    q = out
+    res = q[:, r:r + w].copy()
+    for d in range(-r, r + 1):
+        np.minimum(res, q[:, r + d:r + d + w], out=res)
+    return res
+
+
+def edge(h: int, w: int, line: int = 2) -> np.ndarray:
+    """a rectangle's border, line px wide"""
+    e = np.zeros((h, w), np.float32)
+    k = max(1, min(line, h // 2, w // 2))
+    e[:k], e[-k:], e[:, :k], e[:, -k:] = 1, 1, 1, 1
+    return e
+
+
+def block(content: np.ndarray | None, h: int | None = None, w: int | None = None, line: int = 2,
+          color=None) -> np.ndarray:
+    """the ink (h, w, 3) of one block (a clip, a note, the waveform, a tile) in the look. content:
+    coverage (h, w) of what's drawn inside it (a clip's notes or wave, 1 = drawn), or None for a
+    plain block. filled / mono: a solid block with the content cut out in white; outline: just its
+    border, the content drawn in the ink; tint: a pale block with the content in the ink"""
+    if content is None:
+        content = np.zeros((h, w), np.float32)
+    K = _ink(color or PINK)
+    if LOOK == "outline":
+        c = np.maximum(content, edge(*content.shape, line))
+        return c[..., None] * K
+    if LOOK == "tint":
+        Ks = _ink(PINK_SOFT if color is None else _mix(color, BG, 0.72))
+        c = np.maximum(content, edge(*content.shape, max(1, line - 1)))
+        return Ks + (K - Ks) * c[..., None]
+    return (1 - content)[..., None] * K
+
+
+def letter_mask(m: np.ndarray, size: float) -> np.ndarray:
+    """big type in the look: outlined in the outline look, else as is"""
+    if LOOK != "outline":
+        return m
+    r = max(2, int(round(size * 0.03)))
+    return np.clip(m - erode(m, r), 0, 1)
 
 
 @lru_cache(maxsize=64)

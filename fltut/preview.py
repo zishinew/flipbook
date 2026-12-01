@@ -100,6 +100,7 @@ class Previewer:
         from PIL import Image
         w = int(req.get("width") or 540)
         im = Image.fromarray(np.ascontiguousarray(fr)).resize((w, round(w * views.H / views.W)), Image.LANCZOS)
+        os.makedirs(self.dir, exist_ok=True)      # macOS (or a cleanup) may clear the temp folder while it runs
         path = os.path.join(self.dir, f"{req.get('id', 0)}.jpg")
         im.save(path, quality=90)
         self.made.append(path)

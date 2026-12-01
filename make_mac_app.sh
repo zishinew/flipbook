@@ -87,7 +87,15 @@ cat > "$APP/Contents/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
-codesign --force --sign - "$APP" >/dev/null 2>&1 || true
+# sign with this Mac's own certificate when there is one (mac/make_signing_cert.sh makes it), so macOS
+# remembers the Downloads/Desktop permission across rebuilds; ad hoc, it asks again after every build
+SIGN_ID="${FLIPBOOK_SIGN_ID:-Flipbook Local Signing}"
+if security find-certificate -c "$SIGN_ID" >/dev/null 2>&1; then
+  codesign --force --timestamp=none --sign "$SIGN_ID" "$APP"
+else
+  echo "note: signing ad hoc, so macOS will ask for folder access again after each rebuild (run mac/make_signing_cert.sh once to fix)"
+  codesign --force --sign - "$APP" >/dev/null 2>&1 || true
+fi
 
 # swap it in: the old one moves aside first, so a failed build never leaves you without an app
 # (an open Flipbook keeps running; reopen it for the new one)

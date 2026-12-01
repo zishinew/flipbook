@@ -34,7 +34,9 @@ the arrangement, or per-channel audio, so it can't build these scenes. This tool
    loops still render from your own files, and VST channels (Serum etc.) get a placeholder synth.
 2. Open **Flipbook** (a native Mac app, source in `mac/`). `./make_mac_app.sh` builds it and installs it
    as `/Applications/Flipbook.app`, replacing the one there, so Spotlight finds it (`FLIPBOOK_APP=/path/Flipbook.app`
-   installs it somewhere else; an open Flipbook keeps running until you reopen it). It opens on **Projects**: your recent plans as covers (the hook as the preview
+   installs it somewhere else; an open Flipbook keeps running until you reopen it). Run `mac/make_signing_cert.sh`
+   once first: it makes a signing certificate on your Mac, so macOS remembers that Flipbook may read your
+   Downloads (or Desktop, Documents) folder instead of asking again after every rebuild. It opens on **Projects**: your recent plans as covers (the hook as the preview
    last drew it, else a frame of the rendered video, which plays when you rest the pointer on it). **New
    project** (⌘N) takes an `.flp` and plans the scenes for you; **Open…** (⌘O) takes a saved plan (`.json`);
    dropping either anywhere on the window or on the icon works too. Search (⌘F, Return opens the first

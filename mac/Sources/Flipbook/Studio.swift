@@ -42,7 +42,8 @@ final class Studio {
     var job: Job?
     var listen: Listen?
     var preview: VideoItem?
-    var loadingProject = false
+    /// a project on its way in: the loading screen shows this until the editor's ready
+    var opening: Opening?
     /// the hook as it was opened, with its word timings (so editing it and going back restores them)
     var openedHook: (text: String, times: JSON?)?
 
@@ -71,7 +72,7 @@ final class Studio {
 
     var projectPath: String? { top.str("project") }
 
-    func load(_ url: URL) throws {
+    func load(_ url: URL, inspecting: Bool = true) throws {
         let data = try Data(contentsOf: url)
         guard case .object(var d) = try JSONDecoder().decode(JSON.self, from: data) else {
             throw Backend.Failure(message: "That file isn't a tutorial plan.")
@@ -89,8 +90,10 @@ final class Studio {
         listen = nil
         pane = .intro
         saved = encoded()
-        UserDefaults.standard.set(url.path, forKey: "lastPlan")
-        Task { await inspect() }
+        if !url.path.hasPrefix(FileManager.default.temporaryDirectory.path) {
+            UserDefaults.standard.set(url.path, forKey: "lastPlan")
+        }
+        if inspecting { Task { await inspect() } }
     }
 
     func save(to url: URL) throws {
@@ -99,31 +102,181 @@ final class Studio {
         if videoURL == nil { videoURL = url.deletingPathExtension().appendingPathExtension("mp4") }
         saved = encoded()
         UserDefaults.standard.set(url.path, forKey: "lastPlan")
+        Recents.shared.note(self)
     }
 
-    func open(_ url: URL) {
-        if url.pathExtension.lowercased() == "flp" {
-            Task { await newPlan(from: url) }
-            return
+    /// open a plan, or start a new one from an FL project, through the loading screen
+    func open(_ url: URL, cover: NSImage? = nil) {
+        Task { @MainActor in await openProject(url, cover: cover) }
+    }
+
+    // MARK: opening and closing
+
+    struct Opening {
+        /// the file being opened (a tile's cover flies to the loading screen under this id)
+        var path: String
+        var name: String
+        var isNew: Bool
+        var cover: NSImage?
+        var steps: [Step] = []
+
+        struct Step: Identifiable, Equatable {
+            let id: Int
+            var title: String
+            var detail: String?
+            var done = false
         }
-        do { try load(url) } catch { alert = error.localizedDescription }
+
+        var progress: Double {
+            min(1, Double(steps.filter(\.done).count) / 3)
+        }
+    }
+
+    /// the loading screen's steps: what's being read, then what was found in it
+    @MainActor
+    private func step(_ title: String) {
+        guard var o = opening else { return }
+        o.steps.append(.init(id: o.steps.count, title: title))
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.9)) { opening = o }
     }
 
     @MainActor
-    func newPlan(from flp: URL) async {
-        loadingProject = true
-        defer { loadingProject = false }
-        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("fltut-new-\(UUID().uuidString).json")
-        do {
-            _ = try await Backend.run(["plan", flp.path, "--out", tmp.path])
-            try load(tmp)
-            planURL = nil                                   // untitled until saved
-            let base = flp.deletingPathExtension().lastPathComponent + " tutorial"
-            videoURL = flp.deletingLastPathComponent().appendingPathComponent(base + ".mp4")
-            saved = Data()                                  // a new plan counts as unsaved
-        } catch {
-            alert = "Couldn't read \(flp.lastPathComponent):\n\(error.localizedDescription)"
+    private func finishStep(_ detail: String? = nil) {
+        guard var o = opening, !o.steps.isEmpty else { return }
+        o.steps[o.steps.count - 1].done = true
+        if let detail { o.steps[o.steps.count - 1].detail = detail }
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.9)) { opening = o }
+    }
+
+    @MainActor
+    func openProject(_ url: URL, cover: NSImage? = nil) async {
+        guard opening == nil else { return }
+        if hasPlan, planURL?.standardizedFileURL == url.standardizedFileURL, url.pathExtension.lowercased() == "json" { return }
+        guard confirmLeaving() else { return }
+        let isNew = url.pathExtension.lowercased() == "flp"
+        let started = Date()
+        var cover = cover                                   // opened from Finder or Open Recent: its picture from the home screen
+        if cover == nil, !isNew, let e = Recents.shared.entries.first(where: { $0.path == url.path }) {
+            cover = await Recents.shared.cover(for: e)
         }
+        withAnimation(.spring(response: 0.55, dampingFraction: 0.88)) {
+            opening = Opening(path: url.path, name: url.deletingPathExtension().lastPathComponent, isNew: isNew, cover: cover)
+        }
+        try? await Task.sleep(for: .milliseconds(340))       // the cover lands and the screen settles
+        if hasPlan { Recents.shared.note(self) }
+        reset()
+        do {
+            if isNew {
+                step("Reading \(url.lastPathComponent)")
+                let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("fltut-new-\(UUID().uuidString).json")
+                _ = try await Backend.run(["plan", url.path, "--out", tmp.path])
+                try load(tmp, inspecting: false)
+                planURL = nil                                   // untitled until saved
+                let base = url.deletingPathExtension().lastPathComponent + " tutorial"
+                videoURL = url.deletingLastPathComponent().appendingPathComponent(base + ".mp4")
+                saved = Data()                                  // a new plan counts as unsaved
+                await inspect()
+                finishStep(info.map { "\(Int($0.tempo.rounded())) BPM · \(Int($0.song_bars.rounded(.up))) bars" })
+                try? await Task.sleep(for: .milliseconds(160))
+                step("Planning the scenes")
+                try? await Task.sleep(for: .milliseconds(220))
+                let n = scenes.filter { $0.d.flag("skip") != true }.count
+                finishStep("\(n) scenes · \(clock(estimatedSeconds))")
+            } else {
+                step("Opening the plan")
+                try load(url, inspecting: false)
+                let n = scenes.filter { $0.d.flag("skip") != true }.count
+                finishStep(n == 1 ? "1 scene" : "\(n) scenes")
+                try? await Task.sleep(for: .milliseconds(140))
+                let flp = projectPath.map { ($0 as NSString).lastPathComponent } ?? "the FL project"
+                step("Reading \(flp)")
+                await inspect()
+                finishStep(info.map { "\(Int($0.tempo.rounded())) BPM · \($0.channels.count) sounds" } ?? "not found")
+                Recents.shared.note(self)
+            }
+            try? await Task.sleep(for: .milliseconds(140))
+            step("Drawing the first frame")
+            if let r = stillRequest(for: .intro) {
+                Stills.shared.show(r.target, r.payload)
+                let until = Date().addingTimeInterval(4)
+                while Date() < until, !(Stills.shared.shown == "intro" && Stills.shared.image != nil), Stills.shared.error == nil {
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+            }
+            finishStep()
+        } catch {
+            reset()
+            withAnimation(.easeOut(duration: 0.25)) { opening = nil }
+            alert = "Couldn't open \(url.lastPathComponent):\n\(error.localizedDescription)"
+            return
+        }
+        let left = 1.25 - Date().timeIntervalSince(started)
+        try? await Task.sleep(for: .milliseconds(Int(max(0.22, left) * 1000)))
+        withAnimation(.easeInOut(duration: 0.42)) { opening = nil }
+    }
+
+    /// before this project goes away: a running render and unsaved changes get a say
+    @MainActor
+    func confirmLeaving() -> Bool {
+        guard hasPlan else { return true }
+        if busy {
+            let a = NSAlert()
+            a.messageText = "\(job?.title ?? "A job") is still running."
+            a.informativeText = "Closing the project stops it."
+            a.addButton(withTitle: "Keep Going")
+            a.addButton(withTitle: "Stop and Close")
+            if a.runModal() == .alertFirstButtonReturn { return false }
+            stopJob()
+        }
+        if dirty {
+            let a = NSAlert()
+            a.messageText = "Save the changes to \u{201C}\(title)\u{201D}?"
+            a.informativeText = "If you don't, they're lost."
+            a.addButton(withTitle: "Save")
+            a.addButton(withTitle: "Don't Save")
+            a.addButton(withTitle: "Cancel")
+            switch a.runModal() {
+            case .alertFirstButtonReturn: return savePlan(self)
+            case .alertSecondButtonReturn: return true
+            default: return false
+            }
+        }
+        return true
+    }
+
+    /// back to the home screen
+    @MainActor
+    func closeProject() {
+        guard hasPlan, opening == nil, confirmLeaving() else { return }
+        Recents.shared.note(self)
+        withAnimation(.spring(response: 0.5, dampingFraction: 0.9)) { reset() }
+    }
+
+    /// no project: everything that belonged to the last one goes
+    @MainActor
+    func reset() {
+        listen?.stop()
+        listen = nil
+        Audition.shared.stop()
+        job?.process?.terminate()
+        job = nil
+        preview = nil
+        Stills.shared.reset()
+        Recents.shared.dropPending()
+        top = [:]
+        intro = [:]
+        scenes = []
+        planURL = nil
+        videoURL = nil
+        info = nil
+        infoError = nil
+        pane = .intro
+        saved = Data()
+        openedHook = nil
+        voiceShape = nil
+        voicePreview = nil
+        heardWords = nil
+        soundPreviews = nil
     }
 
     /// the intro voice with its bitcrush, stutter and EQ, made by the Python side (about a second)

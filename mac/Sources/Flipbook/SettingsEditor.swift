@@ -148,7 +148,7 @@ func newFromProjectPanel(_ studio: Studio) {
     let p = NSOpenPanel()
     p.allowedContentTypes = [flpType]
     p.message = "Choose an FL Studio project: the app plans the scenes for you"
-    if p.runModal() == .OK, let u = p.url { Task { await studio.newPlan(from: u) } }
+    if p.runModal() == .OK, let u = p.url { studio.open(u) }
 }
 
 @discardableResult

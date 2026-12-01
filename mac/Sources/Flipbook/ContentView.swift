@@ -7,6 +7,8 @@ struct ContentView: View {
     @Environment(Studio.self) private var studio
     @AppStorage("showPreview") private var showPreview = true
     @State private var window: NSWindow?
+    @State private var dropping = false
+    @Namespace private var ns
 
     /// the preview takes a column of its own: widen the window (smoothly, within the screen) so the
     /// editor keeps its width
@@ -23,45 +25,52 @@ struct ContentView: View {
 
     var body: some View {
         @Bindable var studio = studio
-        Group {
+        screens
+            .background(WindowReader { w in
+                if window !== w { window = w }
+            })
+            .overlay {
+                if let o = studio.opening {
+                    OpeningView(ns: ns, opening: o)
+                        .ignoresSafeArea()
+                        .transition(.opacity)
+                        .zIndex(2)
+                }
+            }
+            .overlay {
+                if dropping && studio.opening == nil && studio.hasPlan { DropOverlay().transition(.opacity) }
+            }
+            .animation(Motion.fade, value: dropping)
+            .navigationTitle(studio.title)
+            .dropDestination(for: URL.self) { urls, _ in
+                guard let u = urls.first(where: { ["flp", "json"].contains($0.pathExtension.lowercased()) }) else { return false }
+                studio.open(u)
+                return true
+            } isTargeted: { dropping = $0 }
+            .sheet(item: $studio.preview) { VideoSheet(item: $0) }
+            .alert("Hmm", isPresented: Binding(get: { studio.alert != nil }, set: { if !$0 { studio.alert = nil } })) {
+                Button("OK") {}
+            } message: { Text(studio.alert ?? "") }
+            .tint(Theme.pink)
+            .preferredColorScheme(.light)
+    }
+
+    /// home, or the editor: the editor settles in from a touch larger, home from a touch smaller
+    @ViewBuilder private var screens: some View {
+        ZStack {
             if studio.hasPlan {
                 Workspace()
                     .onAppear { if showPreview { roomForPreview() } }
                     .onChange(of: window) { if showPreview { roomForPreview() } }
                     .onChange(of: showPreview) { if showPreview { roomForPreview() } }
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 1.012)),
+                                            removal: .opacity.combined(with: .scale(scale: 0.988))))
             } else {
-                Welcome()
+                Home(ns: ns, dropping: dropping)
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.988)),
+                                            removal: .opacity))
             }
         }
-        .background(WindowReader { w in
-            if window !== w { window = w }
-        })
-        .overlay {
-            if studio.loadingProject {
-                ZStack {
-                    Color.white.opacity(0.88)
-                    HStack(spacing: 12) {
-                        ProgressView().controlSize(.small)
-                        Text("Reading the project and planning the scenes…").font(Theme.font(14))
-                    }
-                }
-                .ignoresSafeArea()
-                .transition(.opacity)
-            }
-        }
-        .animation(Motion.fade, value: studio.loadingProject)
-        .navigationTitle(studio.title)
-        .dropDestination(for: URL.self) { urls, _ in
-            guard let u = urls.first(where: { ["flp", "json"].contains($0.pathExtension.lowercased()) }) else { return false }
-            studio.open(u)
-            return true
-        }
-        .sheet(item: $studio.preview) { VideoSheet(item: $0) }
-        .alert("Hmm", isPresented: Binding(get: { studio.alert != nil }, set: { if !$0 { studio.alert = nil } })) {
-            Button("OK") {}
-        } message: { Text(studio.alert ?? "") }
-        .tint(Theme.pink)
-        .preferredColorScheme(.light)
     }
 }
 
@@ -523,33 +532,7 @@ struct SceneStrip: View {
     }
 }
 
-// MARK: welcome and video
-
-struct Welcome: View {
-    @Environment(Studio.self) private var studio
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            Text("Flipbook").font(Theme.font(40, .semibold))
-            Text("Turn an FL Studio project into a how-to-make-beats video.")
-                .font(Theme.font(17)).foregroundStyle(Theme.muted)
-            HStack(spacing: 12) {
-                Button("New from an FL project…") { newFromProjectPanel(studio) }.buttonStyle(PinkButtonStyle())
-                Button("Open a plan…") { openPlanPanel(studio) }.buttonStyle(FlatButtonStyle())
-            }
-            if let last = UserDefaults.standard.string(forKey: "lastPlan"), FileManager.default.fileExists(atPath: last) {
-                Button("Reopen \((last as NSString).lastPathComponent)") { studio.open(URL(fileURLWithPath: last)) }
-                    .buttonStyle(.text).font(Theme.font(13))
-            }
-            Text("Or drop an .flp or a plan anywhere in this window.").font(Theme.font(12)).foregroundStyle(Theme.faint)
-        }
-        .padding(60)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background(Color.white)
-        .overlay(alignment: .top) { WindowDragArea().frame(height: Chrome.barHeight) }
-        .ignoresSafeArea(.container, edges: .top)
-    }
-}
+// MARK: video
 
 struct VideoSheet: View {
     @Environment(\.dismiss) private var dismiss

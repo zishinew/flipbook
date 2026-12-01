@@ -32,9 +32,16 @@ the arrangement, or per-channel audio, so it can't build these scenes. This tool
 1. **Optional, for real synth sounds:** in FL, *File ▸ Export ▸ Wave file*, tick **Split mixer tracks**, and leave
    it saving next to the `.flp` (FL's default) or in a `stems` folder there. It's found automatically. Without stems, samples, drums and
    loops still render from your own files, and VST channels (Serum etc.) get a placeholder synth.
-2. Open **Flipbook.app** (a native Mac app, source in `mac/`; build it once with
-   `./make_mac_app.sh`). **New from FL project…** plans the scenes for you; **Open…** takes a saved plan
-   (`.json`). Dropping either on the window or the icon works too. It reopens your last plan.
+2. Open **Flipbook** (a native Mac app, source in `mac/`). `./make_mac_app.sh` builds it and installs it
+   as `/Applications/Flipbook.app`, replacing the one there, so Spotlight finds it (`FLIPBOOK_APP=/path/Flipbook.app`
+   installs it somewhere else; an open Flipbook keeps running until you reopen it). It opens on **Projects**: your recent plans as covers (the hook as the preview
+   last drew it, else a frame of the rendered video, which plays when you rest the pointer on it). **New
+   project** (⌘N) takes an `.flp` and plans the scenes for you; **Open…** (⌘O) takes a saved plan (`.json`);
+   dropping either anywhere on the window or on the icon works too. Search (⌘F, Return opens the first
+   match), sort by Recent or Name, arrow keys and Return to open, Delete to take one off the list,
+   right-click for Show in Finder / Play the Video. A plan that moved asks you to find it. *File ▸ Open
+   Recent* has the same list. **Projects** in the top bar (or ⇧⌘W) closes the plan and goes back there,
+   asking to save first if it changed.
 3. Edit it:
    - **Sidebar** (left): the project at the top (click it for settings), then the intro and the scenes;
      the one you're on turns white with a pink edge. ↑ ↓ move through them, Delete removes a scene.

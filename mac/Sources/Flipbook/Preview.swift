@@ -35,6 +35,31 @@ final class Stills {
     @ObservationIgnored private var sentOverlays: [Int: [String]] = [:]
     @ObservationIgnored private var nextID = 1
     @ObservationIgnored private var buf = Data()
+    /// goes up when the preview is reset, so a stopped process's last words are ignored
+    @ObservationIgnored private var generation = 0
+
+    /// stop drawing and forget everything (the project closed, or another one is opening)
+    func reset() {
+        generation += 1
+        proc?.terminate()
+        proc = nil
+        input = nil
+        waiting = false
+        queued = nil
+        last = nil
+        sent = [:]
+        sentOverlays = [:]
+        buf = Data()
+        image = nil
+        path = nil
+        shown = nil
+        at = nil
+        busy = false
+        error = nil
+        chosen = [:]
+        boxes = []
+        picked = [:]
+    }
 
     /// draw this (the newest ask replaces any still waiting)
     func show(_ target: String, _ payload: Dict) {
@@ -80,12 +105,13 @@ final class Stills {
         p.standardInput = inp
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
+        let gen = generation
         out.fileHandleForReading.readabilityHandler = { [weak self] h in
             let d = h.availableData
             guard !d.isEmpty else { return }
-            Task { @MainActor in self?.received(d) }
+            Task { @MainActor in if self?.generation == gen { self?.received(d) } }
         }
-        p.terminationHandler = { [weak self] _ in Task { @MainActor in self?.stopped() } }
+        p.terminationHandler = { [weak self] _ in Task { @MainActor in if self?.generation == gen { self?.stopped() } } }
         do { try p.run() } catch { return false }
         proc = p
         input = inp.fileHandleForWriting
@@ -122,6 +148,7 @@ final class Stills {
             image = img
             path = p
             shown = target
+            if target == "intro" { Recents.shared.offerCover(img, for: Studio.shared.planURL) }
             at = a.at
             end = a.end ?? 0
             barSec = a.bar_sec ?? 0

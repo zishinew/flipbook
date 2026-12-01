@@ -46,6 +46,16 @@ struct TopBar: View {
 
     var body: some View {
         HStack(spacing: 2) {
+            Button { studio.closeProject() } label: {
+                HStack(spacing: 7) {
+                    FlipbookMark(size: 13)
+                    Text("Projects")
+                }
+            }
+            .buttonStyle(BarButtonStyle())
+            .help("Back to your projects (⇧⌘W)")
+            Text("/").font(Theme.font(13)).foregroundStyle(Color(white: 0.8))
+                .padding(.trailing, 6)
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(studio.title).font(Theme.font(13, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
                 if studio.dirty {
@@ -77,7 +87,7 @@ struct TopBar: View {
                 .help("Render the whole video. Saves the plan first. (⌘R)")
                 .padding(.leading, 10)
         }
-        .padding(.leading, 24).padding(.trailing, 12)
+        .padding(.leading, 12).padding(.trailing, 12)
         .frame(height: Chrome.barHeight)
         .background { WindowDragArea() }
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.hair).frame(height: 1) }

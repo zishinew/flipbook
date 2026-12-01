@@ -1,9 +1,13 @@
 #!/bin/bash
-# Builds "Flipbook.app" (the native Mac editor in mac/) next to this script.
-# Double-click it, or drop an .flp or a plan (.json) on its icon.
+# Builds Flipbook (the native Mac editor in mac/) and installs it as /Applications/Flipbook.app,
+# so Spotlight and Launchpad find it. FLIPBOOK_APP=/some/where/Flipbook.app installs it there instead.
+# Open it, or drop an .flp or a plan (.json) on its icon.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-APP="$HERE/Flipbook.app"
+DEST="${FLIPBOOK_APP:-/Applications/Flipbook.app}"
+STAGE="$(mktemp -d)"
+APP="$STAGE/Flipbook.app"                   # built here, then swapped in whole
+LSREG=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 PY="/Library/Frameworks/Python.framework/Versions/3.12/bin/python3"
 [ -x "$PY" ] || PY="$(command -v python3)"
 
@@ -17,28 +21,34 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Flipbook"
 cp "$HERE/fltut/assets/fonts/Geist-wght.woff2" "$APP/Contents/Resources/"
 
-# icon: white "fl" (for flipbook) on the signature pink
+# icon: the mark on the standard macOS icon shape (a full rounded square, so macOS 26 shows it as is
+# instead of boxing it in a grey tile): pink, with a sound wave and its mirror image in white
 ICON="$(mktemp -d)/AppIcon.iconset"
 mkdir -p "$ICON"
-"$PY" - "$ICON" "$HERE" <<'EOF'
-import sys
-from PIL import Image, ImageDraw, ImageFont
-out, here = sys.argv[1], sys.argv[2]
-S = 1024
-im = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-d = ImageDraw.Draw(im)
-m = 100
-d.rounded_rectangle((m, m, S - m, S - m), radius=185, fill=(255, 45, 111, 255))
-f = ImageFont.truetype(here + "/fltut/assets/fonts/Geist-wght.woff2", 430)
-try:
-    f.set_variation_by_axes([720])
-except Exception:
-    pass
-x0, y0, x1, y1 = d.textbbox((0, 0), "fl", font=f)
-d.text(((S - (x1 - x0)) / 2 - x0, (S - (y1 - y0)) / 2 - y0 - 10), "fl", font=f, fill="white")
+"$PY" - "$ICON" <<'EOF'
+import sys, math
+from PIL import Image, ImageDraw
+out = sys.argv[1]
+S = 2048; k = S / 1024                      # drawn at 2x, then scaled down smooth
+
+def icon(stroke):
+    im = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((100 * k, 100 * k, 924 * k, 924 * k), radius=185 * k, fill=(255, 45, 111, 255))
+    r = stroke * 6.6 / 2 * k                # the mark's 100-unit box sits at 182..842
+    for sign in (1, -1):
+        for i in range(2401):
+            u = i / 2400
+            x = 22 + 56 * u
+            y = 50 + sign * 19 * math.sin(math.pi * u) ** 1.1 * math.sin(3 * math.pi * u)
+            cx, cy = (182 + 6.6 * x) * k, (182 + 6.6 * y) * k
+            d.ellipse((cx - r, cy - r, cx + r, cy + r), fill="white")
+    return im
+
+big, small = icon(5.5), icon(8)            # tiny sizes get a heavier line so it doesn't vanish
 for s in (16, 32, 128, 256, 512):
-    im.resize((s, s), Image.LANCZOS).save(f"{out}/icon_{s}x{s}.png")
-    im.resize((s * 2, s * 2), Image.LANCZOS).save(f"{out}/icon_{s}x{s}@2x.png")
+    for name, px in ((f"icon_{s}x{s}", s), (f"icon_{s}x{s}@2x", s * 2)):
+        (small if px <= 64 else big).resize((px, px), Image.LANCZOS).save(f"{out}/{name}.png")
 EOF
 iconutil -c icns "$ICON" -o "$APP/Contents/Resources/AppIcon.icns"
 
@@ -78,5 +88,20 @@ cat > "$APP/Contents/Info.plist" <<EOF
 </plist>
 EOF
 codesign --force --sign - "$APP" >/dev/null 2>&1 || true
-touch "$APP"
-echo "built: $APP"
+
+# swap it in: the old one moves aside first, so a failed build never leaves you without an app
+# (an open Flipbook keeps running; reopen it for the new one)
+mkdir -p "$(dirname "$DEST")"
+[ -e "$DEST" ] && mv "$DEST" "$STAGE/previous.app"
+mv "$APP" "$DEST"
+touch "$DEST"
+"$LSREG" -f "$DEST" 2>/dev/null || true
+
+# builds used to land in the repo: a second copy with the same id hides this one from Spotlight
+if [ "$DEST" != "$HERE/Flipbook.app" ] && [ -d "$HERE/Flipbook.app" ]; then
+  "$LSREG" -u "$HERE/Flipbook.app" 2>/dev/null || true
+  rm -rf "$HERE/Flipbook.app"
+fi
+rm -rf "$STAGE"
+mdimport "$DEST" >/dev/null 2>&1 || true
+echo "installed: $DEST"

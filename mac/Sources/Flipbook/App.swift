@@ -26,7 +26,8 @@ struct FlipbookApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("Flipbook", id: "main") {
+        // one window: a file opened from Finder while the app runs goes into it, not a second one
+        Window("Flipbook", id: "main") {
             ContentView()
                 .environment(studio)
                 .frame(minWidth: 960, minHeight: 620)
@@ -35,8 +36,19 @@ struct FlipbookApp: App {
         .defaultSize(width: 1440, height: 900)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("New from FL Project…") { newFromProjectPanel(studio) }.keyboardShortcut("n")
+                Button("New Project…") { newFromProjectPanel(studio) }.keyboardShortcut("n")
                 Button("Open…") { openPlanPanel(studio) }.keyboardShortcut("o")
+                Menu("Open Recent") {
+                    ForEach(Recents.shared.entries.prefix(12)) { e in
+                        Button(e.name) { studio.open(e.url) }.disabled(!e.exists)
+                    }
+                    Divider()
+                    Button("Clear Menu") { Recents.shared.clear() }.disabled(Recents.shared.entries.isEmpty)
+                }
+                Divider()
+                Button("Close Project") { studio.closeProject() }
+                    .keyboardShortcut("w", modifiers: [.command, .shift])
+                    .disabled(!studio.hasPlan || studio.opening != nil)
             }
             CommandGroup(replacing: .saveItem) {
                 Button("Save") { savePlan(studio) }.keyboardShortcut("s").disabled(!studio.hasPlan)
@@ -76,18 +88,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let u = urls.first else { return }
         opened = true
+        Launch.fresh = false                                // straight to the project, no entrance
         Studio.shared.open(u)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
-        let studio = Studio.shared
-        if let arg = CommandLine.arguments.dropFirst().first(where: { ["json", "flp"].contains(($0 as NSString).pathExtension.lowercased()) }) {
-            studio.open(URL(fileURLWithPath: arg))
-        } else if !opened, !studio.hasPlan, let last = UserDefaults.standard.string(forKey: "lastPlan"),
-                  FileManager.default.fileExists(atPath: last) {
-            studio.open(URL(fileURLWithPath: last))
+        // a file handed over at launch opens straight away; otherwise the home screen
+        if !opened, let arg = CommandLine.arguments.dropFirst().first(where: { ["json", "flp"].contains(($0 as NSString).pathExtension.lowercased()) }) {
+            Launch.fresh = false
+            Studio.shared.open(URL(fileURLWithPath: arg))
         }
     }
 

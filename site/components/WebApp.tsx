@@ -31,9 +31,13 @@ type State =
   | { kind: "idle" }
   | { kind: "opening"; project: Project; progress: Progress }
   | ({ kind: "editing" } & Editing)
-  | { kind: "rendering"; back: Editing; progress: Progress }
-  | { kind: "done"; back: Editing; url: string; size: number; seconds: number }
   | { kind: "error"; message: string };
+
+/** the video being made, beside the editor (as the Mac app's bar at the bottom); `plan` is what it's made of */
+type Job =
+  | { kind: "making"; progress: Progress; plan: string }
+  | { kind: "done"; url: string; size: number; seconds: number; plan: string }
+  | { kind: "failed"; message: string };
 
 const STAGE: Record<Progress["stage"], string> = {
   loading: "Getting ready",
@@ -55,6 +59,9 @@ export function WebApp() {
   const folder = useRef<HTMLInputElement>(null);
   const zip = useRef<HTMLInputElement>(null);
   const [loading, setLoading] = useState<Progress | null>(null);
+  const [job, setJob] = useState<Job | null>(null);
+  const jobId = useRef(0);
+  const [watching, setWatching] = useState(false);
   // the plan being edited, for the preview's calls (they're made from callbacks, after renders)
   const draftNow = useRef<Draft | null>(null);
   useEffect(() => {
@@ -170,9 +177,15 @@ export function WebApp() {
   // a dev-only door for automated checks (a native folder picker can't be driven)
   useEffect(() => {
     if (process.env.NODE_ENV === "production") return;
-    const w = window as unknown as { flipbookOpen?: (f: ProjectFile[]) => void; flipbookState?: () => State; flipbookSession?: () => Session | null };
+    const w = window as unknown as {
+      flipbookOpen?: (f: ProjectFile[]) => void;
+      flipbookState?: () => State;
+      flipbookJob?: () => Job | null;
+      flipbookSession?: () => Session | null;
+    };
     w.flipbookOpen = (f) => void open(f);
     w.flipbookState = () => state;
+    w.flipbookJob = () => job;
     w.flipbookSession = () => session.current;
   });
 
@@ -233,40 +246,54 @@ export function WebApp() {
     }
   }
 
+  // Make my video: made by workers of its own, so you keep editing (and previewing) while it's made
   async function render() {
-    if (state.kind !== "editing" || state.planning) return;
-    const back: Editing = { project: state.project, info: state.info, draft: state.draft, pane: state.pane, planning: false };
+    if (state.kind !== "editing" || state.planning || job?.kind === "making") return;
     const s = session.current!;
+    const plan = toPlan(state.draft);
+    const key = JSON.stringify(plan);
+    const me = ++jobId.current;
     const t = performance.now();
-    setState({ kind: "rendering", back, progress: { stage: "decoding" } });
+    if (job?.kind === "done") URL.revokeObjectURL(job.url);
+    setWatching(false);
+    setJob({ kind: "making", progress: { stage: "decoding" }, plan: key });
+    const mine = () => jobId.current === me && session.current === s;
     try {
-      const blob = await s.render(toPlan(back.draft), (progress) => setState({ kind: "rendering", back, progress }));
-      setState({ kind: "done", back, url: URL.createObjectURL(blob), size: blob.size, seconds: (performance.now() - t) / 1000 });
+      const blob = await s.render(plan, (progress) => mine() && setJob((j) => (j?.kind === "making" ? { ...j, progress } : j)));
+      if (mine()) setJob({ kind: "done", url: URL.createObjectURL(blob), size: blob.size, seconds: (performance.now() - t) / 1000, plan: key });
     } catch (e) {
-      // Cancel: back to the editor, everything as it was
-      if ((e instanceof Error ? e.message : String(e)) === "stopped") {
-        if (session.current === s) setState((st) => (st.kind === "rendering" ? { kind: "editing", ...back } : st));
-      } else fail(e);
+      if (!mine()) return;
+      if ((e instanceof Error ? e.message : String(e)) === "stopped") setJob(null);
+      else setJob({ kind: "failed", message: friendly(e, "Something went wrong making it. Try again.") });
     }
   }
 
-  // Cancel: the editor's back at once; the workers finish stopping behind it (the preview waits for them)
-  function cancelRender() {
-    if (state.kind !== "rendering") return;
+  function stopRender() {
+    jobId.current++;
     session.current?.cancelRender();
-    setState({ kind: "editing", ...state.back });
+    setJob(null);
   }
 
-  function backToEditing() {
-    if (state.kind !== "done") return;
-    URL.revokeObjectURL(state.url);
-    setState({ kind: "editing", ...state.back });
+  function closeJob() {
+    if (job?.kind === "done") URL.revokeObjectURL(job.url);
+    setWatching(false);
+    setJob(null);
   }
+
+  // leaving the page while it's being made loses it: the browser asks first
+  const making = job?.kind === "making";
+  useEffect(() => {
+    if (!making) return;
+    const ask = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [making]);
 
   function reset() {
     session.current?.stop();
     session.current = null;
-    if (state.kind === "done") URL.revokeObjectURL(state.url);
+    jobId.current++;
+    closeJob();
     setState({ kind: "idle" });
   }
 
@@ -304,8 +331,7 @@ export function WebApp() {
   }
 
   // a project open (being edited, made or done): the page is the app, no hero above it
-  const wide = state.kind === "editing" || state.kind === "rendering" || state.kind === "done";
-  const step = state.kind === "idle" || state.kind === "error" || state.kind === "opening" ? 1 : state.kind === "editing" ? 2 : 3;
+  const wide = state.kind === "editing";
   // with a project open the editor is the page: it fills the window under the bar, each column
   // scrolling on its own, so the preview and Make my video never scroll away
   return (
@@ -317,7 +343,7 @@ export function WebApp() {
             Make the video.{" "}
             <span className="text-soft sm:block">Right here in your browser.</span>
           </h1>
-          <Steps at={step} />
+          <Steps at={1} />
         </>
       )}
 
@@ -373,6 +399,20 @@ export function WebApp() {
                   planning={state.planning}
                   onReplan={replan}
                   onRender={render}
+                  making={making}
+                  bar={
+                    job && (
+                      <JobBar
+                        job={job}
+                        name={state.info.name}
+                        edited={job.kind !== "failed" && job.plan !== JSON.stringify(toPlan(state.draft))}
+                        onStop={stopRender}
+                        onPlay={() => setWatching(true)}
+                        onAgain={render}
+                        onClose={closeJob}
+                      />
+                    )
+                  }
                   onNew={reset}
                   restored={!!state.restored}
                   onStartOver={startOver}
@@ -381,10 +421,6 @@ export function WebApp() {
                 />
               </LoadingContext.Provider>
             </StudioContext.Provider>
-          ) : state.kind === "rendering" ? (
-            <Rendering name={state.back.info.name} progress={state.progress} onStop={cancelRender} />
-          ) : state.kind === "done" ? (
-            <Done state={state} onEdit={backToEditing} onAgain={reset} />
           ) : (
             <Center>
               <Title>That didn&apos;t work</Title>
@@ -396,6 +432,10 @@ export function WebApp() {
           )}
         </div>
       </div>
+
+      {watching && job?.kind === "done" && state.kind === "editing" && (
+        <Watch url={job.url} name={state.info.name} size={job.size} onClose={() => setWatching(false)} />
+      )}
 
       <input
         ref={folder}
@@ -424,67 +464,139 @@ export function WebApp() {
   );
 }
 
-function Rendering({ name, progress, onStop }: { name: string; progress: Progress; onStop: () => void }) {
-  const [stopping, setStopping] = useState(false);
-  const drawing = progress.stage === "drawing" && progress.total;
-  const frac = drawing ? (progress.done ?? 0) / progress.total! : progress.stage === "joining" ? 1 : null;
+/** the video being made, under the editor: how far it's got and Stop; then Play and Download */
+function JobBar({
+  job,
+  name,
+  edited,
+  onStop,
+  onPlay,
+  onAgain,
+  onClose,
+}: {
+  job: Job;
+  name: string;
+  edited: boolean;
+  onStop: () => void;
+  onPlay: () => void;
+  onAgain: () => void;
+  onClose: () => void;
+}) {
+  const close = (
+    <button
+      type="button"
+      className="grid size-8 shrink-0 place-items-center rounded-full text-muted hover:bg-black/[0.06] hover:text-ink"
+      onClick={onClose}
+      title="Dismiss"
+      aria-label="Dismiss"
+    >
+      <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+        <path d="M4 4l8 8M12 4l-8 8" />
+      </svg>
+    </button>
+  );
+  if (job.kind === "making") {
+    const p = job.progress;
+    const drawing = p.stage === "drawing" && p.total;
+    const frac = drawing ? (p.done ?? 0) / p.total! : p.stage === "joining" || p.stage === "done" ? 1 : null;
+    return (
+      <Bar>
+        <div className="h-1.5 w-[clamp(120px,18vw,220px)] shrink-0 overflow-hidden rounded-full bg-black/[0.07]">
+          <div
+            className={`h-full rounded-full bg-pink transition-[width] duration-300 ${frac === null ? "w-1/4 animate-pulse" : ""}`}
+            style={frac === null ? undefined : { width: `${Math.max(2, frac * 100)}%` }}
+          />
+        </div>
+        <span className="text-[14px] font-semibold text-ink">Making your video</span>
+        <span className="truncate text-[13px] text-muted tabular-nums">
+          {drawing ? `${Math.floor(frac! * 100)}%` : p.stage === "decoding" && p.total ? `${STAGE.decoding} · ${p.done} of ${p.total} sounds` : STAGE[p.stage]}
+        </span>
+        <span className="flex-1" />
+        {drawing && p.eta !== undefined && (p.done ?? 0) > 30 && <span className="hidden text-[13px] text-muted tabular-nums sm:inline">{eta(p.eta)}</span>}
+        <span className="hidden text-[13px] text-faint lg:inline">Keep this tab open. You can keep editing.</span>
+        <button type="button" className={barLight} onClick={onStop}>
+          Stop
+        </button>
+      </Bar>
+    );
+  }
+  if (job.kind === "failed") {
+    return (
+      <Bar>
+        <svg viewBox="0 0 16 16" className="size-4 shrink-0 text-pink-deep" fill="currentColor">
+          <path d="M8 1.5 15 14H1Z" />
+          <path d="M8 6v3.5M8 11.6v.1" stroke="white" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+        <span className="text-[14px] font-semibold text-ink">Your video didn&apos;t finish</span>
+        <span className="truncate text-[13px] text-muted">{job.message}</span>
+        <span className="flex-1" />
+        <button type="button" className={barLight} onClick={onAgain}>
+          Try again
+        </button>
+        {close}
+      </Bar>
+    );
+  }
   return (
-    <Center>
-      <Spinner className="mb-6 size-7" />
-      <Title>{STAGE[progress.stage]}</Title>
-      <div className="mt-6 h-1.5 w-full max-w-[420px] overflow-hidden rounded-full bg-black/[0.07]">
-        <div
-          className={`h-full rounded-full bg-ink transition-[width] duration-300 ${frac === null ? "w-1/4 animate-pulse" : ""}`}
-          style={frac === null ? undefined : { width: `${Math.max(2, frac * 100)}%` }}
-        />
-      </div>
-      <Note>
-        {drawing
-          ? `${Math.floor(frac! * 100)}%${progress.eta !== undefined && (progress.done ?? 0) > 30 ? ` · ${eta(progress.eta)}` : ""}`
-          : progress.stage === "decoding" && progress.total
-            ? `${progress.done} of ${progress.total} sounds`
-            : name}
-      </Note>
-      <p className="mt-1 text-[13px] text-faint">Keep this tab open.</p>
-      <button
-        className="mt-6 text-[14px] font-medium text-muted hover:text-ink disabled:text-faint"
-        disabled={stopping}
-        onClick={() => {
-          setStopping(true);
-          onStop();
-        }}
-      >
-        {stopping ? "Stopping…" : "Cancel"}
+    <Bar>
+      <svg viewBox="0 0 16 16" className="size-4 shrink-0 text-pink" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M3 8.5 6.5 12 13 4.5" />
+      </svg>
+      <span className="text-[14px] font-semibold text-ink">Video ready</span>
+      <span className="truncate text-[13px] text-muted tabular-nums">
+        {(job.size / 1e6).toFixed(0)} MB · made in {eta(job.seconds, true)}
+        {edited && " · before your last edits"}
+      </span>
+      <span className="flex-1" />
+      {edited && (
+        <button type="button" className="hidden text-[14px] font-medium text-muted hover:text-ink sm:inline" onClick={onAgain}>
+          Make it again
+        </button>
+      )}
+      <button type="button" className={barDark} onClick={onPlay}>
+        <svg viewBox="0 0 12 12" className="size-3" fill="currentColor">
+          <path d="M3 1.8v8.4a.6.6 0 0 0 .9.5l7-4.2a.6.6 0 0 0 0-1L3.9 1.3a.6.6 0 0 0-.9.5z" />
+        </svg>
+        Play
       </button>
-    </Center>
+      <a className={barLight} href={job.url} download={`${name} tutorial.mp4`}>
+        Download
+      </a>
+      {close}
+    </Bar>
   );
 }
 
-function Done({ state, onEdit, onAgain }: { state: Extract<State, { kind: "done" }>; onEdit: () => void; onAgain: () => void }) {
-  const name = state.back.info.name;
+const barButton = "inline-flex h-9 shrink-0 items-center gap-2 rounded-full px-4 text-[14px] font-semibold transition-colors";
+const barDark = `${barButton} bg-ink text-white hover:bg-[#333]`;
+const barLight = `${barButton} bg-black/[0.06] text-ink hover:bg-black/[0.1]`;
+
+function Bar({ children }: { children: React.ReactNode }) {
+  return <div className="sticky bottom-0 z-10 flex min-h-14 flex-wrap items-center gap-x-4 gap-y-2 border-t border-hair bg-white px-5 py-2.5 sm:px-7">{children}</div>;
+}
+
+/** the finished video, over the editor, to watch before downloading it */
+function Watch({ url, name, size, onClose }: { url: string; name: string; size: number; onClose: () => void }) {
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [onClose]);
   return (
-    <div className="flex flex-1 flex-col items-center gap-8 p-6 sm:flex-row sm:justify-center sm:gap-14 sm:p-10">
-      <video
-        src={`${state.url}#t=1.5`}
-        controls
-        playsInline
-        className="aspect-[9/16] h-[min(72vh,640px)] rounded-[18px] bg-black object-contain"
-      />
-      <div className="flex flex-col items-center text-center sm:items-start sm:text-left">
-        <Title>Your video is ready</Title>
-        <p className="mt-2 text-[15px] text-muted">Vertical, ready to post. {(state.size / 1e6).toFixed(0)}&nbsp;MB.</p>
-        <a className={`${dark} mt-7 h-14 px-8 text-[17px]`} href={state.url} download={`${name} tutorial.mp4`}>
-          <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M8 2v9M4 7l4 4 4-4M3 14h10" />
-          </svg>
-          Download video
-        </a>
-        <div className="mt-5 flex flex-wrap justify-center gap-x-6 gap-y-2">
-          <button className="text-[14px] font-medium text-muted hover:text-ink" onClick={onEdit}>
-            Change something
-          </button>
-          <button className="text-[14px] font-medium text-muted hover:text-ink" onClick={onAgain}>
-            Make another
+    <div className="fixed inset-0 z-[60] grid place-items-center bg-black/55 p-6 backdrop-blur-[2px]" onClick={onClose} role="dialog" aria-label="Your video">
+      <div className="flex flex-col items-center gap-5 sm:flex-row sm:items-end sm:gap-8" onClick={(e) => e.stopPropagation()}>
+        <video src={url} controls autoPlay playsInline className="aspect-[9/16] h-[min(80vh,720px)] rounded-[18px] bg-black object-contain shadow-2xl" />
+        <div className="flex flex-col items-center gap-3 sm:items-start">
+          <p className="text-[19px] font-semibold text-white">Your video is ready</p>
+          <p className="text-[14px] text-white/70">Vertical, ready to post. {(size / 1e6).toFixed(0)}&nbsp;MB.</p>
+          <a className={"mt-2 inline-flex h-12 items-center gap-2 rounded-full bg-white px-6 text-[16px] font-semibold text-ink transition-colors hover:bg-white/90"} href={url} download={`${name} tutorial.mp4`}>
+            <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M8 2v9M4 7l4 4 4-4M3 14h10" />
+            </svg>
+            Download video
+          </a>
+          <button type="button" className="text-[14px] font-medium text-white/70 hover:text-white" onClick={onClose}>
+            Back to editing
           </button>
         </div>
       </div>

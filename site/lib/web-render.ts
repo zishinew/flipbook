@@ -234,10 +234,13 @@ class Py {
   }
 }
 
+function deviceMemory(): number {
+  return (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
+}
+
 function workerCount(): number {
   const cores = navigator.hardwareConcurrency || 4;
-  const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
-  return Math.max(1, Math.min(cores - 1, 6, Math.floor(mem / 2)));
+  return Math.max(1, Math.min(cores - 1, 6, Math.floor(deviceMemory() / 2)));
 }
 
 let bundle: Promise<ArrayBuffer> | null = null;
@@ -348,7 +351,10 @@ async function setMascotFile(m: MascotFile) {
 // ------------------------------------------------------------------------------------------ session
 /** One project, opened in the browser: open() reads and plans it, render() makes the video. */
 export class Session {
+  /** the editor's worker (the first), and the helpers drawing a preview clip */
   private workers: Py[] = [];
+  /** the workers making the video: their own, so the editor keeps its worker while they work */
+  private crew: Py[] = [];
   private stopped = false;
   private uploads = new Map<string, ArrayBuffer>(); // files the page added, by their path in the renderer
   private nUploads = 0;
@@ -369,10 +375,10 @@ export class Session {
     };
   }
 
-  private spawn(on: Events = {}): Py {
+  private spawn(on: Events = {}, into: Py[] = this.workers): Py {
     const py = new Py();
     py.on = on;
-    this.workers.push(py);
+    into.push(py);
     return py;
   }
 
@@ -598,7 +604,7 @@ export class Session {
   // ---------------------------------------------------------------------------------- preview
   // The first worker also answers the editor (fltut/web.py "the editor's preview"): it keeps the
   // plan's audio decoded, and draws a still of a scene, mixes the soundtrack, plays a sound alone.
-  // One thing at a time: a render waits for the preview and the preview for a render.
+  // One thing at a time here (the video itself is made by workers of its own).
   private queue: Promise<unknown> = Promise.resolve();
 
   private lock<T>(fn: () => Promise<T>): Promise<T> {
@@ -682,29 +688,30 @@ export class Session {
 
   stop() {
     this.stopped = true;
-    for (const w of this.workers) w.kill();
+    for (const w of [...this.workers, ...this.crew]) w.kill();
     this.workers = [];
+    this.crew = [];
   }
 
-  /** make the video: an MP4 (H.264 + AAC), 1080x1920 at 60 fps */
+  /** make the video: an MP4 (H.264 + AAC), 1080x1920 at 60 fps. It's made by workers of its own,
+   *  not behind the editor's: the preview, listening and editing go on while it's made. */
   render(plan: Plan, onProgress: (p: Progress) => void): Promise<Blob> {
     const me = { cancelled: false };
     this.rendering = me;
-    return this.lock(async () => {
-      const builder = this.workers[0];
+    const crew: Py[] = [];
+    this.crew = crew;
+    return (async () => {
       try {
-        return await this.make(plan, onProgress, me);
+        return await this.make(plan, onProgress, me, crew);
       } catch (e) {
-        if (!me.cancelled) throw e;
-        // stopped: the helpers go, the first worker stays with the project, ready for the editor
-        for (const w of this.workers.slice(1)) w.kill();
-        this.workers = [builder];
-        await builder.call("free").catch(() => {});
-        throw new Error("stopped");
+        if (me.cancelled || this.stopped) throw new Error("stopped");
+        throw e;
       } finally {
+        for (const w of crew) w.kill();
+        if (this.crew === crew) this.crew = [];
         if (this.rendering === me) this.rendering = null;
       }
-    });
+    })();
   }
 
   private rendering: { cancelled: boolean } | null = null;
@@ -713,22 +720,25 @@ export class Session {
   cancelRender() {
     if (!this.rendering) return;
     this.rendering.cancelled = true;
-    for (const w of this.workers.slice(1)) w.kill();
+    for (const w of this.crew) w.kill();
   }
 
-  private async make(plan: Plan, onProgress: (p: Progress) => void, me: { cancelled: boolean }): Promise<Blob> {
-    const builder = this.workers[0];
+  private async make(plan: Plan, onProgress: (p: Progress) => void, me: { cancelled: boolean }, crew: Py[]): Promise<Blob> {
     const stopped = () => {
       this.check();
       if (me.cancelled) throw new Error("stopped");
     };
     onProgress({ stage: "decoding" });
+    // a worker of its own to build the video, and the helpers, all loading at once (one fewer
+    // helper when memory's short: the editor's worker stays loaded beside them)
+    const on: Events = {};
+    const builder = this.spawn(on, crew);
+    const booting = this.boot(builder);
+    const helpers = this.helpers(on, crew, workerCount() - (deviceMemory() < 8 ? 2 : 1));
+    await booting;
+    stopped();
     const needs = await builder.call<Needs>("needs", { plan });
     stopped();
-
-    // every other worker starts loading now, while the audio is decoded and the scenes built
-    const on: Events = {};
-    const helpers = this.helpers(on);
 
     // 1. the audio, decoded by the browser
     onProgress({ stage: "decoding", done: 0, total: needs.song.length + needs.whole.length });
@@ -741,8 +751,7 @@ export class Session {
     const built = await builder.call<Built>("build", { plan });
     stopped();
 
-    const blob = await this.film(plan, built, built.nframes, whole, on, helpers, FULL, onProgress, me);
-    await builder.call("free");
+    const blob = await this.film(plan, built, built.nframes, whole, on, builder, helpers, FULL, onProgress, me);
     onProgress({ stage: "done" });
     return blob;
   }
@@ -761,12 +770,13 @@ export class Session {
       if (me.cancelled) throw new Error("stopped");
       const builder = this.workers[0];
       const on: Events = {};
-      const helpers = this.helpers(on);
+      // while the video's being made its workers have the computer: the clip is drawn by this one
+      const helpers = this.rendering ? [] : this.helpers(on, this.workers, workerCount() - 1);
       try {
         onProgress({ stage: "building" });
         const built = await builder.call<Built>("build", { plan, keep: true });
         const nframes = seconds ? Math.min(built.nframes, Math.ceil(seconds * built.fps)) : built.nframes;
-        return await this.film(plan, built, nframes, this.wholes(), on, helpers, QUICK, onProgress, me);
+        return await this.film(plan, built, nframes, this.wholes(), on, builder, helpers, QUICK, onProgress, me);
       } finally {
         for (const w of this.workers.slice(1)) w.kill();
         this.workers = [builder];
@@ -783,10 +793,10 @@ export class Session {
     for (const w of this.workers.slice(1)) w.kill();
   }
 
-  /** the other workers, loading while the first gets the scenes ready */
-  private helpers(on: Events): Promise<Py>[] {
-    const booted = Array.from({ length: workerCount() - 1 }, () => {
-      const h = this.spawn(on);
+  /** `n` more workers (into `into`), loading while the first gets the scenes ready */
+  private helpers(on: Events, into: Py[], n: number): Promise<Py>[] {
+    const booted = Array.from({ length: Math.max(0, n) }, () => {
+      const h = this.spawn(on, into);
       return this.boot(h).then(() => h);
     });
     booted.forEach((p) => p.catch(() => {}));
@@ -800,12 +810,12 @@ export class Session {
     nframes: number,
     whole: Decoded[],
     on: Events,
+    builder: Py,
     booted: Promise<Py>[],
     shape: Shape,
     onProgress: (p: Progress) => void,
     clip?: { cancelled: boolean },
   ): Promise<Blob> {
-    const builder = this.workers[0];
     const config = await videoConfig(shape);
     const fps = built.fps;
     const going = () => {
@@ -953,9 +963,6 @@ export class Session {
     onProgress({ stage: "joining" });
     video.close();
     await output.finalize();
-    // the helpers go; the first worker stays, for the next render
-    for (const w of this.workers.slice(1)) w.kill();
-    this.workers = [builder];
     return new Blob([(output.target as MB.BufferTarget).buffer!], { type: "video/mp4" });
   }
 }

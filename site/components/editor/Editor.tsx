@@ -29,6 +29,8 @@ export function Editor({
   planning,
   onReplan,
   onRender,
+  making = false,
+  bar,
   onNew,
   restored,
   onStartOver,
@@ -44,6 +46,10 @@ export function Editor({
   planning: boolean;
   onReplan: (section: [number, number]) => void;
   onRender: () => void;
+  /** the video's being made (Make my video waits) */
+  making?: boolean;
+  /** the video being made, or made: along the bottom */
+  bar?: React.ReactNode;
   /** close this project, to open another */
   onNew: () => void;
   /** the plan is the one kept from your last visit */
@@ -240,10 +246,10 @@ export function Editor({
             closeListen();
             onRender();
           }}
-          disabled={planning || included === 0}
-          title={included === 0 ? "Put at least one scene in the video" : undefined}
+          disabled={planning || making || included === 0}
+          title={included === 0 ? "Put at least one scene in the video" : making ? "Your video is being made" : undefined}
         >
-          {planning ? "Planning…" : "Make my video"}
+          {planning ? "Planning…" : making ? "Making…" : "Make my video"}
         </button>
       </header>
       {listen && <ListenBar listen={listen} draft={draft} edited={edited} onAgain={() => listenNow()} onClose={closeListen} onScene={onPane} />}
@@ -450,6 +456,7 @@ export function Editor({
           </div>
         </aside>
       </div>
+      {bar}
     </div>
   );
 }

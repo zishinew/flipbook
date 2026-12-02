@@ -59,6 +59,30 @@ def free():
     JOB = None
     web.reset()
 
+def prepare(plan_json):
+    return json.dumps(web.prepare(json.loads(plan_json)))
+
+def missing(paths_json):
+    return json.dumps(web.missing(json.loads(paths_json)))
+
+def still(req_json):
+    return json.dumps(web.still(json.loads(req_json)))
+
+def soundtrack(plan_json):
+    return json.dumps(web.soundtrack(json.loads(plan_json), "/tmp/listen.wav"))
+
+def sound(plan_json, ch, bar):
+    web.sound(json.loads(plan_json), int(ch), float(bar), "/tmp/sound.wav")
+
+def voice(plan_json):
+    web.voice(json.loads(plan_json), "/tmp/voice.wav")
+
+def voice_spectrum(plan_json):
+    return web.voice(json.loads(plan_json), None, True)
+
+def voice_file(plan_json):
+    return json.dumps(web.voice_file(json.loads(plan_json)))
+
 def warm(f):
     JOB.warm(int(f))
 
@@ -138,6 +162,47 @@ const handlers = {
     return {};
   },
 
+  // ---- the editor's preview (fltut/web.py): what to decode first, then a still, a listen, a sound
+  prepare({ plan }) {
+    return { result: JSON.parse(api.get("prepare")(JSON.stringify(plan))) };
+  },
+
+  missing({ paths }) {
+    return { result: JSON.parse(api.get("missing")(JSON.stringify(paths))) };
+  },
+
+  still({ req }) {
+    const meta = JSON.parse(api.get("still")(JSON.stringify(req)));
+    const data = py.FS.readFile(meta.path);
+    return { result: { ...meta, data: data.buffer }, transfer: [data.buffer] };
+  },
+
+  soundtrack({ plan }) {
+    const meta = JSON.parse(api.get("soundtrack")(JSON.stringify(plan)));
+    const data = take("/tmp/listen.wav");
+    return { result: { ...meta, data: data.buffer }, transfer: [data.buffer] };
+  },
+
+  sound({ plan, channel, bar }) {
+    api.get("sound")(JSON.stringify(plan), channel, bar);
+    const data = take("/tmp/sound.wav");
+    return { result: { data: data.buffer }, transfer: [data.buffer] };
+  },
+
+  voice({ plan }) {
+    api.get("voice")(JSON.stringify(plan));
+    const data = take("/tmp/voice.wav");
+    return { result: { data: data.buffer }, transfer: [data.buffer] };
+  },
+
+  voiceSpectrum({ plan }) {
+    return { result: JSON.parse(api.get("voice_spectrum")(JSON.stringify(plan))) };
+  },
+
+  voiceFile({ plan }) {
+    return { result: JSON.parse(api.get("voice_file")(JSON.stringify(plan))) };
+  },
+
   build({ plan, memo }) {
     if (memo) write("/tmp/memo_in.bin", new Uint8Array(memo));
     const info = JSON.parse(api.get("build")(JSON.stringify(plan), memo ? "/tmp/memo_in.bin" : ""));
@@ -214,6 +279,14 @@ const handlers = {
   },
 };
 
+// a Python error's last line, without its type: "It doesn't play near these bars."
+function shortError(err) {
+  const text = String((err && err.message) || err).trim();
+  if (!text.includes("Traceback")) return text;
+  const last = text.split("\n").filter((l) => l.trim()).pop() || text;
+  return last.replace(/^[A-Za-z_.]*(Error|Exception): /, "");
+}
+
 function copyBytes(src) {
   const view = ArrayBuffer.isView(src) ? new Uint8Array(src.buffer, src.byteOffset, src.byteLength) : new Uint8Array(src);
   return view.slice().buffer;
@@ -228,7 +301,7 @@ onmessage = (e) => {
       const out = (await handlers[type](args)) || {};
       postMessage({ id, ok: true, result: out.result }, out.transfer || []);
     } catch (err) {
-      postMessage({ id, ok: false, error: String((err && err.message) || err) });
+      postMessage({ id, ok: false, error: shortError(err) });
     }
   });
 };

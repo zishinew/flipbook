@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Editor, type Pane } from "@/components/editor/Editor";
-import type { Files } from "@/components/editor/IntroEditor";
+import { LoadingContext, StudioContext, type Studio } from "@/components/editor/studio";
 import { dark, light, Spinner } from "@/components/editor/ui";
 import { fromPlan, toPlan, type Draft } from "@/lib/plan";
 import {
@@ -46,6 +46,12 @@ export function WebApp() {
   const planned = useRef(0);
   const folder = useRef<HTMLInputElement>(null);
   const zip = useRef<HTMLInputElement>(null);
+  const [loading, setLoading] = useState<Progress | null>(null);
+  // the plan being edited, for the preview's calls (they're made from callbacks, after renders)
+  const draftNow = useRef<Draft | null>(null);
+  useEffect(() => {
+    draftNow.current = state.kind === "editing" ? state.draft : null;
+  });
 
   useEffect(() => {
     const id = window.setTimeout(() => setBlocked(unsupported()), 0);
@@ -137,13 +143,21 @@ export function WebApp() {
     setState({ kind: "idle" });
   }
 
-  const files = useMemo<Files>(
-    () => ({
+  const studio = useMemo<Studio>(() => {
+    const plan = () => {
+      if (!draftNow.current || !session.current) throw new Error("stopped");
+      return toPlan(draftNow.current);
+    };
+    return {
       upload: (name, file) => session.current!.upload(name, file),
       url: (path) => session.current!.url(path),
-    }),
-    [],
-  );
+      still: (req) => session.current!.still(plan(), req, setLoading),
+      soundtrack: () => session.current!.soundtrack(plan(), setLoading),
+      sound: (channel, bar) => session.current!.sound(plan(), channel, bar, setLoading),
+      voice: () => session.current!.voice(plan()),
+      voiceSpectrum: () => session.current!.voiceSpectrum(plan()),
+    };
+  }, []);
 
   async function onDrop(e: React.DragEvent) {
     e.preventDefault();
@@ -154,7 +168,7 @@ export function WebApp() {
 
   const wide = state.kind === "editing";
   return (
-    <div className={`mx-auto ${wide ? "max-w-[1320px]" : "max-w-[1080px]"}`}>
+    <div className={`mx-auto ${wide ? "max-w-[1480px]" : "max-w-[1080px]"}`}>
       <h1 className="text-[36px] leading-[1.06] font-semibold tracking-[-0.025em] text-balance text-ink sm:text-[56px]">
         Make the video.{" "}
         <span className="text-soft sm:block">Right here in your browser.</span>
@@ -173,7 +187,7 @@ export function WebApp() {
         onDrop={onDrop}
       >
         <div
-          className={`relative flex min-h-[440px] flex-col overflow-hidden rounded-[20px] bg-white transition-shadow sm:rounded-[28px] ${
+          className={`relative flex min-h-[440px] flex-col overflow-clip rounded-[20px] bg-white transition-shadow sm:rounded-[28px] ${
             over ? "shadow-[inset_0_0_0_2px_var(--color-pink)]" : ""
           }`}
         >
@@ -205,18 +219,21 @@ export function WebApp() {
               </Note>
             </Center>
           ) : state.kind === "editing" ? (
-            <Editor
-              info={state.info}
-              draft={state.draft}
-              onDraft={(draft) => edit((e) => ({ ...e, draft }))}
-              pane={state.pane}
-              onPane={(pane) => edit((e) => ({ ...e, pane }))}
-              planning={state.planning}
-              onReplan={replan}
-              onRender={render}
-              onBack={reset}
-              files={files}
-            />
+            <StudioContext.Provider value={studio}>
+              <LoadingContext.Provider value={loading}>
+                <Editor
+                  info={state.info}
+                  draft={state.draft}
+                  onDraft={(draft) => edit((e) => ({ ...e, draft }))}
+                  pane={state.pane}
+                  onPane={(pane) => edit((e) => ({ ...e, pane }))}
+                  planning={state.planning}
+                  onReplan={replan}
+                  onRender={render}
+                  onBack={reset}
+                />
+              </LoadingContext.Provider>
+            </StudioContext.Provider>
           ) : state.kind === "rendering" ? (
             <Rendering name={state.back.info.name} progress={state.progress} onStop={reset} />
           ) : state.kind === "done" ? (

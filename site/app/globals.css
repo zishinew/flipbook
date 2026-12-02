@@ -110,6 +110,15 @@ body {
   }
 }
 
+@keyframes busy {
+  from {
+    left: -33%;
+  }
+  to {
+    left: 100%;
+  }
+}
+
 .no-scrollbar {
   scrollbar-width: none;
 }

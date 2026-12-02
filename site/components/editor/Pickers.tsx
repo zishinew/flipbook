@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import type { Channel, Info } from "@/lib/web-render";
 import { playsIn, trackLabel } from "@/lib/plan";
 import { Check } from "./ui";
+import { usePlayButton, useStudio } from "./studio";
 
 export const ROLES: [string, string][] = [
   ["drums", "Drums"],
@@ -26,6 +27,7 @@ export function ChannelPicker({
   onChange: (v: number[]) => void;
   channels: Channel[];
   roles?: string[];
+  /** the scene's bars [start, length]: sounds that don't play there are grey, and play from there */
   window?: [number, number];
 }) {
   return (
@@ -62,8 +64,9 @@ export function ChannelPicker({
                     >
                       {c.name}
                     </Check>
-                    <span className="shrink-0 text-[11px] text-faint">
+                    <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-faint">
                       {!c.available ? "no audio" : nowhere ? "not in the song" : !here ? `bar ${Math.floor(c.plays![0][0]) + 1}` : ""}
+                      {c.available && !nowhere && <PlaySound channel={c.index} bar={window?.[0] ?? c.plays![0][0]} />}
                     </span>
                   </div>
                 );
@@ -73,6 +76,35 @@ export function ChannelPicker({
         );
       })}
     </div>
+  );
+}
+
+/** a sound on its own, from the scene's bars (or where it plays nearest them) */
+function PlaySound({ channel, bar }: { channel: number; bar: number }) {
+  const studio = useStudio();
+  const b = usePlayButton(`sound:${channel}`, () => studio.sound(channel, bar));
+  return (
+    <button
+      type="button"
+      title={b.error ?? (b.playing ? "Stop" : "Hear it on its own")}
+      aria-label={b.playing ? "Stop" : "Play"}
+      onClick={b.toggle}
+      className={`grid size-6 place-items-center rounded-full transition-colors ${
+        b.error ? "text-pink-deep" : b.playing || b.making ? "bg-pink text-white" : "text-faint hover:bg-black/[0.06] hover:text-ink"
+      }`}
+    >
+      {b.making ? (
+        <span className="size-2.5 animate-spin rounded-full border-[1.5px] border-white border-t-transparent" />
+      ) : b.playing ? (
+        <svg viewBox="0 0 16 16" className="size-2.5" fill="currentColor">
+          <rect x="3" y="3" width="10" height="10" rx="1.5" />
+        </svg>
+      ) : (
+        <svg viewBox="0 0 16 16" className="ml-px size-2.5" fill="currentColor">
+          <path d="M4 2.5v11a.8.8 0 0 0 1.2.7l9-5.5a.8.8 0 0 0 0-1.4l-9-5.5A.8.8 0 0 0 4 2.5Z" />
+        </svg>
+      )}
+    </button>
   );
 }
 

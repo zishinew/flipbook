@@ -1,10 +1,12 @@
 "use client";
 /* The editor: the video's parts on the left (the song, the intro, the scenes, settings), the one
    you're on to the right, as the Mac app lays it out. The plan is kept here as a Draft (lib/plan.ts). */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Dict, Info } from "@/lib/web-render";
-import { duplicate, estimateSeconds, kindName, newScene, sceneTitle, settle, str, type Draft } from "@/lib/plan";
-import { IntroEditor, type Files } from "./IntroEditor";
+import { duplicate, estimateSeconds, kindName, newScene, sceneTitle, settle, str, toPlan, type Draft } from "@/lib/plan";
+import { IntroEditor } from "./IntroEditor";
+import { ListenBar, PreviewPane, loadingNote, type Listening } from "./Preview";
+import { stop, useLoading, useStudio } from "./studio";
 import { SceneEditor } from "./SceneEditor";
 import { SettingsEditor } from "./SettingsEditor";
 import { SectionPane } from "./SectionPane";
@@ -22,7 +24,6 @@ export function Editor({
   onReplan,
   onRender,
   onBack,
-  files,
 }: {
   info: Info;
   draft: Draft;
@@ -33,8 +34,13 @@ export function Editor({
   onReplan: (section: [number, number]) => void;
   onRender: () => void;
   onBack: () => void;
-  files: Files;
 }) {
+  const studio = useStudio();
+  const loading = useLoading();
+  const [listen, setListen] = useState<Listening | null>(null);
+  const [mixing, setMixing] = useState(false);
+  const [listenError, setListenError] = useState<string | null>(null);
+  const snapshot = JSON.stringify(toPlan(draft));
   const [tab, setTab] = useState("sound");
   const [adding, setAdding] = useState(false);
   const [dragging, setDragging] = useState<number | null>(null);
@@ -54,6 +60,29 @@ export function Editor({
     onPane(item.id);
     setAdding(false);
   };
+  // Listen: the soundtrack, from the scene you're on
+  const listenNow = async () => {
+    stop();
+    setMixing(true);
+    setListenError(null);
+    try {
+      const ids = draft.scenes.filter((s) => !s.d.skip).map((s) => s.id);
+      const r = await studio.soundtrack();
+      if (listen) URL.revokeObjectURL(listen.url);
+      const i = ids.indexOf(pane);
+      setListen({ ...r, ids, snapshot, from: i >= 0 ? r.starts[i] ?? 0 : 0 });
+    } catch (e) {
+      setListenError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setMixing(false);
+    }
+  };
+  const closeListen = () => {
+    if (listen) URL.revokeObjectURL(listen.url);
+    setListen(null);
+  };
+  useEffect(() => () => stop(), []);
+
   const move = (from: number, to: number) => {
     if (from === to) return;
     const sc = [...draft.scenes];
@@ -70,16 +99,38 @@ export function Editor({
           {Math.round(info.tempo * 100) / 100} BPM · {included} {included === 1 ? "scene" : "scenes"} · about {clock(secs)}
         </span>
         <span className="flex-1" />
+        {listenError && <span className="text-[13px] text-pink-deep">{listenError}</span>}
         <button className={light} onClick={onBack}>
           Choose another
         </button>
-        <button className={dark} onClick={onRender} disabled={planning || included === 0}>
+        <button className={light} onClick={listenNow} disabled={mixing || planning || included === 0} title="The soundtrack, from the scene you're on">
+          {mixing ? (loading ? loadingNote(loading) : "Mixing…") : "Listen"}
+        </button>
+        <button
+          className={dark}
+          onClick={() => {
+            stop();
+            closeListen();
+            onRender();
+          }}
+          disabled={planning || included === 0}
+        >
           {planning ? "Planning…" : "Make the video"}
         </button>
       </header>
+      {listen && (
+        <ListenBar
+          listen={listen}
+          draft={draft}
+          edited={listen.snapshot !== snapshot}
+          onAgain={listenNow}
+          onClose={closeListen}
+          onScene={onPane}
+        />
+      )}
 
-      <div className="grid flex-1 lg:grid-cols-[280px_minmax(0,1fr)]">
-        <nav className="flex flex-col gap-1 border-b border-hair p-3 lg:border-r lg:border-b-0">
+      <div className="grid flex-1 lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[260px_minmax(0,1fr)_300px]">
+        <nav className="flex flex-col gap-1 border-b border-hair p-3 lg:col-start-1 lg:row-start-1 lg:border-r lg:border-b-0">
           <NavItem active={pane === "song"} onClick={() => onPane("song")} label="Part of the song" note={sectionNote(draft)} />
           <NavItem active={pane === "intro"} onClick={() => onPane("intro")} label="Intro" note={str(draft.intro, "intro_text") || "no hook"} />
 
@@ -168,11 +219,11 @@ export function Editor({
           </div>
         </nav>
 
-        <main className="min-w-0 p-5 sm:p-9">
+        <main className="min-w-0 p-5 sm:p-9 lg:col-start-2 lg:row-span-2 lg:row-start-1 xl:row-span-1">
           {pane === "song" ? (
             <SectionPane info={info} section={sectionOf(draft, info)} planning={planning} onReplan={onReplan} />
           ) : pane === "intro" ? (
-            <IntroEditor intro={draft.intro} info={info} top={draft.top} onChange={(intro) => onDraft({ ...draft, intro })} files={files} />
+            <IntroEditor intro={draft.intro} info={info} top={draft.top} onChange={(intro) => onDraft({ ...draft, intro })} />
           ) : pane === "settings" ? (
             <SettingsEditor top={draft.top} info={info} onChange={(top) => onDraft({ ...draft, top })} />
           ) : scene ? (
@@ -199,6 +250,12 @@ export function Editor({
             />
           ) : null}
         </main>
+
+        <aside className="border-t border-hair p-5 lg:col-start-1 lg:row-start-2 lg:border-t-0 lg:border-r lg:p-4 xl:col-start-3 xl:row-start-1 xl:border-r-0 xl:border-l">
+          <div className="mx-auto max-w-[300px] lg:sticky lg:top-24">
+            <PreviewPane draft={draft} pane={pane} />
+          </div>
+        </aside>
       </div>
     </div>
   );

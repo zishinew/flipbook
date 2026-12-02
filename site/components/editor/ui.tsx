@@ -215,20 +215,10 @@ export function Slider({
   unit?: string;
   format?: (v: number) => string;
 }) {
-  const pct = ((value - min) / (max - min)) * 100;
   const label = format ? format(value) : `${Math.round(value * 100) / 100}${unit ? ` ${unit}` : ""}`;
   return (
     <div className="flex h-10 max-w-[420px] items-center gap-4">
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        onChange={(e) => onChange(parseFloat(e.target.value))}
-        className="h-1.5 min-w-0 flex-1 cursor-pointer appearance-none rounded-full outline-none [&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-[0_0_0_1.5px_var(--color-pink),0_1px_3px_rgba(0,0,0,0.15)]"
-        style={{ background: `linear-gradient(to right, var(--color-pink) ${pct}%, #e6e6e6 ${pct}%)` }}
-      />
+      <Range value={value} min={min} max={max} step={step} onChange={onChange} className="flex-1" />
       <span className="w-[86px] shrink-0 text-[13px] text-ink tabular-nums">{label}</span>
       {def !== undefined && (
         <button type="button" className={`w-10 shrink-0 text-left ${textButton} ${value === def ? "invisible" : ""}`} onClick={() => onChange(undefined)}>
@@ -236,6 +226,23 @@ export function Slider({
         </button>
       )}
     </div>
+  );
+}
+
+/** the pink track and thumb every slider here uses */
+export function Range({ value, min, max, step = 0.01, onChange, className = "w-full" }: { value: number; min: number; max: number; step?: number; onChange: (v: number) => void; className?: string }) {
+  const pct = ((value - min) / (max - min || 1)) * 100;
+  return (
+    <input
+      type="range"
+      min={min}
+      max={max}
+      step={step}
+      value={value}
+      onChange={(e) => onChange(parseFloat(e.target.value))}
+      className={`h-1.5 min-w-0 cursor-pointer appearance-none rounded-full outline-none [&::-moz-range-thumb]:size-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-white [&::-moz-range-thumb]:shadow-[0_0_0_1.5px_var(--color-pink),0_1px_3px_rgba(0,0,0,0.15)] [&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-[0_0_0_1.5px_var(--color-pink),0_1px_3px_rgba(0,0,0,0.15)] ${className}`}
+      style={{ background: `linear-gradient(to right, var(--color-pink) ${pct}%, #e6e6e6 ${pct}%)` }}
+    />
   );
 }
 

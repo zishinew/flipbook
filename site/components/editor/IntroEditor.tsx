@@ -6,12 +6,7 @@ import type { Dict, Info } from "@/lib/web-render";
 import { num, set, str } from "@/lib/plan";
 import { VoiceEQ } from "./VoiceEQ";
 import { Check, Field, NumberInput, Section, Segments, Select, Slider, Tabs, textButton } from "./ui";
-
-export type Files = {
-  upload: (name: string, file: Blob) => Promise<string>;
-  /** a file the renderer has (a voice line, an upload), playable in the page */
-  url: (path: string) => Promise<string>;
-};
+import { usePlayButton, useStudio, type Studio } from "./studio";
 
 const wordKey = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 const words = (d: Dict) => str(d, "intro_text").split(/\s+/).filter(Boolean);
@@ -32,15 +27,15 @@ export function keyWords(d: Dict, ws: string[]): Set<string> {
 
 type Tab = "words" | "voice" | "look" | "drop";
 
-export function IntroEditor({ intro, info, top, onChange, files, extraTabs = [], renderExtra }: {
+export function IntroEditor({ intro, info, top, onChange, extraTabs = [], renderExtra }: {
   intro: Dict;
   info: Info;
   top: Dict;
   onChange: (d: Dict) => void;
-  files: Files;
   extraTabs?: [string, string][];
   renderExtra?: (tab: string) => React.ReactNode;
 }) {
+  const files = useStudio();
   const [tab, setTab] = useState<Tab | string>("words");
   const [opened] = useState(() => ({ text: str(intro, "intro_text"), times: intro.intro_word_times }));
   const voiceSecs = useVoiceSeconds(str(intro, "intro_voice"), files);
@@ -74,8 +69,8 @@ export function IntroEditor({ intro, info, top, onChange, files, extraTabs = [],
         <Tabs value={tab} onChange={setTab} tabs={[["words", "Words"], ["voice", "Voice"], ["look", "Key word & picture"], ["drop", "Into the drop"], ...extraTabs]} />
         <div className="flex flex-col gap-8">
           {tab === "words" && <Words d={intro} onChange={onChange} voiceSecs={voiceSecs} />}
-          {tab === "voice" && <Voice d={intro} info={info} onChange={onChange} files={files} />}
-          {tab === "look" && <Look d={intro} top={top} onChange={onChange} files={files} />}
+          {tab === "voice" && <Voice d={intro} info={info} onChange={onChange} />}
+          {tab === "look" && <Look d={intro} top={top} onChange={onChange} />}
           {tab === "drop" && <Drop d={intro} info={info} voiceSecs={voiceSecs} onChange={onChange} />}
           {renderExtra?.(tab)}
         </div>
@@ -84,7 +79,7 @@ export function IntroEditor({ intro, info, top, onChange, files, extraTabs = [],
   );
 }
 
-function useVoiceSeconds(path: string, files: Files) {
+function useVoiceSeconds(path: string, files: Studio) {
   const [secs, setSecs] = useState<Record<string, number>>({});
   useEffect(() => {
     if (!path || secs[path] !== undefined) return;
@@ -104,7 +99,7 @@ function useVoiceSeconds(path: string, files: Files) {
 }
 
 /** a URL for a file the renderer has, once it's ready */
-function useFileURL(path: string, files: Files) {
+function useFileURL(path: string, files: Studio) {
   const [got, setGot] = useState<{ path: string; url: string } | null>(null);
   useEffect(() => {
     if (!path) return;
@@ -204,8 +199,10 @@ const NOTE_NAMES: [number, string][] = [
   [1 / 3, "1/8 triplet"], [0.375, "dotted 1/16"], [0.5, "1/8"], [2 / 3, "1/4 triplet"], [0.75, "dotted 1/8"], [1, "1/4"],
 ];
 
-function Voice({ d, info, onChange, files }: { d: Dict; info: Info; onChange: (d: Dict) => void; files: Files }) {
+function Voice({ d, info, onChange }: { d: Dict; info: Info; onChange: (d: Dict) => void }) {
+  const files = useStudio();
   const path = str(d, "intro_voice");
+  const spectrum = useSpectrum(d, files);
   const fileInput = useRef<HTMLInputElement>(null);
   const [uploaded, setUploaded] = useState<[string, string][]>([]);
   const who = (p: string) => {
@@ -239,7 +236,7 @@ function Voice({ d, info, onChange, files }: { d: Dict; info: Info; onChange: (d
             <button type="button" className="h-10 rounded-full bg-field px-4 text-[14px] font-medium text-ink hover:bg-black/[0.08]" onClick={() => fileInput.current?.click()}>
               Your own…
             </button>
-            <Play path={path} files={files} />
+            <VoicePlay />
             <input
               ref={fileInput}
               type="file"
@@ -311,41 +308,50 @@ function Voice({ d, info, onChange, files }: { d: Dict; info: Info; onChange: (d
         )}
       </Section>
 
-      <VoiceEQ d={d} onChange={onChange} />
+      <VoiceEQ d={d} onChange={onChange} spectrum={spectrum} />
     </>
   );
 }
 
-/** plays a file the renderer has (the raw voice line) */
-function Play({ path, files }: { path: string; files: Files }) {
-  const [playing, setPlaying] = useState(false);
-  const audio = useRef<HTMLAudioElement | null>(null);
-  useEffect(() => () => audio.current?.pause(), []);
-  if (!path) return null;
+/** plays the voice line with its effects, as the video has it */
+function VoicePlay() {
+  const files = useStudio();
+  const b = usePlayButton("voice", files.voice);
   return (
-    <button
-      type="button"
-      className={textButton}
-      onClick={async () => {
-        if (playing) {
-          audio.current?.pause();
-          setPlaying(false);
-          return;
-        }
-        const a = new Audio(await files.url(path));
-        audio.current = a;
-        a.onended = () => setPlaying(false);
-        setPlaying(true);
-        void a.play();
-      }}
-    >
-      {playing ? "Stop" : "Play"}
-    </button>
+    <>
+      <button type="button" className={textButton} disabled={b.making} onClick={b.toggle}>
+        {b.making ? "Making…" : b.playing ? "Stop" : "Play"}
+      </button>
+      {b.error && <span className="text-[13px] text-pink-deep">{b.error}</span>}
+    </>
   );
 }
 
+const SHAPE_KEYS = ["intro_text", "intro_voice", "voice_pitch", "voice_pitch_tape", "voice_crush", "voice_crush_on", "voice_stutter", "voice_stutter_beats"];
+
+/** the voice line's spectrum going into the EQ (drawn behind its curve), when the line or its effects change */
+function useSpectrum(d: Dict, files: Studio) {
+  const key = JSON.stringify(SHAPE_KEYS.map((k) => d[k] ?? null));
+  const [got, setGot] = useState<{ key: string; db: number[] } | null>(null);
+  useEffect(() => {
+    let gone = false;
+    const t = setTimeout(() => {
+      files
+        .voiceSpectrum()
+        .then((s) => !gone && setGot({ key, db: s.db }))
+        .catch(() => {});
+    }, 400);
+    return () => {
+      gone = true;
+      clearTimeout(t);
+    };
+  }, [key, files]);
+  return got?.db;
+}
+
 // ------------------------------------------------------------------------------------------ key word & picture
-function Look({ d, top, onChange, files }: { d: Dict; top: Dict; onChange: (d: Dict) => void; files: Files }) {
+function Look({ d, top, onChange }: { d: Dict; top: Dict; onChange: (d: Dict) => void }) {
+  const files = useStudio();
   const img = (d.hook_images as Dict[] | undefined)?.[0];
   const imgInput = useRef<HTMLInputElement>(null);
   const fontInput = useRef<HTMLInputElement>(null);

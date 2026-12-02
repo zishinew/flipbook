@@ -237,6 +237,14 @@ const fltutZip = () => (bundle ??= fetch("/fltut.zip", { cache: "no-cache" }).th
 
 // ------------------------------------------------------------------------------------------ audio
 type Needs = { song: string[]; whole: string[]; windows: [number, number][] };
+type Decoded = { path: string; data: ArrayBuffer; raw: boolean };
+
+/** what the preview draws: a scene on its own, or the hook over the first scene */
+export type StillRequest = { scene: Dict; intro: boolean; last: boolean; at: number | null; width: number };
+/** where an overlay sits on a still: its middle and size, fractions of the frame */
+export type OverlayBox = { i: number; x: number; y: number; w: number; h: number; on: boolean };
+export type Still = { url: string; at: number; end: number; bar_sec: number; overlays: OverlayBox[]; ms: number };
+export type VoiceSpectrum = { lo: number; hi: number; db: number[]; seconds: number; env: number[] };
 
 /** The browser's decoding of one file: float32 stereo at 48 kHz, only `windows` of it laid end to
  *  end (the whole file without). Null when the browser can't (AIFF in Chrome): fltut reads those. */
@@ -355,6 +363,118 @@ export class Session {
     if (this.stopped) throw new Error("stopped");
   }
 
+  /** the browser decodes `needs` into worker `py` (the song's files only inside its windows);
+   *  returns the whole files (samples, voice line) as given, for other workers */
+  private async feed(py: Py, needs: Needs, onEach?: (done: number, total: number) => void): Promise<Decoded[]> {
+    const bytesOf = new Map(this.project.files.map((f) => [f.path, f.file]));
+    const whole: Decoded[] = [];
+    const jobs = [...needs.song.map((p) => [p, true] as const), ...needs.whole.map((p) => [p, false] as const)];
+    let done = 0;
+    for (const [path, song] of jobs) {
+      this.check();
+      const up = this.uploads.get(path);
+      const src = bytesOf.get(path);
+      const bytes = up ? up.slice(0) : src ? await src.arrayBuffer() : (await py.call<{ data: ArrayBuffer }>("read", { path })).data;
+      const pcm = await decode(bytes, song ? needs.windows : null);
+      if (pcm) {
+        if (!song) whole.push({ path, data: pcm.buffer.slice(0) as ArrayBuffer, raw: false });
+        await py.call("decoded", { items: [{ path, data: pcm.buffer }] }, [pcm.buffer]);
+      } else if (src || up) {
+        // the browser can't (AIFF in Chrome): fltut reads the file itself
+        const raw = up ? up.slice(0) : await src!.arrayBuffer();
+        if (!song) whole.push({ path, data: raw.slice(0), raw: true });
+        await py.call("files", { files: [{ path, data: raw, mtime: 0 }] }, [raw]);
+      }
+      onEach?.(++done, jobs.length);
+    }
+    return whole;
+  }
+
+  // ---------------------------------------------------------------------------------- preview
+  // The first worker also answers the editor (fltut/web.py "the editor's preview"): it keeps the
+  // plan's audio decoded, and draws a still of a scene, mixes the soundtrack, plays a sound alone.
+  // One thing at a time: a render waits for the preview and the preview for a render.
+  private queue: Promise<unknown> = Promise.resolve();
+
+  private lock<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(fn, fn);
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  /** decode what `plan` plays (every scene, left out or not), unless the worker has it already */
+  private async prepare(plan: Plan, onLoading?: (p: Progress | null) => void) {
+    const py = this.workers[0];
+    const needs = await py.call<Needs>("prepare", { plan });
+    if (!needs.song.length && !needs.whole.length) return;
+    try {
+      onLoading?.({ stage: "decoding", done: 0, total: needs.song.length + needs.whole.length });
+      await this.feed(py, needs, (done, total) => onLoading?.({ stage: "decoding", done, total }));
+    } catch (e) {
+      await py.call("free").catch(() => {}); // half decoded: start again next time
+      throw e;
+    } finally {
+      onLoading?.(null);
+    }
+  }
+
+  /** a picture of one scene (or the hook) at a moment, as the Mac app's live preview draws it */
+  still(plan: Plan, req: StillRequest, onLoading?: (p: Progress | null) => void): Promise<Still> {
+    return this.lock(async () => {
+      await this.prepare(plan, onLoading);
+      const top = Object.fromEntries(Object.entries(plan).filter(([k]) => k !== "scenes"));
+      const r = await this.workers[0].call<Omit<Still, "url"> & { data: ArrayBuffer; path: string }>("still", {
+        req: { ...req, plan: top },
+      });
+      const { data, ...meta } = r;
+      return { ...meta, url: URL.createObjectURL(new Blob([data], { type: "image/jpeg" })) };
+    });
+  }
+
+  /** the video's sound, mixed, and when each scene starts in it */
+  soundtrack(plan: Plan, onLoading?: (p: Progress | null) => void): Promise<{ url: string; starts: number[]; seconds: number }> {
+    return this.lock(async () => {
+      await this.prepare(plan, onLoading);
+      const r = await this.workers[0].call<{ data: ArrayBuffer; starts: number[]; seconds: number }>("soundtrack", { plan });
+      return { url: URL.createObjectURL(new Blob([r.data], { type: "audio/wav" })), starts: r.starts, seconds: r.seconds };
+    });
+  }
+
+  /** one sound on its own, from `bar` (or where it plays nearest it) */
+  sound(plan: Plan, channel: number, bar: number, onLoading?: (p: Progress | null) => void): Promise<string> {
+    return this.lock(async () => {
+      await this.prepare(plan, onLoading);
+      const r = await this.workers[0].call<{ data: ArrayBuffer }>("sound", { plan, channel, bar });
+      return URL.createObjectURL(new Blob([r.data], { type: "audio/wav" }));
+    });
+  }
+
+  /** the voice line decoded, without the rest of the plan's audio */
+  private async voiceReady(plan: Plan) {
+    const py = this.workers[0];
+    const path = await py.call<string | null>("voiceFile", { plan });
+    if (!path) throw new Error("No voice line for this hook.");
+    const whole = await py.call<string[]>("missing", { paths: [path] });
+    if (whole.length) await this.feed(py, { song: [], whole, windows: [] });
+  }
+
+  /** the voice line with its effects, as the video plays it */
+  voice(plan: Plan): Promise<string> {
+    return this.lock(async () => {
+      await this.voiceReady(plan);
+      const r = await this.workers[0].call<{ data: ArrayBuffer }>("voice", { plan });
+      return URL.createObjectURL(new Blob([r.data], { type: "audio/wav" }));
+    });
+  }
+
+  /** the voice line's spectrum going into the EQ, its length and loudness */
+  voiceSpectrum(plan: Plan): Promise<VoiceSpectrum> {
+    return this.lock(async () => {
+      await this.voiceReady(plan);
+      return this.workers[0].call<VoiceSpectrum>("voiceSpectrum", { plan });
+    });
+  }
+
   stop() {
     this.stopped = true;
     for (const w of this.workers) w.kill();
@@ -362,12 +482,15 @@ export class Session {
   }
 
   /** make the video: an MP4 (H.264 + AAC), 1080x1920 at 60 fps */
-  async render(plan: Plan, onProgress: (p: Progress) => void): Promise<Blob> {
+  render(plan: Plan, onProgress: (p: Progress) => void): Promise<Blob> {
+    return this.lock(() => this.make(plan, onProgress));
+  }
+
+  private async make(plan: Plan, onProgress: (p: Progress) => void): Promise<Blob> {
     const builder = this.workers[0];
     onProgress({ stage: "decoding" });
     const needs = await builder.call<Needs>("needs", { plan });
     this.check();
-    const bytesOf = new Map(this.project.files.map((f) => [f.path, f.file]));
     const config = await videoConfig();
 
     // every other worker starts loading now, while the audio is decoded and the scenes built
@@ -394,25 +517,7 @@ export class Session {
     // 1. the audio, decoded by the browser
     onProgress({ stage: "decoding", done: 0, total: needs.song.length + needs.whole.length });
     // samples and the voice line (small) are kept for the other workers; the song's stems aren't needed there
-    const whole: { path: string; data: ArrayBuffer; raw: boolean }[] = [];
-    const jobs = [...needs.song.map((p) => [p, true] as const), ...needs.whole.map((p) => [p, false] as const)];
-    let decoded = 0;
-    for (const [path, song] of jobs) {
-      this.check();
-      const src = bytesOf.get(path);
-      const bytes = src ? await src.arrayBuffer() : (await builder.call<{ data: ArrayBuffer }>("read", { path })).data;
-      const pcm = await decode(bytes, song ? needs.windows : null);
-      if (pcm) {
-        if (!song) whole.push({ path, data: pcm.buffer.slice(0) as ArrayBuffer, raw: false });
-        await builder.call("decoded", { items: [{ path, data: pcm.buffer }] }, [pcm.buffer]);
-      } else if (src) {
-        // the browser can't (AIFF in Chrome): fltut reads the file itself
-        const raw = await src.arrayBuffer();
-        if (!song) whole.push({ path, data: raw.slice(0), raw: true });
-        await builder.call("files", { files: [{ path, data: raw, mtime: 0 }] }, [raw]);
-      }
-      onProgress({ stage: "decoding", done: ++decoded, total: jobs.length });
-    }
+    const whole = await this.feed(builder, needs, (done, total) => onProgress({ stage: "decoding", done, total }));
 
     // 2. the scenes, and the video's sound, built once
     this.check();

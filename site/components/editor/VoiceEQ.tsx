@@ -113,7 +113,7 @@ const fOf = (x: number) => Math.pow(10, LO + (x / W) * (HI - LO));
 const yOf = (db: number) => H / 2 - (db / DB) * (H / 2);
 const dbOf = (y: number) => ((H / 2 - y) / (H / 2)) * DB;
 
-export function VoiceEQ({ d, onChange }: { d: Dict; onChange: (d: Dict) => void }) {
+export function VoiceEQ({ d, onChange, spectrum }: { d: Dict; onChange: (d: Dict) => void; spectrum?: number[] }) {
   const bs = bands(d);
   const [sel, setSel] = useState(3);
   const svg = useRef<SVGSVGElement>(null);
@@ -125,6 +125,19 @@ export function VoiceEQ({ d, onChange }: { d: Dict; onChange: (d: Dict) => void 
     const g = fs.reduce((s, fn) => s + fn(f), 0);
     return `${i ? "L" : "M"}${((i / 160) * W).toFixed(1)},${Math.min(H, Math.max(0, yOf(g))).toFixed(1)}`;
   }).join("");
+  // the voice's spectrum as it comes out of the EQ (as VoiceEQ.swift draws it)
+  const shape =
+    spectrum && spectrum.length > 1
+      ? `M0,${H}` +
+        spectrum
+          .map((v, k) => {
+            const f = 20 * Math.pow(1000, k / (spectrum.length - 1));
+            const lv = v + fs.reduce((s, fn) => s + fn(f), 0);
+            return `L${xOf(f).toFixed(1)},${(H - Math.max(0, Math.min(1, (lv + 72) / 90)) * H * 0.96).toFixed(1)}`;
+          })
+          .join("") +
+        `L${W},${H}Z`
+      : null;
   const at = (e: React.PointerEvent) => {
     const r = svg.current!.getBoundingClientRect();
     return [((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H];
@@ -167,6 +180,7 @@ export function VoiceEQ({ d, onChange }: { d: Dict; onChange: (d: Dict) => void 
         {[-12, -6, 6, 12].map((g) => (
           <line key={g} x1={0} x2={W} y1={yOf(g)} y2={yOf(g)} stroke="#ececec" />
         ))}
+        {shape && <path d={shape} fill="var(--color-pink)" fillOpacity="0.1" />}
         <line x1={0} x2={W} y1={H / 2} y2={H / 2} stroke="#d6d6d6" />
         <path d={path} fill="none" stroke="var(--color-pink)" strokeWidth="2.2" />
         {bs.map((x, i) => (

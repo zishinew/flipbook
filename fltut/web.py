@@ -349,10 +349,13 @@ def project_info(project: str) -> dict:
 def reset() -> None:
     """forget the last render's decoded audio and windows, so the next plan decodes its own"""
     import shutil
+    global STILLS
     shutil.rmtree(DECODED, ignore_errors=True)
     A._cache.clear()
     WINDOWS.clear()
     SONG_FILES.clear()
+    HAVE.clear()
+    STILLS = None
 
 
 def edit(plan: dict, hook: str | None = None, credits: str | None = None, skip: list | None = None) -> dict:
@@ -374,10 +377,9 @@ def edit(plan: dict, hook: str | None = None, credits: str | None = None, skip: 
     return plan
 
 
-def needs(plan: dict) -> dict:
-    """the audio files this plan plays, and the stretches of the song it plays (sets WINDOWS).
-    song: stems and master, decoded only inside `windows` (samples, laid end to end);
-    whole: samples and the voice line, decoded whole."""
+def _needs(plan: dict, every: bool = False):
+    """(song files, whole files, spans of the song in samples, the song's length): what `plan`
+    plays; every: its left-out scenes too (the editor's preview may show any of them)"""
     proj = flp.load(plan["project"])
     proj_dir = os.path.dirname(proj.path)
     stems, master = A.match_stems(proj, A.find_stem_files(proj, plan.get("stems")))
@@ -391,7 +393,7 @@ def needs(plan: dict) -> dict:
     full = int(np.ceil(proj.ticks_to_sec(proj.song_ticks) * A.SR)) + A.SR * 2
     ring = proj.bars_to_sec(RD.RING_BARS)
     spans = []
-    for i, s in enumerate(x for x in plan["scenes"] if not x.get("skip")):
+    for s in (plan["scenes"] if every else [x for x in plan["scenes"] if not x.get("skip")]):
         if s.get("intro_text") or s.get("intro_voice"):
             v = s.get("intro_voice") or A.find_voice(s.get("intro_text", ""))
             if v and os.path.exists(v):
@@ -405,12 +407,163 @@ def needs(plan: dict) -> dict:
         if s.get("drop_fx_bar") is not None:
             at = proj.bars_to_sec(float(s["drop_fx_bar"]))
             spans.append(((at - pre) * A.SR, (at + ring + 2.0) * A.SR))
+    return song, sorted(whole - set(song)), spans, full
+
+
+def needs(plan: dict) -> dict:
+    """the audio files this plan plays, and the stretches of the song it plays (sets WINDOWS).
+    song: stems and master, decoded only inside `windows` (samples, laid end to end);
+    whole: samples and the voice line, decoded whole."""
+    song, whole, spans, full = _needs(plan)
     set_windows(spans, full)
     SONG_FILES.clear()
     SONG_FILES.update(song)
-    return {"song": song, "whole": sorted(whole - set(song)),
+    return {"song": song, "whole": whole,
             "windows": [[a, b] for a, b, _ in WINDOWS], "kept_seconds": KEPT / A.SR,
             "song_seconds": full / A.SR}
+
+
+# ---------------------------------------------------------------------------- the editor's preview
+# One worker keeps the plan's audio decoded and answers the editor: a still of a scene (the Mac
+# app's live preview), the soundtrack to listen to, a sound on its own, the voice line with its
+# effects. The audio is decoded once for every scene of the plan and kept until a scene moves
+# outside it.
+STILLS = None
+HAVE: set[str] = set()          # whole files the page has decoded for the preview
+GEN = 0                         # goes up when the song's audio is decoded again
+PAD_BARS = 8                    # decoded around each scene, so moving its bars a little needs nothing new
+
+
+def _inside(spans, full) -> bool:
+    for a, b in spans:
+        a, b = max(0, int(a)), min(full, int(b))
+        if b > a and not any(s0 <= a and b <= s1 for s0, s1, _ in WINDOWS):
+            return False
+    return True
+
+
+def prepare(plan: dict) -> dict:
+    """what the page must decode before the preview can draw or play `plan` (any of its scenes):
+    nothing, when what it has covers it"""
+    global GEN
+    install()
+    song, whole, spans, full = _needs(plan, every=True)
+    out = []
+    if not WINDOWS or set(song) != SONG_FILES or not _inside(spans, full):
+        pad = flp.load(plan["project"]).bars_to_sec(PAD_BARS) * A.SR
+        for p in SONG_FILES | set(song):
+            if os.path.exists(decoded_path(p)):
+                os.remove(decoded_path(p))
+        set_windows([(a - pad, b + pad) for a, b in spans], full)
+        SONG_FILES.clear()
+        SONG_FILES.update(song)
+        A._cache.clear()
+        GEN += 1
+        out = song
+    new = [p for p in whole if p not in HAVE]
+    HAVE.update(new)
+    return {"song": out, "whole": new, "windows": [[a, b] for a, b, _ in WINDOWS]}
+
+
+def missing(paths: list[str]) -> list[str]:
+    """of these whole files (a voice line), the ones the page hasn't decoded yet"""
+    new = [os.path.abspath(p) for p in paths if p and os.path.abspath(p) not in HAVE]
+    HAVE.update(new)
+    return new
+
+
+def _stills():
+    global STILLS
+    if STILLS is None:
+        from . import preview as PV
+
+        class Stills(PV.Previewer):
+            def _project(self, plan):
+                k = (plan["project"], GEN)
+                if k != self.src_key:
+                    self.proj = flp.load(plan["project"])
+                    self.src = A.build_sources(self.proj, plan.get("stems"), log=lambda *a, **k: None)
+                    if WINDOWS and self.src.mix is not None:
+                        self.src.mix = self.src.mix.view(Win)
+                    self.src_key, self.scene_key = k, None
+                return self.proj, self.src
+
+        STILLS = Stills()
+    return STILLS
+
+
+def still(req: dict) -> dict:
+    """preview.Previewer.still: a picture of a scene at a moment (a .jpg), and where its overlays sit"""
+    install()
+    return _stills().still(req)
+
+
+def soundtrack(plan: dict, out: str) -> dict:
+    """the video's sound (a .wav) and when each scene starts in it, for the editor's Listen"""
+    st = _stills()
+    proj, src = st._project(plan)
+    scenes = RD.build_scenes(RD.Ctx(proj, src, plan), log=lambda *a, **k: None, prepare=False)
+    track = np.concatenate([s.track for s in scenes]) if scenes else np.zeros((A.SR, 2), np.float32)
+    A.write_wav(out, track)
+    return {"starts": [round(float(x), 4) for x in np.cumsum([0] + [s.duration for s in scenes])[:-1]],
+            "seconds": round(len(track) / A.SR, 4)}
+
+
+def _song_cut(a: np.ndarray, s0: int, s1: int) -> np.ndarray:
+    """samples s0..s1 of the song from a channel's audio, windowed or not"""
+    if not (WINDOWS and len(a) == KEPT):
+        return np.asarray(a[max(0, s0):max(0, s1)])
+    seg = np.zeros((max(0, s1 - s0), 2), np.float32)
+    for w0, w1, o in WINDOWS:
+        lo, hi = max(s0, w0), min(s1, w1)
+        if hi > lo:
+            seg[lo - s0:hi - s0] = a[o + lo - w0:o + hi - w0]
+    return seg
+
+
+def sound(plan: dict, channel: int, bar: float, out: str) -> str:
+    """one sound on its own from `bar` (where it plays nearest it, if it's quiet there), a few
+    seconds at one loudness: the editor's play button beside each sound (as `fltut sounds`)"""
+    from .__main__ import PREVIEW_BARS, channel_plays
+    proj, src = _stills()._project(plan)
+    a = src.channel_audio.get(int(channel))
+    if a is None:
+        raise RuntimeError("There's no sound for this one. Export stems, or put its sample back.")
+    n = int(min(proj.bars_to_sec(PREVIEW_BARS), 10.0) * A.SR)
+    gate = 10 ** (-50 / 20)
+    starts = [bar] + sorted((s for s, _ in channel_plays(proj).get(int(channel), [])), key=lambda s: abs(s - bar))
+    x = None
+    for b in starts:
+        s0 = int(proj.bars_to_sec(b) * A.SR)
+        y = _song_cut(a, s0, s0 + n)
+        on = np.flatnonzero(np.abs(y).max(axis=1) > gate) if len(y) else []
+        if len(on):
+            x = np.array(y[max(0, on[0] - int(0.01 * A.SR)):], np.float32)
+            break
+    if x is None:
+        raise RuntimeError("It doesn't play near these bars.")
+    x *= min(10 ** ((-18 - A.lufs(x)) / 20), 10 ** (18 / 20))
+    peak = float(np.abs(x).max())
+    if peak > 0.98:
+        x *= 0.98 / peak
+    f = min(len(x), int(0.15 * A.SR))
+    x[len(x) - f:] *= np.linspace(1, 0, f, dtype=np.float32)[:, None]
+    A.write_wav(out, x)
+    return out
+
+
+def voice_file(plan: dict) -> str | None:
+    """the intro's voice line"""
+    spec = next((s for s in plan.get("scenes", []) if not s.get("skip")), {})
+    return spec.get("intro_voice") or A.find_voice(spec.get("intro_text", ""))
+
+
+def voice(plan: dict, out: str, spectrum: bool = False) -> str:
+    """the voice line with its pitch, bitcrush, stutter and EQ (`fltut voice`); spectrum: the JSON
+    spectrum going into the EQ, its length and loudness"""
+    from .__main__ import voice_preview
+    install()
+    return voice_preview(plan, out, spectrum)
 
 
 # ---------------------------------------------------------------------------- drawing

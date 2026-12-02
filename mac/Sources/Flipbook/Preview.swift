@@ -59,15 +59,24 @@ final class Stills {
 
     private final class Clip {
         let request: Dict
-        let progress: (Double) -> Void
+        let progress: (Double, Double?) -> Void
+        let stream: ((ClipStream) -> Void)?
         let done: (String?) -> Void
         var id = 0
         var stopped = false
-        init(_ request: Dict, _ progress: @escaping (Double) -> Void, _ done: @escaping (String?) -> Void) {
+        init(_ request: Dict, _ progress: @escaping (Double, Double?) -> Void, _ stream: ((ClipStream) -> Void)?,
+             _ done: @escaping (String?) -> Void) {
             self.request = request
             self.progress = progress
+            self.stream = stream
             self.done = done
         }
+    }
+
+    /// a clip that plays while it's made ("stream": true): its soundtrack, then each part as it's done
+    enum ClipStream {
+        case audio(URL, frames: Int, fps: Int, parts: Int)
+        case part(Int, URL, f0: Int, f1: Int)
     }
 
     /// stop drawing and forget everything (the project closed, or another one is opening)
@@ -143,11 +152,14 @@ final class Stills {
         pump()
     }
 
-    /// make a quick clip of `request` ({"plan", "out", "max_seconds"}): ahead of any still waiting.
-    /// `done` gets nil once it's there, else what went wrong ("Stopped." after `stopClip`).
-    func clip(_ request: Dict, progress: @escaping (Double) -> Void, done: @escaping (String?) -> Void) {
+    /// make a quick clip of `request` ({"plan", "out", "max_seconds", "stream"}): ahead of any still
+    /// waiting. `progress` gets how far it is and (streaming) how many frames it draws a second;
+    /// `stream` its soundtrack and parts as they're done. `done` gets nil once it's all there, else
+    /// what went wrong ("Stopped." after `stopClip`).
+    func clip(_ request: Dict, progress: @escaping (Double, Double?) -> Void, stream: ((ClipStream) -> Void)? = nil,
+              done: @escaping (String?) -> Void) {
         clipQueued?.done("Stopped.")
-        clipQueued = Clip(request, progress, done)
+        clipQueued = Clip(request, progress, stream, done)
         pump()
     }
 
@@ -230,6 +242,13 @@ final class Stills {
         let overlays: [OverlayBox]?
         let message: String?
         let p: Double?
+        let rate: Double?
+        let i: Int?
+        let f0: Int?
+        let f1: Int?
+        let fps: Int?
+        let frames: Int?
+        let parts: Int?
     }
 
     private func received(_ d: Data) {
@@ -237,11 +256,19 @@ final class Stills {
         while let nl = buf.firstIndex(of: 0x0A) {
             let line = String(decoding: buf[buf.startIndex..<nl], as: UTF8.self)
             buf.removeSubrange(buf.startIndex...nl)
-            for tag in ["@@still ", "@@error ", "@@clip ", "@@progress "] where line.hasPrefix(tag) {
+            for tag in ["@@still ", "@@error ", "@@clip ", "@@progress ", "@@audio ", "@@part "] where line.hasPrefix(tag) {
                 guard let a = try? JSONDecoder().decode(Answer.self, from: Data(line.dropFirst(tag.count).utf8)) else { continue }
                 if let c = clipSent, a.id == c.id {
                     if tag == "@@progress " {
-                        if let p = a.p { c.progress(p) }
+                        if let p = a.p { c.progress(p, a.rate) }
+                    } else if tag == "@@audio " {
+                        if !c.stopped, let p = a.path, let f = a.frames, let r = a.fps, let n = a.parts {
+                            c.stream?(.audio(URL(fileURLWithPath: p), frames: f, fps: r, parts: n))
+                        }
+                    } else if tag == "@@part " {
+                        if !c.stopped, let i = a.i, let p = a.path, let f0 = a.f0, let f1 = a.f1 {
+                            c.stream?(.part(i, URL(fileURLWithPath: p), f0: f0, f1: f1))
+                        }
                     } else {
                         clipSent = nil
                         waiting = false
@@ -401,7 +428,8 @@ struct PreviewPane: View {
                 Text("Waiting for the project…").font(Theme.font(12)).foregroundStyle(Theme.faint)
             }
             if clip {
-                ClipView(player: PanePlayer.shared.player)
+                ClipView(player: PanePlayer.shared.player, stream: PanePlayer.shared.stream.layer,
+                         streaming: PanePlayer.shared.streaming)
                     .transition(.opacity)
                     .onTapGesture { let pp = PanePlayer.shared; pp.playing ? pp.pause() : pp.play() }
             }

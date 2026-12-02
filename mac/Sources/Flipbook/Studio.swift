@@ -51,6 +51,8 @@ final class Studio {
     var job: Job?
     /// the preview pane's clip, made by the preview's own process (so it can be made while the video is)
     var clipJob: Job?
+    /// the plan that clip is made from
+    @ObservationIgnored private var clipKey: Data?
     var listen: Listen?
     var preview: VideoItem?
     /// a project on its way in: the loading screen shows this until the editor's ready
@@ -704,41 +706,70 @@ final class Studio {
         return (d, name)
     }
 
+    /// what a preview clip is made from, to tell whether it's still right
+    private static func key(_ plan: Dict) -> Data { (try? JSON.encodePretty(plan)) ?? Data() }
+
+    /// you're on `target` and its clip made from `key` is still what the plan says
+    private func fresh(_ target: String, _ key: Data) -> Bool {
+        stillTarget == target && previewPlan(target).map { Self.key($0.plan) } == key
+    }
+
     /// The preview pane's play button: plays the clip of what's selected if it's still what the plan
     /// says, else makes it (a few seconds) and then plays it there, sound and all.
     @MainActor
     func playInPane(_ target: String) {
         let pp = PanePlayer.shared
         guard let (plan, name) = previewPlan(target) else { return }
-        let key = (try? JSON.encodePretty(plan)) ?? Data()
-        if pp.has(target, key) {
+        let key = Self.key(plan)
+        if pp.has(target, key) || pp.streams(target, key) {
             listen?.pause()
             pp.play()
             return
         }
-        guard !clipBusy else { return }
+        if makingPreview(target) != nil {
+            guard clipKey != key else { return }                // (on its way: it plays once it can)
+            stopClip()                                          // (made from the plan before an edit: the new one follows)
+        } else if clipBusy {
+            return
+        }
         let out = FileManager.default.temporaryDirectory.appendingPathComponent("fltut-preview-\(UUID().uuidString).mp4")
         pp.halt()
-        // made by the preview's own process, which already has the project and its audio loaded
-        var request: Dict = ["plan": .object(plan), "out": .string(out.path)]
+        // made by the preview's own process, which already has the project and its audio loaded;
+        // it plays while it's made, once the drawing won't fall behind
+        var request: Dict = ["plan": .object(plan), "out": .string(out.path), "stream": .bool(true)]
         if target == "intro", let still = stillRequest(for: nil) {
             request["intro"] = .object(still.payload)                    // up to two bars past the drop
             request["bars"] = .number(2)
         }
         let job = Job(kind: .preview, title: "Making a preview of \(name)", output: out)
         job.target = target
+        clipKey = key
         job.cancel = { Stills.shared.stopClip() }
         clipJob = job
-        Stills.shared.clip(request, progress: { p in job.progress = p }, done: { [weak self] err in
+        Stills.shared.clip(request, progress: { p, rate in
+            job.progress = p
+            pp.streamProgress(p, rate: rate)
+        }, stream: { [weak self] ev in
+            guard let self, self.clipJob === job else { return }
+            switch ev {
+            case let .audio(url, frames, fps, parts):
+                pp.onStart = { [weak self] in self?.listen?.pause() }
+                pp.mayStart = { [weak self] in self?.fresh(target, key) ?? false }
+                pp.streamBegin(target: target, key: key, audio: url, frames: frames, fps: fps, parts: parts,
+                               play: self.stillTarget == target)
+            case let .part(i, url, f0, f1):
+                pp.streamPart(i, url, f0: f0, f1: f1)
+            }
+        }, done: { [weak self] err in
             job.finished = true
             job.error = err
             guard let self else { return }
             if err == nil || err == "Stopped." {                 // (stopped from the pane: nothing to say)
                 if self.clipJob === job { self.clipJob = nil }
             }
-            guard err == nil else { return }
-            // (only if you're still on it: the clip is kept either way)
-            let here = self.stillTarget == target
+            guard err == nil else { return pp.dropStream(target) }
+            // (only if you're still on it, and it's still what the plan says: the clip is kept either way)
+            let here = self.fresh(target, key)
             pp.load(out, target: target, key: key, play: here)
             if here { self.listen?.pause() }
         })

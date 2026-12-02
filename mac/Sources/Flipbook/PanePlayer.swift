@@ -3,14 +3,22 @@ import AVFoundation
 import SwiftUI
 
 /// The preview pane's player. Press play and what's selected (a scene, or the hook into the first
-/// scene) is made as a quick video, then plays in the pane where the picture was, sound and all.
-/// The clip is kept while the plan says the same, so playing it again starts at once; an edit puts
-/// the picture back.
+/// scene) is made as a quick video, and plays in the pane where the picture was, sound and all,
+/// while it's still being made (StreamPlayer). The finished clip is kept while the plan says the
+/// same, so playing it again starts at once; an edit puts the picture back.
 @MainActor @Observable
 final class PanePlayer {
     static let shared = PanePlayer()
 
     let player = AVPlayer()
+    /// the clip while it's being made; the file takes over once it's in and this has played out
+    @ObservationIgnored let stream = StreamPlayer()
+    private(set) var streaming = false
+    /// the clip played through while it was being made (its file, coming in after, waits for play)
+    @ObservationIgnored private var playedOut = false
+    /// it started playing (while it's made), and whether it may (see StreamPlayer)
+    @ObservationIgnored var onStart: (() -> Void)?
+    @ObservationIgnored var mayStart: (() -> Bool)?
     /// what the clip is of ("intro" or a scene's id), and the plan it was made from
     private(set) var target: String?
     private var key: Data?
@@ -23,6 +31,7 @@ final class PanePlayer {
     var muted = UserDefaults.standard.bool(forKey: "previewMuted") {
         didSet {
             player.isMuted = muted
+            stream.muted = muted
             UserDefaults.standard.set(muted, forKey: "previewMuted")
         }
     }
@@ -31,39 +40,112 @@ final class PanePlayer {
 
     private init() {
         player.isMuted = muted
+        stream.muted = muted
         player.actionAtItemEnd = .pause
         ticker = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, !self.streaming else { return }
                 self.time = t.seconds.isFinite ? t.seconds : 0
                 self.playing = self.player.rate != 0
             }
         }
+        stream.onStart = { [weak self] in
+            guard let self else { return }
+            withAnimation(Motion.fade) { self.showing = true }
+            self.playing = true
+            self.onStart?()
+        }
+        stream.mayStart = { [weak self] in self?.mayStart?() ?? true }
+        stream.onTime = { [weak self] t in
+            guard let self, self.streaming else { return }
+            self.time = t
+            self.playing = self.stream.playing
+        }
+        stream.onEnd = { [weak self] in
+            guard let self else { return }
+            self.playedOut = true
+            self.endStream()
+            self.finished()
+        }
+    }
+
+    /// a clip being made, to play as it comes: its soundtrack and length (the parts follow)
+    func streamBegin(target: String, key: Data, audio: URL, frames: Int, fps: Int, parts: Int, play: Bool) {
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        if let old = url { try? FileManager.default.removeItem(at: old) }
+        url = nil
+        self.target = target
+        self.key = key
+        streaming = true
+        playedOut = false
+        time = 0
+        playing = false
+        stream.begin(audio: audio, frames: frames, fps: fps, parts: parts, play: play)
+        duration = stream.duration
+    }
+
+    func streamPart(_ i: Int, _ url: URL, f0: Int, f1: Int) {
+        if streaming { stream.part(i, url, f0: f0, f1: f1) }
+    }
+
+    func streamProgress(_ p: Double, rate: Double?) {
+        if streaming { stream.progress(p, rate: rate ?? 0) }
+    }
+
+    /// the clip being made stopped or failed: whatever of it was playing goes
+    func dropStream(_ target: String) {
+        guard streaming, self.target == target, url == nil else { return }
+        endStream()
+        self.target = nil
+        key = nil
+        playing = false
+        withAnimation(Motion.fade) { showing = false }
+    }
+
+    private func endStream() {
+        stream.stop()
+        streaming = false
     }
 
     func has(_ target: String, _ key: Data) -> Bool { self.target == target && self.key == key && url != nil }
+    /// it's being made (or still playing as it was made) from this plan
+    func streams(_ target: String, _ key: Data) -> Bool { streaming && self.target == target && self.key == key }
 
-    /// the clip just made: into the frame, and playing if you're still on it
+    /// the clip just made: into the frame, and playing if you're still on it. If it's the clip
+    /// that's been playing while it was made, that plays on: the file is kept for next time.
     func load(_ url: URL, target: String, key: Data, play: Bool) {
+        let same = self.target == target && self.key == key
+        let live = streaming && same && stream.started && !stream.ended
+        if streaming, !live { endStream() }
         if let old = self.url, old != url { try? FileManager.default.removeItem(at: old) }
         self.url = url
         self.target = target
         self.key = key
         let item = AVPlayerItem(url: url)
         player.replaceCurrentItem(with: item)
+        if let ended { NotificationCenter.default.removeObserver(ended) }
+        ended = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.finished() }
+        }
+        if streaming { return }
         time = 0
         duration = 0
         Task {
             if let d = try? await item.asset.load(.duration), d.seconds.isFinite { duration = d.seconds }
         }
-        if let ended { NotificationCenter.default.removeObserver(ended) }
-        ended = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.finished() }
-        }
-        if play { self.play() }
+        if play, !(same && playedOut) { self.play() }
     }
 
     func play() {
+        if streaming {
+            stream.play()
+            if stream.started {
+                withAnimation(Motion.fade) { showing = true }
+                playing = stream.playing
+            }
+            return
+        }
         guard url != nil else { return }
         if duration > 0, time >= duration - 0.05 { player.seek(to: .zero) }
         withAnimation(Motion.fade) { showing = true }
@@ -72,11 +154,19 @@ final class PanePlayer {
     }
 
     func pause() {
+        if streaming { stream.pause() }
         player.pause()
         playing = false
     }
 
+    /// (while it's still being made, once the file's in: the file takes over from there)
     func seek(_ t: Double) {
+        if streaming {
+            guard url != nil else { return }
+            let was = stream.playing
+            endStream()
+            if was { player.play() }
+        }
         time = t
         player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     }
@@ -94,12 +184,16 @@ final class PanePlayer {
     }
 }
 
-/// the clip, filling the frame: just the picture, no controls (the pane has its own)
+/// the clip, filling the frame: just the picture, no controls (the pane has its own). While it's
+/// being made, the stream's picture; then the file's.
 struct ClipView: NSViewRepresentable {
     let player: AVPlayer
+    let stream: CALayer
+    let streaming: Bool
 
     final class LayerView: NSView {
         let layerView = AVPlayerLayer()
+        var streamLayer: CALayer?
         override init(frame: NSRect) {
             super.init(frame: frame)
             wantsLayer = true
@@ -113,6 +207,19 @@ struct ClipView: NSViewRepresentable {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             layerView.frame = bounds
+            streamLayer?.frame = bounds
+            CATransaction.commit()
+        }
+        func show(_ stream: CALayer, streaming: Bool) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if streamLayer !== stream || stream.superlayer !== layer {
+                streamLayer = stream
+                layer?.addSublayer(stream)
+                stream.frame = bounds
+            }
+            stream.isHidden = !streaming
+            layerView.isHidden = streaming
             CATransaction.commit()
         }
     }
@@ -120,11 +227,13 @@ struct ClipView: NSViewRepresentable {
     func makeNSView(context: Context) -> LayerView {
         let v = LayerView()
         v.layerView.player = player
+        v.show(stream, streaming: streaming)
         return v
     }
 
     func updateNSView(_ v: LayerView, context: Context) {
         if v.layerView.player !== player { v.layerView.player = player }
+        v.show(stream, streaming: streaming)
     }
 }
 
@@ -138,21 +247,29 @@ struct PanePlayButton: View {
     var body: some View {
         let pp = PanePlayer.shared
         let making = studio.makingPreview(target)
-        let playing = pp.showing && pp.playing && pp.target == target
+        // (it plays while it's still being made: in the frame, or left for another scene and come back to)
+        let mine = pp.target == target && (pp.showing || (pp.streaming && !pp.stream.wanted))
+        let playing = mine && pp.showing && pp.playing
         Button {
-            if making != nil { studio.stopClip() }
-            else if playing { pp.pause() }
-            else { studio.playInPane(target) }
+            if playing { pp.pause() }
+            else if mine || making == nil { studio.playInPane(target) }     // (on again, or made again after an edit)
+            else { studio.stopClip() }
         } label: {
             ZStack {
                 Circle().fill(hover ? Theme.pinkDeep : Theme.pink)
                 if let making {
-                    Circle().stroke(Color.white.opacity(0.35), lineWidth: 2).padding(5)
+                    Circle().stroke(Color.white.opacity(0.35), lineWidth: 2).padding(mine ? 2 : 5)
                     Circle().trim(from: 0, to: max(0.04, making.progress ?? 0.04))
                         .stroke(Color.white, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                        .rotationEffect(.degrees(-90)).padding(5)
+                        .rotationEffect(.degrees(-90)).padding(mine ? 2 : 5)
                         .animation(Motion.snappy, value: making.progress)
-                    Rectangle().fill(Color.white).frame(width: 7, height: 7)
+                    if mine {
+                        Image(systemName: playing ? "pause.fill" : "play.fill")
+                            .font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                            .offset(x: playing ? 0 : 1)
+                    } else {
+                        Rectangle().fill(Color.white).frame(width: 7, height: 7)
+                    }
                 } else {
                     Image(systemName: playing ? "pause.fill" : "play.fill")
                         .font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
@@ -165,11 +282,12 @@ struct PanePlayButton: View {
         }
         .buttonStyle(.plain)
         .onHover { h in withAnimation(Motion.quick) { hover = h } }
-        .disabled(making == nil && !playing && studio.clipBusy && !(pp.target == target && pp.showing))
-        .help(making != nil ? "Stop making the preview"
-              : playing ? "Pause"
+        .disabled(making == nil && !playing && studio.clipBusy && !mine)
+        .help(playing ? "Pause"
+              : mine ? "Play"
+              : making != nil ? "Stop making the preview"
               : target == "intro" ? "Play the intro into the drop, with sound" : "Play this scene, with sound")
-        .accessibilityLabel(making != nil ? "Stop" : playing ? "Pause" : "Play")
+        .accessibilityLabel(playing ? "Pause" : mine ? "Play" : making != nil ? "Stop" : "Play")
     }
 }
 

@@ -451,6 +451,11 @@ def _x264(plan: dict, fps: int, out: str, audio: str | None = None, threads: int
 # --------------------------------------------------------------------------
 WARMUP_FRAMES = 6           # drawn and thrown away before each part, as the stills mode does
 PART_SECONDS = 2.0          # small parts, so a worker that drew an easy stretch picks up another
+# a clip that plays while it's made (render(stream=...)): parts in time order, short at first so it
+# can start once the first is drawn, each a little longer than the one before
+STREAM_FIRST = 5            # frames
+STREAM_GROW = 1.25
+STREAM_MOST = 60
 X264_THREADS = 2            # per part: the drawing is the slow side, the encoders share what's left
 _JOB = None                 # what the forked workers draw from, set just before they fork
 
@@ -467,6 +472,17 @@ def _workers(plan: dict, nframes: int, fps: int) -> int:
     return w
 
 
+def _stream_bounds(nframes: int) -> list[int]:
+    """where a streamed clip's parts start and end (frames)"""
+    b, n = [0], float(STREAM_FIRST)
+    while b[-1] < nframes:
+        b.append(min(nframes, b[-1] + int(round(n))))
+        n = min(float(STREAM_MOST), n * STREAM_GROW)
+    if len(b) > 2 and b[-1] - b[-2] < STREAM_FIRST:   # (no tiny part at the end)
+        b.pop(-2)
+    return b
+
+
 def _part(task):
     k, f0, f1, path = task
     scenes, starts, fb, plan, fps, done, eye = _JOB
@@ -479,7 +495,7 @@ def _part(task):
             for f in range(f0, f1):
                 proc.stdin.write(np.ascontiguousarray(_frame(scenes, starts, fb, f, fps, eye)).tobytes())
                 n += 1
-                if n == 15:
+                if n == 4:
                     with done.get_lock():
                         done.value += n
                     n = 0
@@ -494,7 +510,7 @@ def _part(task):
 
 
 def _render_parallel(scenes, starts, fb, plan, fps, nframes, wav, out_path, workers, tmpdir, log, progress,
-                     t_start, total, eye=None):
+                     t_start, total, eye=None, stream=None):
     global _JOB
     import multiprocessing as mp
     mpc = mp.get_context("fork")
@@ -502,11 +518,16 @@ def _render_parallel(scenes, starts, fb, plan, fps, nframes, wav, out_path, work
     if plan.get("quick"):                              # (waited for: one even part per worker, no straggler)
         parts = workers
     bounds = np.linspace(0, nframes, parts + 1).round().astype(int)
-    tasks = [(k, int(a), int(b), os.path.join(tmpdir, f"part{k:03d}.mp4"))
+    ext = "mp4"
+    if stream:                                         # (raw H.264: the player takes it in at once)
+        bounds, tmpdir, ext = _stream_bounds(nframes), stream["dir"], "h264"
+    tasks = [(k, int(a), int(b), os.path.join(tmpdir, f"part{k:03d}.{ext}"))
              for k, (a, b) in enumerate(zip(bounds[:-1], bounds[1:])) if b > a]
     done = mpc.Value("i", 0)
     _JOB = (scenes, starts, fb, plan, fps, done, eye)
     log(f"drawing on {workers} cores, {len(tasks)} parts")
+    if stream:
+        stream["begin"](wav, nframes, fps, len(tasks))
     pool = mpc.Pool(workers)
     old = signal.getsignal(signal.SIGTERM)
 
@@ -516,17 +537,23 @@ def _render_parallel(scenes, starts, fb, plan, fps, nframes, wav, out_path, work
 
     signal.signal(signal.SIGTERM, stop)
     try:
-        res = pool.map_async(_part, tasks, chunksize=1)
+        res = pool.imap(_part, tasks, chunksize=1)     # (handed out in time order; back in order)
+        paths = []
         last = time.time()
-        while not res.ready():
-            res.wait(0.5)
+        while len(paths) < len(tasks):
+            try:
+                paths.append(res.next(0.1 if stream else 0.5))
+                if stream:
+                    _, a, b, path = tasks[len(paths) - 1]
+                    stream["part"](len(paths) - 1, path, a, b)
+            except mp.TimeoutError:
+                pass
             d = done.value
             if progress:
                 progress(min(0.99, d / nframes))
             if time.time() - last >= 10:
                 last = time.time()
                 log(f"  {d / fps:5.1f}s / {total:.1f}s   ({d / max(last - t_start, 1e-3):.0f} fps)")
-        paths = res.get()
         pool.close()
         pool.join()
     except BaseException:
@@ -535,20 +562,35 @@ def _render_parallel(scenes, starts, fb, plan, fps, nframes, wav, out_path, work
     finally:
         signal.signal(signal.SIGTERM, old)
         _JOB = None
-    lst = os.path.join(tmpdir, "parts.txt")
-    with open(lst, "w") as fh:
-        fh.writelines(f"file '{p}'\n" for p in paths)
-    subprocess.run([A.ffmpeg_bin(), "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", lst, "-i", wav,
-                    "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", _abitrate(plan), "-shortest",
-                    "-movflags", "+faststart", out_path], check=True)
-    for p in paths:
-        os.remove(p)
+    if stream:                                         # raw H.264 parts join end to end
+        joined = os.path.join(tmpdir, "video.h264")
+        with open(joined, "wb") as fh:
+            for p in paths:
+                with open(p, "rb") as part:
+                    shutil.copyfileobj(part, fh)
+        video = ["-r", str(fps), "-f", "h264", "-i", joined]
+        stamp = ["-bsf:v", f"setts=ts=N/({fps}*TB)"]   # (raw H.264 has no timestamps: frame n at n/fps)
+    else:
+        lst = os.path.join(tmpdir, "parts.txt")
+        with open(lst, "w") as fh:
+            fh.writelines(f"file '{p}'\n" for p in paths)
+        video, stamp = ["-f", "concat", "-safe", "0", "-i", lst], []
+    subprocess.run([A.ffmpeg_bin(), "-y", "-v", "error", *video, "-i", wav,
+                    "-map", "0:v", "-map", "1:a", "-c:v", "copy", *stamp, "-c:a", "aac", "-b:a", _abitrate(plan),
+                    "-shortest", "-movflags", "+faststart", out_path], check=True)
+    if not stream:                                     # (a stream's parts are the player's: its dir, kept)
+        for p in paths:
+            os.remove(p)
 
 
 def render(plan: dict, out_path: str, stem_dir: str | None = None, log=print, progress=None,
            max_seconds: float | None = None, stills_dir: str | None = None, still_times=None,
-           audio_only: bool = False, sources=None) -> str:
-    """sources: (project, its Sources) already loaded (the preview's server has them), else read here"""
+           audio_only: bool = False, sources=None, stream=None) -> str:
+    """sources: (project, its Sources) already loaded (the preview's server has them), else read here.
+    stream: a quick clip to play while it's made, {"dir": where its soundtrack and parts go (kept),
+    "begin"(wav, frames, fps, parts): before the drawing starts, "part"(i, path, f0, f1): each part
+    (raw H.264, frames f0 to f1) as it's done, in order}. Drawn in one process, nothing streams: the
+    clip comes at the end."""
     t_start = time.time()
     if sources is not None:
         proj, src = sources
@@ -572,7 +614,7 @@ def render(plan: dict, out_path: str, stem_dir: str | None = None, log=print, pr
     full = np.concatenate([s.track for s in scenes])[: int(total * SR)]
     tmpdir = tempfile.mkdtemp(prefix="fltut_")
     try:
-        wav = os.path.join(tmpdir, "audio.wav")
+        wav = os.path.join(stream["dir"] if stream else tmpdir, "audio.wav")
         A.write_wav(wav, full)
         if audio_only:                                    # just the soundtrack: a quick listen
             A.write_wav(out_path, full)
@@ -616,7 +658,7 @@ def render(plan: dict, out_path: str, stem_dir: str | None = None, log=print, pr
         workers = _workers(plan, nframes, fps)
         if workers > 1:
             _render_parallel(scenes, starts, fb, plan, fps, nframes, wav, out_path, workers, tmpdir, log, progress,
-                             t_start, total, eye)
+                             t_start, total, eye, stream)
         else:
             proc = subprocess.Popen(_x264(plan, fps, out_path, audio=wav), stdin=subprocess.PIPE)
             try:

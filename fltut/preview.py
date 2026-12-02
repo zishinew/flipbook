@@ -11,6 +11,10 @@ A clip for the preview to play: {"id", "clip": {"plan": a whole plan, "out": an 
 "intro": the intro's still request, to end the clip "bars" (2) bars past the drop}}, made as
 `fltut render` makes it but from the project and audio already loaded here. While it's made:
 @@progress {"id", "p"}; then @@clip {"id", "path", "ms"} (or @@error). SIGUSR1 stops it ("Stopped.").
+With "stream": true it can play while it's made: @@audio {"id", "path": the soundtrack, "frames",
+"fps", "parts"} before the drawing starts, then @@part {"id", "i", "path", "f0", "f1"} as each part is
+done, in order (raw H.264 of frames f0 to f1), and @@progress has "rate", frames drawn a second.
+A clip drawn in one process sends neither (it's short). Its files stay until the next clip's.
 "overlays": where each of the scene's overlays (the hook's, for the intro) sits, for dragging them about:
 [{"i": its place in the list, "x", "y": its middle, "w", "h": its size, all fractions of the frame, "on"}]
 "at" counts from the scene's first frame (the hook's start for the intro); null picks a moment
@@ -20,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import signal
 import sys
 import tempfile
@@ -45,6 +50,7 @@ class Previewer:
         self.fb = boil.FrameBoil(views.W, views.H)
         self.dir = tempfile.mkdtemp(prefix="fltut-stills-")
         self.made: list[str] = []
+        self.stream_dir: str | None = None              # the last streamed clip's soundtrack and parts
 
     def _project(self, plan: dict):
         path = plan["project"]
@@ -140,9 +146,31 @@ def clip(p: Previewer, req: dict, out) -> dict:
     plan, path = c["plan"], c["out"]
     rid = req.get("id")
 
-    def progress(x: float):
-        out.write("@@progress " + json.dumps({"id": rid, "p": round(x, 4)}) + "\n")
+    began = {}
+
+    def say(tag: str, d: dict):
+        out.write(f"@@{tag} " + json.dumps({"id": rid, **d}) + "\n")
         out.flush()
+
+    def progress(x: float):
+        d = {"p": round(x, 4)}
+        if began:                                      # (how fast it draws: when to start playing)
+            d["rate"] = round(x * began["frames"] / max(1e-3, time.time() - began["t"]), 1)
+        say("progress", d)
+
+    def begin(wav: str, frames: int, fps: int, parts: int):
+        began.update(t=time.time(), frames=frames)
+        say("audio", {"path": wav, "frames": frames, "fps": fps, "parts": parts})
+
+    def part(i: int, at: str, f0: int, f1: int):
+        say("part", {"i": i, "path": at, "f0": f0, "f1": f1})
+
+    stream = None
+    if c.get("stream"):
+        if p.stream_dir:                               # (the player is done with the last one by now)
+            shutil.rmtree(p.stream_dir, ignore_errors=True)
+        p.stream_dir = tempfile.mkdtemp(prefix="fltut-stream-")
+        stream = {"dir": p.stream_dir, "begin": begin, "part": part}
 
     _CLIPPING = True
     try:
@@ -151,7 +179,8 @@ def clip(p: Previewer, req: dict, out) -> dict:
         if c.get("intro"):                             # (the still just drawn has it, so it's usually already built)
             v, _ = p._scene(c["intro"])
             most = v.lead + float(c.get("bars", 2)) * v.bar_sec
-        render(plan, path, log=lambda *a, **k: None, progress=progress, max_seconds=most, sources=(proj, src))
+        render(plan, path, log=lambda *a, **k: None, progress=progress, max_seconds=most, sources=(proj, src),
+               stream=stream)
     except BaseException:
         if os.path.exists(path):
             os.remove(path)
@@ -163,6 +192,8 @@ def clip(p: Previewer, req: dict, out) -> dict:
 
 def serve() -> int:
     p = Previewer()
+    import atexit
+    atexit.register(lambda: p.stream_dir and shutil.rmtree(p.stream_dir, ignore_errors=True))
     out = sys.stdout
     sys.stdout = sys.stderr                            # anything printed while drawing stays off the answers
     signal.signal(signal.SIGUSR1, _stop)

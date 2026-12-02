@@ -104,9 +104,10 @@ decoding the audio and video and encoding the MP4. On a Mac, the app:
    - **Preview** (the column on the right; ⌥⌘P hides it): the scene you're editing as it will look in the
      video, redrawn a moment after each change. Drag the line under it to move through the scene (bar and
      beat; the intro counts seconds up to the drop). **▶** plays it right there with sound: it makes a
-     quick video of the scene, as fast as it can be made (720p, 30 fps, a rougher boil, a lighter motion blur,
-     the fastest encoder: a couple of seconds for eight bars; the intro stops two bars after the drop), then plays it in the frame, with its own line
-     to scrub and a mute button. Press it again while it's being made to stop. The clip is kept until you
+     quick video of the scene (720p, 30 fps, a rougher boil, a lighter motion blur, the fastest encoder; the
+     intro stops two bars after the drop) and plays it in the frame while the rest is still being drawn, once
+     the drawing will stay ahead (usually under a second). It has its own line to scrub and a mute button.
+     Pressed again before it starts, it stops. The clip is kept until you
      change the scene, so playing it again is instant; an edit puts the picture back. Behind the picture,
      `fltut stills` stays running and answers JSON requests on stdin (see `fltut/preview.py`); a plan with
      `"quick": true` renders the same way from the command line.

@@ -83,6 +83,9 @@ def voice_spectrum(plan_json):
 def voice_file(plan_json):
     return json.dumps(web.voice_file(json.loads(plan_json)))
 
+def mascot_dir():
+    return web.mascot_dir()
+
 def warm(f):
     JOB.warm(int(f))
 
@@ -156,6 +159,15 @@ const handlers = {
     return {};
   },
 
+  // your own mascot (for every project), or Ziova again (name null)
+  mascot({ name, data }) {
+    const dir = api.get("mascot_dir")();
+    py.FS.mkdirTree(dir);
+    for (const f of py.FS.readdir(dir)) if (f !== "." && f !== "..") py.FS.unlink(dir + "/" + f);
+    if (name && data) py.FS.writeFile(dir + "/" + name, new Uint8Array(data));
+    return {};
+  },
+
   // done with a render: free the scenes, keep Flipbook loaded for the next one
   free() {
     api.get("free")();
@@ -173,7 +185,7 @@ const handlers = {
 
   still({ req }) {
     const meta = JSON.parse(api.get("still")(JSON.stringify(req)));
-    const data = py.FS.readFile(meta.path);
+    const data = take(meta.path);
     return { result: { ...meta, data: data.buffer }, transfer: [data.buffer] };
   },
 
@@ -281,7 +293,7 @@ const handlers = {
 
 // a Python error's last line, without its type: "It doesn't play near these bars."
 function shortError(err) {
-  const text = String((err && err.message) || err).trim();
+  const text = String((err && err.message) || (err && err.errno !== undefined ? `A file went missing (${err.errno}).` : err)).trim();
   if (!text.includes("Traceback")) return text;
   const last = text.split("\n").filter((l) => l.trim()).pop() || text;
   return last.replace(/^[A-Za-z_.]*(Error|Exception): /, "");

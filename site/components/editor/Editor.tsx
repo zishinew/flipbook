@@ -1,11 +1,13 @@
 "use client";
 /* The editor: the video's parts on the left (the song, the intro, the scenes, settings), the one
    you're on to the right, as the Mac app lays it out. The plan is kept here as a Draft (lib/plan.ts). */
-import { useEffect, useState } from "react";
-import type { Dict, Info } from "@/lib/web-render";
+import { useEffect, useRef, useState } from "react";
+import type { Dict, Info, OverlayBox } from "@/lib/web-render";
 import { duplicate, estimateSeconds, kindName, newScene, sceneTitle, settle, str, toPlan, type Draft } from "@/lib/plan";
 import { IntroEditor } from "./IntroEditor";
-import { ListenBar, PreviewPane, loadingNote, type Listening } from "./Preview";
+import { ListenBar, PreviewPane, loadingNote, type Handles, type Listening } from "./Preview";
+import { OverlaysSection, overlayItems, storeOverlays } from "./Overlays";
+import { ReactionsSection } from "./Reactions";
 import { stop, useLoading, useStudio } from "./studio";
 import { SceneEditor } from "./SceneEditor";
 import { SettingsEditor } from "./SettingsEditor";
@@ -24,6 +26,10 @@ export function Editor({
   onReplan,
   onRender,
   onBack,
+  restored,
+  onStartOver,
+  onSavePlan,
+  onOpenPlan,
 }: {
   info: Info;
   draft: Draft;
@@ -34,13 +40,25 @@ export function Editor({
   onReplan: (section: [number, number]) => void;
   onRender: () => void;
   onBack: () => void;
+  /** the plan is the one kept from your last visit */
+  restored: boolean;
+  onStartOver: () => void;
+  onSavePlan: () => void;
+  /** an error to show, or null */
+  onOpenPlan: (f: File) => Promise<string | null>;
 }) {
+  const planFile = useRef<HTMLInputElement>(null);
+  const [planNote, setPlanNote] = useState<string | null>(null);
   const studio = useStudio();
   const loading = useLoading();
   const [listen, setListen] = useState<Listening | null>(null);
   const [mixing, setMixing] = useState(false);
   const [listenError, setListenError] = useState<string | null>(null);
   const snapshot = JSON.stringify(toPlan(draft));
+  // the preview: where you scrubbed to and the overlay picked, per scene ("intro" or its id)
+  const [chosen, setChosen] = useState<Record<string, number>>({});
+  const [picked, setPicked] = useState<Record<string, number | null>>({});
+  const boxes = useRef<Record<string, OverlayBox[]>>({});
   const [tab, setTab] = useState("sound");
   const [adding, setAdding] = useState(false);
   const [dragging, setDragging] = useState<number | null>(null);
@@ -83,6 +101,33 @@ export function Editor({
   };
   useEffect(() => () => stop(), []);
 
+  // an overlay picked in its list or on the preview: the preview goes to a moment it's up, if it isn't
+  const pick = (target: string, items: Dict[]) => (i: number | null) => {
+    setPicked((p) => ({ ...p, [target]: i }));
+    if (i === null) return;
+    const b = boxes.current[target]?.find((x) => x.i === i);
+    if (b && !b.on) setChosen((c) => ({ ...c, [target]: (typeof items[i]?.at === "number" ? (items[i].at as number) : 0) * (60 / info.tempo) + 0.4 }));
+  };
+  const handles = ((): Handles | undefined => {
+    if (scene) {
+      const items = overlayItems(scene.d, "overlays");
+      return {
+        items,
+        picked: picked[scene.id] ?? null,
+        onPick: pick(scene.id, items),
+        onMove: (i, o) => setScene(scene.id, storeOverlays(scene.d, "overlays", items.map((x, k) => (k === i ? o : x)))),
+      };
+    }
+    if (pane !== "intro") return undefined;
+    const items = overlayItems(draft.intro, "intro_overlays");
+    return {
+      items,
+      picked: picked.intro ?? null,
+      onPick: pick("intro", items),
+      onMove: (i, o) => onDraft({ ...draft, intro: storeOverlays(draft.intro, "intro_overlays", items.map((x, k) => (k === i ? o : x))) }),
+    };
+  })();
+
   const move = (from: number, to: number) => {
     if (from === to) return;
     const sc = [...draft.scenes];
@@ -118,6 +163,14 @@ export function Editor({
           {planning ? "Planning…" : "Make the video"}
         </button>
       </header>
+      {restored && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-hair bg-field/50 px-5 py-2.5 text-[13px] text-muted sm:px-7">
+          Picked up where you left off.
+          <button type="button" className="font-medium text-pink hover:text-pink-deep" onClick={onStartOver}>
+            Start over
+          </button>
+        </div>
+      )}
       {listen && (
         <ListenBar
           listen={listen}
@@ -217,13 +270,52 @@ export function Editor({
           <div className="mt-4">
             <NavItem active={pane === "settings"} onClick={() => onPane("settings")} label="Settings" note="look, mascot, timing" />
           </div>
+          <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 px-3">
+            <button type="button" className="text-[13px] font-medium text-muted hover:text-ink" onClick={onSavePlan}>
+              Save plan
+            </button>
+            <button type="button" className="text-[13px] font-medium text-muted hover:text-ink" onClick={() => planFile.current?.click()}>
+              Open plan…
+            </button>
+            <input
+              ref={planFile}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (f) setPlanNote(await onOpenPlan(f));
+              }}
+            />
+          </div>
+          {planNote && <p className="px-3 pt-2 text-[12px] text-pink-deep">{planNote}</p>}
         </nav>
 
         <main className="min-w-0 p-5 sm:p-9 lg:col-start-2 lg:row-span-2 lg:row-start-1 xl:row-span-1">
           {pane === "song" ? (
             <SectionPane info={info} section={sectionOf(draft, info)} planning={planning} onReplan={onReplan} />
           ) : pane === "intro" ? (
-            <IntroEditor intro={draft.intro} info={info} top={draft.top} onChange={(intro) => onDraft({ ...draft, intro })} />
+            <IntroEditor
+              intro={draft.intro}
+              info={info}
+              top={draft.top}
+              onChange={(intro) => onDraft({ ...draft, intro })}
+              extraTabs={[["overlays", "Overlays"]]}
+              renderExtra={(t) =>
+                t === "overlays" && (
+                  <OverlaysSection
+                    d={draft.intro}
+                    dKey="intro_overlays"
+                    hook
+                    info={info}
+                    picked={picked.intro ?? null}
+                    onPick={pick("intro", overlayItems(draft.intro, "intro_overlays"))}
+                    onChange={(intro) => onDraft({ ...draft, intro })}
+                  />
+                )
+              }
+            />
           ) : pane === "settings" ? (
             <SettingsEditor top={draft.top} info={info} onChange={(top) => onDraft({ ...draft, top })} />
           ) : scene ? (
@@ -237,6 +329,25 @@ export function Editor({
               tab={tab}
               onTab={setTab}
               onChange={(d) => setScene(scene.id, d)}
+              extraTabs={[
+                ["overlays", "Overlays"],
+                ["reactions", "Reactions"],
+              ]}
+              renderExtra={(t) =>
+                t === "overlays" ? (
+                  <OverlaysSection
+                    d={scene.d}
+                    dKey="overlays"
+                    hook={false}
+                    info={info}
+                    picked={picked[scene.id] ?? null}
+                    onPick={pick(scene.id, overlayItems(scene.d, "overlays"))}
+                    onChange={(d) => setScene(scene.id, d)}
+                  />
+                ) : t === "reactions" ? (
+                  <ReactionsSection d={scene.d} info={info} onChange={(d) => setScene(scene.id, d)} />
+                ) : null
+              }
               onDuplicate={() => {
                 const c = duplicate(scene);
                 onDraft({ ...draft, scenes: [...draft.scenes.slice(0, sceneIndex + 1), c, ...draft.scenes.slice(sceneIndex + 1)] });
@@ -253,7 +364,16 @@ export function Editor({
 
         <aside className="border-t border-hair p-5 lg:col-start-1 lg:row-start-2 lg:border-t-0 lg:border-r lg:p-4 xl:col-start-3 xl:row-start-1 xl:border-r-0 xl:border-l">
           <div className="mx-auto max-w-[300px] lg:sticky lg:top-24">
-            <PreviewPane draft={draft} pane={pane} />
+            <PreviewPane
+              draft={draft}
+              pane={pane}
+              chosen={chosen}
+              onChosen={setChosen}
+              handles={handles}
+              onShot={(target, b) => {
+                boxes.current[target] = b;
+              }}
+            />
           </div>
         </aside>
       </div>

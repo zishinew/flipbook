@@ -5,20 +5,26 @@ import { Editor, type Pane } from "@/components/editor/Editor";
 import { LoadingContext, StudioContext, type Studio } from "@/components/editor/studio";
 import { dark, light, Spinner } from "@/components/editor/ui";
 import { fromPlan, toPlan, type Draft } from "@/lib/plan";
+import * as kept from "@/lib/store";
 import {
   Session,
   findProject,
   fromDrop,
   fromFileList,
   fromZip,
+  mascotFile,
   unsupported,
   type Info,
+  type Plan,
   type Progress,
   type Project,
   type ProjectFile,
 } from "@/lib/web-render";
 
-type Editing = { project: Project; info: Info; draft: Draft; pane: Pane; planning: boolean };
+type Editing = { project: Project; info: Info; draft: Draft; pane: Pane; planning: boolean; restored?: boolean };
+
+/** a plan kept in this browser, with what it was made for */
+type Kept = { plan: Plan; channels: number; tracks: number; at: number };
 
 type State =
   | { kind: "idle" }
@@ -43,6 +49,7 @@ export function WebApp() {
   const [blocked, setBlocked] = useState<string | null>(null);
   const [over, setOver] = useState(false);
   const session = useRef<Session | null>(null);
+  const suggested = useRef<Plan | null>(null);
   const planned = useRef(0);
   const folder = useRef<HTMLInputElement>(null);
   const zip = useRef<HTMLInputElement>(null);
@@ -52,6 +59,51 @@ export function WebApp() {
   useEffect(() => {
     draftNow.current = state.kind === "editing" ? state.draft : null;
   });
+  // the plan is kept in this browser as you edit it, for your next visit
+  const editingDraft = state.kind === "editing" ? state.draft : null;
+  const editingName = state.kind === "editing" ? state.project.name : null;
+  const editingInfo = state.kind === "editing" ? state.info : null;
+  useEffect(() => {
+    if (!editingDraft || !editingName || !editingInfo) return;
+    const t = setTimeout(() => {
+      const k: Kept = { plan: toPlan(editingDraft), channels: editingInfo.channels.length, tracks: editingInfo.tracks.length, at: Date.now() };
+      void kept.put(`plan:${editingName}`, k);
+    }, 600);
+    return () => clearTimeout(t);
+  }, [editingDraft, editingName, editingInfo]);
+
+  // back to the plan Flipbook suggests, forgetting the kept one and the files added to it
+  async function startOver() {
+    if (state.kind !== "editing" || !suggested.current) return;
+    await kept.del(`plan:${state.project.name}`);
+    await session.current?.forgetUploads();
+    const draft = fromPlan(suggested.current);
+    edit((e) => ({ ...e, draft, pane: "song", restored: false }));
+  }
+
+  // a plan as a file: to keep, or to open again (a Mac app plan too: its own files are left out)
+  function savePlan() {
+    if (state.kind !== "editing") return;
+    const blob = new Blob([JSON.stringify(toPlan(state.draft), null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${state.project.name}.flipbook.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  async function openPlan(file: File): Promise<string | null> {
+    if (state.kind !== "editing") return null;
+    try {
+      const raw = JSON.parse(await file.text());
+      if (!raw || !Array.isArray(raw.scenes)) return "That isn't a Flipbook plan.";
+      const { plan, dropped } = adopt(raw as Plan, state.project.flp, state.info);
+      edit((e) => ({ ...e, draft: fromPlan(plan), pane: "song", restored: false }));
+      return dropped ? `Opened. ${dropped} of its files ${dropped === 1 ? "isn't" : "aren't"} here: add ${dropped === 1 ? "it" : "them"} again.` : null;
+    } catch {
+      return "That isn't a Flipbook plan.";
+    }
+  }
 
   useEffect(() => {
     const id = window.setTimeout(() => setBlocked(unsupported()), 0);
@@ -81,7 +133,14 @@ export function WebApp() {
     setState({ kind: "opening", project, progress: { stage: "loading" } });
     try {
       const { info, plan } = await s.open((progress) => setState({ kind: "opening", project, progress }));
-      if (session.current === s) setState({ kind: "editing", project, info, draft: fromPlan(plan), pane: "song", planning: false });
+      suggested.current = plan;
+      // the plan from your last visit, if it was made for this project
+      const k = await kept.get<Kept>(`plan:${project.name}`);
+      if (k && k.channels === info.channels.length && k.tracks === info.tracks.length) {
+        await s.restoreUploads();
+        if (session.current === s)
+          setState({ kind: "editing", project, info, draft: fromPlan({ ...k.plan, project: plan.project }), pane: "song", planning: false, restored: true });
+      } else if (session.current === s) setState({ kind: "editing", project, info, draft: fromPlan(plan), pane: "song", planning: false });
     } catch (e) {
       if (session.current === s) fail(e);
     }
@@ -156,6 +215,13 @@ export function WebApp() {
       sound: (channel, bar) => session.current!.sound(plan(), channel, bar, setLoading),
       voice: () => session.current!.voice(plan()),
       voiceSpectrum: () => session.current!.voiceSpectrum(plan()),
+      uploadOverlay: (name, file) => session.current!.uploadOverlay(name, file),
+      thumb: (path) => session.current!.thumb(path),
+      mascot: async () => {
+        const m = await mascotFile();
+        return m ? { name: m.name, url: URL.createObjectURL(new Blob([m.data])) } : null;
+      },
+      setMascot: (file) => session.current!.setMascot(file),
     };
   }, []);
 
@@ -231,6 +297,10 @@ export function WebApp() {
                   onReplan={replan}
                   onRender={render}
                   onBack={reset}
+                  restored={!!state.restored}
+                  onStartOver={startOver}
+                  onSavePlan={savePlan}
+                  onOpenPlan={openPlan}
                 />
               </LoadingContext.Provider>
             </StudioContext.Provider>
@@ -365,4 +435,65 @@ function FolderIcon() {
       <path d="M24 21v10m-5-5 5 5 5-5" strokeLinecap="round" />
     </svg>
   );
+}
+
+/** a plan from a file, made to fit this project: its project is this one, its voice lines the ones
+ *  here (by name), and its files that aren't here (a Mac app plan's own files) left out */
+function adopt(raw: Plan, flp: string, info: Info): { plan: Plan; dropped: number } {
+  type D = Record<string, unknown>;
+  let dropped = 0;
+  const here = (p: unknown) => typeof p === "string" && (p.startsWith("/uploads/") || p.startsWith("/work/") || p.startsWith("/flipbook/"));
+  const isFile = (p: string) => p.includes("/");
+  /** keep the ones whose file is here (or that aren't files), counting the rest */
+  const keepHere = <T,>(list: T[], src: (x: T) => string) =>
+    list.filter((x) => {
+      const p = src(x);
+      if (!isFile(p) || here(p)) return true;
+      dropped++;
+      return false;
+    });
+  const fix = (d: D) => {
+    const o: D = { ...d };
+    if (typeof o.intro_voice === "string" && !here(o.intro_voice)) {
+      const name = o.intro_voice.split("/").pop();
+      const v = info.voices.find((x) => x.path.split("/").pop() === name)?.path;
+      if (v) o.intro_voice = v;
+      else {
+        delete o.intro_voice;
+        dropped++;
+      }
+    }
+    if (typeof o.hook_font === "string" && isFile(o.hook_font) && !here(o.hook_font)) {
+      delete o.hook_font;
+      dropped++;
+    }
+    if (Array.isArray(o.hook_images)) {
+      const keep = keepHere(o.hook_images as D[], (i) => String(i.path ?? ""));
+      if (keep.length) o.hook_images = keep;
+      else delete o.hook_images;
+    }
+    for (const k of ["overlays", "intro_overlays"]) {
+      if (!Array.isArray(o[k])) continue;
+      const keep = keepHere(o[k] as (string | D)[], (x) => (typeof x === "string" ? x : String(x.src ?? "")));
+      if (keep.length) o[k] = keep;
+      else delete o[k];
+    }
+    if (Array.isArray(o.reactions)) {
+      o.reactions = (o.reactions as (string | D)[]).map((r) => {
+        if (typeof r === "string") return r;
+        const x: D = { ...r };
+        for (const k of ["image", "sound"]) {
+          if (typeof x[k] === "string" && !here(x[k])) {
+            delete x[k];
+            dropped++;
+          }
+        }
+        return x;
+      });
+    }
+    return o;
+  };
+  const top: D = { ...raw };
+  delete top.stems; // a folder on the Mac
+  return { plan: { ...top, project: flp, scenes: raw.scenes.map((sc) => fix(sc)) } as Plan, dropped };
 }

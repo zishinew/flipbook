@@ -1,8 +1,10 @@
 "use client";
 /* The plan's own settings: the look, the video, between scenes (as SettingsEditor.swift). */
+import { useEffect, useRef, useState } from "react";
 import type { Dict, Info } from "@/lib/web-render";
 import { flag, num, set, str } from "@/lib/plan";
-import { Check, Field, Section, Segments, Slider } from "./ui";
+import { Check, Field, Section, Segments, Slider, light } from "./ui";
+import { useStudio } from "./studio";
 
 const DEFAULT_ACCENT = "#ff2d6f";
 const ACCENTS: [string, string][] = [
@@ -94,16 +96,7 @@ export function SettingsEditor({ top, info, onChange }: { top: Dict; info: Info;
             </Check>
           </div>
         </Field>
-        <Field label="Mascot" help="Ziova, the eye, peeks in from an edge every few seconds, only where nothing is drawn.">
-          <div className="flex h-10 items-center">
-            <Check checked={peek} onChange={(v) => onChange(set(top, "peek_eye", v ? undefined : false))}>
-              On
-            </Check>
-          </div>
-          {peek && (
-            <Slider value={num(top, "peek_size", 300)} min={160} max={520} step={10} def={300} unit="px" onChange={(v) => onChange(set(top, "peek_size", v))} />
-          )}
-        </Field>
+        <Mascot peek={peek} top={top} onChange={onChange} />
       </Section>
 
       <Section title="Between scenes">
@@ -118,5 +111,86 @@ export function SettingsEditor({ top, info, onChange }: { top: Dict; info: Info;
         </Field>
       </Section>
     </div>
+  );
+}
+
+/** who peeks in, in every project: Ziova (the eye, the only one whose pupil follows what's playing)
+ *  or your own picture or GIF (kept in this browser) */
+function Mascot({ peek, top, onChange }: { peek: boolean; top: Dict; onChange: (t: Dict) => void }) {
+  const studio = useStudio();
+  const [own, setOwn] = useState<{ name: string; url: string } | null | undefined>(undefined);
+  const [error, setError] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    let gone = false;
+    studio
+      .mascot()
+      .then((m) => !gone && setOwn(m))
+      .catch(() => !gone && setOwn(null));
+    return () => {
+      gone = true;
+    };
+  }, [studio]);
+  const choose = async (f: File | null) => {
+    setError(null);
+    try {
+      await studio.setMascot(f);
+      if (own) URL.revokeObjectURL(own.url);
+      setOwn(f ? { name: f.name, url: URL.createObjectURL(f) } : null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  return (
+    <Field
+      label="Mascot"
+      help={
+        own
+          ? "Your mascot peeks in from an edge every few seconds, bobs and leans, only where nothing is drawn. Only Ziova follows what's playing with its eye."
+          : "Ziova, the eye, peeks in from an edge every few seconds, blinks and follows what's playing with its pupil. It only goes where nothing is drawn."
+      }
+    >
+      <div className="flex h-10 items-center">
+        <Check checked={peek} onChange={(v) => onChange(set(top, "peek_eye", v ? undefined : false))}>
+          On
+        </Check>
+      </div>
+      {peek && own !== undefined && (
+        <div className="flex flex-col gap-3">
+          <Segments
+            value={own ? "own" : "ziova"}
+            options={[
+              ["ziova", "Ziova"],
+              ["own", "Your own"],
+            ]}
+            onChange={(v) => (v === "ziova" ? void choose(null) : !own && input.current?.click())}
+          />
+          {own && (
+            <div className="flex items-center gap-3">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={own.url} alt="" className="size-10 rounded-[10px] bg-field object-contain" />
+              <span className="max-w-[220px] truncate text-[14px] text-ink">{own.name}</span>
+              <button type="button" className={light} onClick={() => input.current?.click()}>
+                Choose…
+              </button>
+            </div>
+          )}
+          {error && <span className="text-[13px] text-pink-deep">{error}</span>}
+          <span className="text-[12px] text-faint">The same in all your projects, in this browser.</span>
+          <input
+            ref={input}
+            type="file"
+            accept="image/png,image/gif,image/webp,image/apng,image/jpeg"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (f) void choose(f);
+            }}
+          />
+        </div>
+      )}
+      {peek && <Slider value={num(top, "peek_size", 300)} min={160} max={520} step={10} def={300} unit="px" onChange={(v) => onChange(set(top, "peek_size", v))} />}
+    </Field>
   );
 }

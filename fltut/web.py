@@ -311,6 +311,53 @@ def install() -> None:
         setattr(A, n, _windowed(n))
     for n in MEMO_FUNCS:
         setattr(RD, n, _shared(n))
+    from . import overlays as O
+    O._video = _video
+
+
+# ---------------------------------------------------------------------------- videos the page decoded
+class _Frames:
+    """a video's pictures (JPEG or PNG, end to end in one file), decoded as they're drawn"""
+
+    def __init__(self, path: str, offsets: list[int]):
+        with open(path, "rb") as f:
+            self.data = f.read()
+        self.offsets = offsets
+        self.cache: dict[int, np.ndarray] = {}
+
+    def __len__(self) -> int:
+        return len(self.offsets) - 1
+
+    def __getitem__(self, i: int) -> np.ndarray:
+        i = i % len(self)
+        if i not in self.cache:
+            import io
+
+            from PIL import Image
+            if len(self.cache) >= 12:
+                self.cache.pop(next(iter(self.cache)))
+            a, b = self.offsets[i], self.offsets[i + 1]
+            self.cache[i] = np.asarray(Image.open(io.BytesIO(self.data[a:b])).convert("RGBA"))
+        return self.cache[i]
+
+
+def _video(path: str, grade: bool = False):
+    """overlays._video without ffmpeg: the page decodes a video you add (its first seconds, a few
+    frames a second, small) into <path>.frames, with <path>.frames.json saying where each picture
+    is in it and when it starts"""
+    from . import overlays as O
+    meta = path + ".frames.json"
+    if not os.path.exists(meta):
+        raise ValueError(f"couldn't read the video in {os.path.basename(path)}")
+    with open(meta) as f:
+        m = json.load(f)
+    return O.Media(_Frames(path + ".frames", m["offsets"]), m["starts"], m["length"])
+
+
+def mascot_dir() -> str:
+    """where your own mascot goes (mascot.MASCOT_DIR, in the browser's files)"""
+    from . import mascot
+    return str(mascot.MASCOT_DIR)
 
 
 # ---------------------------------------------------------------------------- planning
@@ -342,7 +389,9 @@ def project_info(project: str) -> dict:
     bar is (tracks playing) for the section picker"""
     from .__main__ import inspect
     info = inspect(project)
+    from . import overlays as O
     info["busy"] = [len(a) for a in planmod._active_matrix(flp.load(project))]
+    info["overlay_presets"] = O.presets()
     return info
 
 
@@ -398,6 +447,9 @@ def _needs(plan: dict, every: bool = False):
             v = s.get("intro_voice") or A.find_voice(s.get("intro_text", ""))
             if v and os.path.exists(v):
                 whole.add(os.path.abspath(v))
+        for r in s.get("reactions") or []:
+            if isinstance(r, dict) and r.get("sound") and os.path.exists(r["sound"]):
+                whole.add(os.path.abspath(r["sound"]))
         if s.get("audio", "mix") == "sample":
             continue
         t0 = proj.bars_to_sec(float(s.get("start_bar", 0)))
@@ -492,10 +544,16 @@ def _stills():
     return STILLS
 
 
+SHOT = 0
+
+
 def still(req: dict) -> dict:
-    """preview.Previewer.still: a picture of a scene at a moment (a .jpg), and where its overlays sit"""
+    """preview.Previewer.still: a picture of a scene at a moment (a .jpg), and where its overlays sit.
+    Each gets its own name: the Previewer clears out its oldest pictures, which was this one otherwise."""
+    global SHOT
     install()
-    return _stills().still(req)
+    SHOT += 1
+    return _stills().still({**req, "id": SHOT})
 
 
 def soundtrack(plan: dict, out: str) -> dict:

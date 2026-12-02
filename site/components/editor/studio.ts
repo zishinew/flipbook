@@ -13,6 +13,13 @@ export type Studio = {
   sound: (channel: number, bar: number) => Promise<string>;
   voice: () => Promise<string>;
   voiceSpectrum: () => Promise<VoiceSpectrum>;
+  /** a GIF, picture or video for an overlay (a video is read into frames here); its path */
+  uploadOverlay: (name: string, file: Blob) => Promise<string>;
+  /** a small picture of a file (a video's first frame) */
+  thumb: (path: string) => Promise<string>;
+  /** your own mascot (every project, this browser): its name and a picture, or null for Ziova */
+  mascot: () => Promise<{ name: string; url: string } | null>;
+  setMascot: (file: File | null) => Promise<void>;
 };
 
 export const StudioContext = createContext<Studio | null>(null);
@@ -28,14 +35,15 @@ export function useStudio(): Studio {
 
 // ------------------------------------------------------------------------------------------ player
 // One short sound at a time (a sound on its own, the voice line): starting one stops the last.
-let current: { a: HTMLAudioElement; key: string; url: string } | null = null;
+let current: { a: HTMLAudioElement; key: string; url: string; keep: boolean } | null = null;
 const listeners = new Set<() => void>();
 const changed = () => listeners.forEach((f) => f());
 
-export function play(key: string, url: string) {
+/** keep: the URL is someone else's (a cached file), not to be freed when it stops */
+export function play(key: string, url: string, keep = false) {
   stop();
   const a = new Audio(url);
-  current = { a, key, url };
+  current = { a, key, url, keep };
   a.onended = () => {
     if (current?.a === a) stop();
   };
@@ -46,7 +54,7 @@ export function play(key: string, url: string) {
 export function stop() {
   if (!current) return;
   current.a.pause();
-  URL.revokeObjectURL(current.url);
+  if (!current.keep) URL.revokeObjectURL(current.url);
   current = null;
   changed();
 }
@@ -65,7 +73,7 @@ export function usePlaying(): string | null {
 }
 
 /** a play/stop button for something made on demand: "Play", "Making…", "Stop" */
-export function usePlayButton(key: string, make: () => Promise<string>) {
+export function usePlayButton(key: string, make: () => Promise<string>, keep = false) {
   const playing = usePlaying() === key;
   const [making, setMaking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -74,7 +82,7 @@ export function usePlayButton(key: string, make: () => Promise<string>) {
     setError(null);
     setMaking(true);
     try {
-      play(key, await make());
+      play(key, await make(), keep);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {

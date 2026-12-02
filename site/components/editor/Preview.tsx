@@ -2,8 +2,9 @@
 /* The live preview (as Preview.swift): a still of the scene being edited, redrawn as you edit, with
    a line under it to move through the scene. And Listen: the soundtrack, from the scene you're on. */
 import { useEffect, useRef, useState } from "react";
-import type { Progress, Still, StillRequest } from "@/lib/web-render";
-import { num, sceneTitle, type Draft } from "@/lib/plan";
+import type { Dict, OverlayBox, Progress, Still, StillRequest } from "@/lib/web-render";
+import { flag, num, sceneTitle, str, type Draft } from "@/lib/plan";
+import { presetOf } from "./Overlays";
 import { Range, Spinner, textButton } from "./ui";
 import { stop, useLoading, useStudio } from "./studio";
 
@@ -37,7 +38,25 @@ export function loadingNote(p: Progress | null) {
   return p ? `Loading the sounds${p.total ? ` ${p.done ?? 0}/${p.total}` : ""}…` : "";
 }
 
-export function PreviewPane({ draft, pane }: { draft: Draft; pane: string }) {
+/** the overlays of what the preview shows, to pick and drag about on it */
+export type Handles = { items: Dict[]; picked: number | null; onPick: (i: number | null) => void; onMove: (i: number, o: Dict) => void };
+
+export function PreviewPane({
+  draft,
+  pane,
+  chosen,
+  onChosen,
+  handles,
+  onShot,
+}: {
+  draft: Draft;
+  pane: string;
+  /** where you scrubbed to, per scene ("intro" or its id); none: a moment where everything's in */
+  chosen: Record<string, number>;
+  onChosen: (c: Record<string, number>) => void;
+  handles?: Handles;
+  onShot?: (target: string, boxes: OverlayBox[]) => void;
+}) {
   const studio = useStudio();
   const loading = useLoading();
   const ask = stillRequest(draft, pane);
@@ -48,7 +67,11 @@ export function PreviewPane({ draft, pane }: { draft: Draft; pane: string }) {
     message: string;
   } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [chosen, setChosen] = useState<Record<string, number>>({});
+  const setChosen = onChosen;
+  const shotSeen = useRef(onShot);
+  useEffect(() => {
+    shotSeen.current = onShot;
+  });
   const waiting = useRef(false);
   const queued = useRef<{ target: string; req: StillRequest } | null>(null);
   const shown = useRef<string | null>(null);
@@ -72,6 +95,7 @@ export function PreviewPane({ draft, pane }: { draft: Draft; pane: string }) {
             url.current = s.url;
             shown.current = q.target;
             setShot({ target: q.target, still: s });
+            shotSeen.current?.(q.target, s.overlays);
             setError(null);
           },
           (e) =>
@@ -144,6 +168,7 @@ export function PreviewPane({ draft, pane }: { draft: Draft; pane: string }) {
             {err ? "" : loading ? loadingNote(loading) : "Drawing…"}
           </div>
         )}
+        {current && handles && <OverlayHandles handles={handles} boxes={shot.still.overlays} />}
         {busy && <span className="absolute top-0 left-0 h-[3px] w-1/3 animate-[busy_1.1s_ease-in-out_infinite] rounded-full bg-pink" />}
       </div>
       {current && end > 0 && !err && target && (
@@ -167,6 +192,98 @@ export function PreviewPane({ draft, pane }: { draft: Draft; pane: string }) {
         </div>
       )}
       {err && <p className="text-[13px] leading-[1.45] text-pink-deep">{err}</p>}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------------------------------ overlays on it
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
+const FRAME = 1080 / 1920;
+
+/** the overlays' boxes over the preview: pick one, drag it to move it, drag its corner to size it */
+function OverlayHandles({ handles, boxes }: { handles: Handles; boxes: OverlayBox[] }) {
+  const { items, picked, onPick, onMove } = handles;
+  const layer = useRef<HTMLDivElement>(null);
+  const grab = useRef<{ i: number; resize: boolean; x: number; y: number; w: number; px: number; py: number; moved: boolean } | null>(null);
+  const [guide, setGuide] = useState<{ x: boolean; y: boolean } | null>(null);
+  // its height over its width as fractions of the frame: as the engine drew it, else the preset's shape
+  const ratio = (i: number) => {
+    const b = boxes.find((x) => x.i === i);
+    return b && b.w > 0 ? b.h / b.w : presetOf(str(items[i], "src")).aspect * FRAME;
+  };
+  const rects = items
+    .map((o, i) => {
+      if (flag(o, "off")) return null;
+      const base = presetOf(str(o, "src"));
+      const x = num(o, "x", base.x);
+      const y = num(o, "y", base.y);
+      const w = num(o, "w", base.w);
+      const h = w * ratio(i);
+      return { i, x, y, w, h, l: x - w / 2, t: y - h / 2 };
+    })
+    .filter((r): r is NonNullable<typeof r> => !!r);
+  const at = (e: React.PointerEvent) => {
+    const r = layer.current!.getBoundingClientRect();
+    return { fx: (e.clientX - r.left) / r.width, fy: (e.clientY - r.top) / r.height, w: r.width, h: r.height };
+  };
+  return (
+    <div
+      ref={layer}
+      className="absolute inset-0 touch-none"
+      onPointerDown={(e) => {
+        const p = at(e);
+        const sel = rects.find((r) => r.i === picked);
+        if (sel && Math.hypot((p.fx - (sel.l + sel.w)) * p.w, (p.fy - (sel.t + sel.h)) * p.h) < 12) {
+          grab.current = { i: sel.i, resize: true, x: sel.x, y: sel.y, w: sel.w, px: p.fx, py: p.fy, moved: false };
+        } else {
+          const hit = [...rects].reverse().find((r) => p.fx >= r.l && p.fx <= r.l + r.w && p.fy >= r.t && p.fy <= r.t + r.h);
+          if (!hit) return;
+          if (hit.i !== picked) onPick(hit.i);
+          grab.current = { i: hit.i, resize: false, x: hit.x, y: hit.y, w: hit.w, px: p.fx, py: p.fy, moved: false };
+        }
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={(e) => {
+        const g = grab.current;
+        if (!g) return;
+        const p = at(e);
+        if (!g.moved && Math.hypot((p.fx - g.px) * p.w, (p.fy - g.py) * p.h) < 2) return;
+        g.moved = true;
+        const o = items[g.i];
+        if (g.resize) {
+          const w = Math.min(2, Math.max(0.03, Math.max(2 * Math.abs(p.fx - g.x), (2 * Math.abs(p.fy - g.y)) / Math.max(ratio(g.i), 1e-3))));
+          onMove(g.i, { ...o, w: r3(w) });
+        } else {
+          let x = g.x + p.fx - g.px;
+          let y = g.y + p.fy - g.py;
+          const sx = Math.abs(x - 0.5) < 0.012;
+          const sy = Math.abs(y - 0.5) < 0.012;
+          if (sx) x = 0.5;
+          if (sy) y = 0.5;
+          setGuide({ x: sx, y: sy });
+          onMove(g.i, { ...o, x: r3(x), y: r3(y) });
+        }
+      }}
+      onPointerUp={() => {
+        grab.current = null;
+        setGuide(null);
+      }}
+      onPointerCancel={() => {
+        grab.current = null;
+        setGuide(null);
+      }}
+    >
+      {rects.map((r) => (
+        <div
+          key={r.i}
+          className={`absolute cursor-move border ${r.i === picked ? "border-pink" : "border-transparent hover:border-ink/25"}`}
+          style={{ left: `${r.l * 100}%`, top: `${r.t * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }}
+        >
+          {r.i === picked && <span className="absolute -right-1 -bottom-1 size-2 cursor-nwse-resize bg-pink" />}
+        </div>
+      ))}
+      {guide?.x && <span className="pointer-events-none absolute top-0 bottom-0 left-1/2 w-px bg-pink/60" />}
+      {guide?.y && <span className="pointer-events-none absolute top-1/2 right-0 left-0 h-px bg-pink/60" />}
     </div>
   );
 }

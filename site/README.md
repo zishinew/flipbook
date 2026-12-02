@@ -27,6 +27,10 @@ npm run build    # production build
   (run before `dev` and `build`) packs `../fltut` into `public/fltut.zip` and copies mediabunny's own
   build to `public/vendor/` (Turbopack's transform breaks one of its loops). In development,
   `window.flipbookOpen(files)` opens a project without the folder picker, for automated checks.
+- `components/editor/`: the plan editor, mirroring the Mac app's (`mac/Sources/Flipbook/`). The first
+  worker also draws the live preview and mixes Listen (`studio.ts` hands them to the editor). Plans,
+  uploads and your mascot are kept in IndexedDB (`lib/store.ts`); video overlays are decoded in the
+  page into a frame pack the worker reads.
 
 The look follows Mobbin's: white, soft grey panels with round corners, pill buttons, headlines
 in two tones (the point in ink, the rest in grey) and plain copy. Pink is the accent, not the

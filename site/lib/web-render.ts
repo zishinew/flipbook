@@ -4,6 +4,7 @@
    Nothing is uploaded: the files stay on this computer. Works the same on Windows (Chrome, Edge). */
 import { unzipSync } from "fflate";
 import type * as MB from "mediabunny";
+import * as kept from "./store";
 
 // the MP4 muxer, its own build served as is (public/vendor, from scripts/web-assets.mjs)
 let muxer: Promise<typeof MB> | null = null;
@@ -51,6 +52,7 @@ export type Info = {
   reactions: Reaction[];
   missing_samples: string[];
   suggested_section: [number, number];
+  overlay_presets?: { name: string; label: string; w: number; x: number; y: number; blend: string; enter: string; feather: number }[];
   busy: number[]; // tracks playing, per bar
 };
 
@@ -273,12 +275,38 @@ async function decode(bytes: ArrayBuffer, windows: [number, number][] | null): P
   return out;
 }
 
+// ------------------------------------------------------------------------------------------ kept files
+// a video overlay's frames, as overlays.py keeps them (VIDEO_SECONDS, VIDEO_FPS, VIDEO_SIDE), a bit smaller
+const VIDEO_SECONDS = 12;
+const VIDEO_FPS = 24;
+const VIDEO_SIDE = 640;
+
+/** whether a frame has see-through parts (a .webm or .mov with alpha): those frames are kept as PNG */
+function seeThrough(c: HTMLCanvasElement | OffscreenCanvas): boolean {
+  const g = c.getContext("2d") as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+  if (!g) return false;
+  const a = g.getImageData(0, 0, c.width, c.height).data;
+  for (let i = 3; i < a.length; i += 4 * 7) if (a[i] < 250) return true;
+  return false;
+}
+
+type MascotFile = { name: string; data: ArrayBuffer } | null;
+let mascot: Promise<MascotFile> | null = null;
+/** your own mascot, kept in this browser for every project */
+export const mascotFile = () => (mascot ??= kept.get<MascotFile>("mascot").then((m) => m ?? null));
+async function setMascotFile(m: MascotFile) {
+  mascot = Promise.resolve(m);
+  if (m) await kept.put("mascot", m);
+  else await kept.del("mascot");
+}
+
 // ------------------------------------------------------------------------------------------ session
 /** One project, opened in the browser: open() reads and plans it, render() makes the video. */
 export class Session {
   private workers: Py[] = [];
   private stopped = false;
   private uploads = new Map<string, ArrayBuffer>(); // files the page added, by their path in the renderer
+  private nUploads = 0;
 
   constructor(private project: Project) {}
 
@@ -312,6 +340,8 @@ export class Session {
       const up = [...this.uploads].map(([path, data]) => ({ path, data: data.slice(0) }));
       await py.call("upload", { files: up }, up.map((u) => u.data));
     }
+    const m = await mascotFile();
+    if (m) await py.call("mascot", { name: m.name, data: m.data.slice(0) });
   }
 
   /** read the project and suggest the video (scenes from the drop) */
@@ -352,11 +382,110 @@ export class Session {
 
   /** a file of the page's (a voice line, a picture) for the renderer; returns its path there */
   async upload(name: string, file: Blob): Promise<string> {
-    const data = await file.arrayBuffer();
-    const path = `/uploads/${this.uploads.size}/${name.replace(/[\\/]/g, "_")}`;
-    this.uploads.set(path, data);
-    await this.workers[0].call("upload", { files: [{ path, data: data.slice(0) }] });
+    const path = this.newPath(name);
+    await this.add([[path, await file.arrayBuffer()]]);
     return path;
+  }
+
+  private newPath(name: string) {
+    return `/uploads/${this.nUploads++}/${name.replace(/[\\/]/g, "_")}`;
+  }
+
+  /** files for the renderer: kept here (for workers to come), in the first worker, and in this browser */
+  private async add(files: [string, ArrayBuffer][]) {
+    for (const [path, data] of files) {
+      this.uploads.set(path, data);
+      void kept.put(`upload:${this.project.name}:${path}`, data);
+    }
+    const up = files.map(([path, data]) => ({ path, data: data.slice(0) }));
+    await this.workers[0].call("upload", { files: up }, up.map((u) => u.data));
+  }
+
+  /** the files added to this project on an earlier visit (a plan kept in this browser points at them) */
+  async restoreUploads(): Promise<void> {
+    const prefix = `upload:${this.project.name}:`;
+    const got: [string, ArrayBuffer][] = [];
+    for (const key of await kept.keys(prefix)) {
+      const data = await kept.get<ArrayBuffer>(key);
+      if (!data) continue;
+      const path = key.slice(prefix.length);
+      got.push([path, data]);
+      const n = parseInt(path.split("/")[2] ?? "", 10);
+      if (n >= this.nUploads) this.nUploads = n + 1;
+    }
+    if (!got.length) return;
+    for (const [path, data] of got) this.uploads.set(path, data);
+    const up = got.map(([path, data]) => ({ path, data: data.slice(0) }));
+    await this.workers[0].call("upload", { files: up }, up.map((u) => u.data));
+  }
+
+  /** forget the files added to this project (starting over) */
+  async forgetUploads(): Promise<void> {
+    for (const key of await kept.keys(`upload:${this.project.name}:`)) await kept.del(key);
+  }
+
+  /** a GIF, picture or video for an overlay. A video is read here into small frames (its first
+   *  seconds, as the Mac app keeps them), JPEG or PNG end to end, that fltut/web.py draws from. */
+  async uploadOverlay(name: string, file: Blob): Promise<string> {
+    if (!/\.(mp4|mov|m4v|webm|mkv)$/i.test(name)) return this.upload(name, file);
+    const { Input, BlobSource, ALL_FORMATS, CanvasSink } = await mediabunny();
+    const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+    const track = await input.getPrimaryVideoTrack();
+    if (!track) throw new Error("There's no video in that file.");
+    if (!(await track.canDecode())) throw new Error("This browser can't play that video. Try an .mp4.");
+    const t0 = await track.getFirstTimestamp();
+    const secs = Math.min(VIDEO_SECONDS, Math.max(0.1, (await track.computeDuration()) - t0));
+    const stats = await track.computePacketStats(120);
+    const fps = Math.min(VIDEO_FPS, stats.averagePacketRate || 30);
+    const k = Math.min(1, VIDEO_SIDE / Math.max(track.displayWidth, track.displayHeight));
+    const width = Math.max(2, Math.round(track.displayWidth * k));
+    const height = Math.max(2, Math.round(track.displayHeight * k));
+    const sink = new CanvasSink(track, { width, height, fit: "fill", alpha: true });
+    const n = Math.max(1, Math.floor(secs * fps));
+    const parts: Uint8Array[] = [];
+    let png: boolean | null = null;
+    for await (const wc of sink.canvasesAtTimestamps(Array.from({ length: n }, (_, i) => t0 + i / fps))) {
+      if (!wc) continue;
+      const c = wc.canvas;
+      png ??= seeThrough(c);
+      const type = png ? "image/png" : "image/jpeg";
+      const blob =
+        "convertToBlob" in c
+          ? await c.convertToBlob({ type, quality: 0.85 })
+          : await new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("couldn't read a frame"))), type, 0.85));
+      parts.push(new Uint8Array(await blob.arrayBuffer()));
+    }
+    if (!parts.length) throw new Error("Couldn't read that video.");
+    const offsets = [0];
+    for (const p of parts) offsets.push(offsets[offsets.length - 1] + p.length);
+    const pack = new Uint8Array(offsets[offsets.length - 1]);
+    parts.forEach((p, i) => pack.set(p, offsets[i]));
+    const meta = { offsets, starts: parts.map((_, i) => i / fps), length: parts.length / fps };
+    const path = this.newPath(name);
+    await this.add([
+      [path, new Uint8Array([0]).buffer], // stands in for the video (fltut checks it's there)
+      [path + ".frames", pack.buffer],
+      [path + ".frames.json", new TextEncoder().encode(JSON.stringify(meta)).buffer as ArrayBuffer],
+    ]);
+    return path;
+  }
+
+  /** a small picture of a file: a picture itself, a video's first frame */
+  async thumb(path: string): Promise<string> {
+    const meta = this.uploads.get(path + ".frames.json");
+    const pack = this.uploads.get(path + ".frames");
+    if (meta && pack) {
+      const m = JSON.parse(new TextDecoder().decode(meta)) as { offsets: number[] };
+      return URL.createObjectURL(new Blob([pack.slice(m.offsets[0], m.offsets[1])]));
+    }
+    return this.url(path);
+  }
+
+  /** your own mascot (for every project, kept in this browser), or Ziova again with null */
+  async setMascot(file: File | null): Promise<void> {
+    const m = file ? { name: file.name.replace(/[\\/]/g, "_"), data: await file.arrayBuffer() } : null;
+    await setMascotFile(m);
+    for (const w of this.workers) await w.call("mascot", m ? { name: m.name, data: m.data.slice(0) } : { name: null, data: null });
   }
 
   private check() {

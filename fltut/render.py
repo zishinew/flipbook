@@ -323,7 +323,7 @@ def build_scenes(ctx: Ctx, log=print, prepare: bool = True):
 
 def _frame(scenes, starts, fb, f: int, fps: int, eye=None) -> np.ndarray:
     """frame f of the video: its scene's picture, the hand-drawn boil over everything, then the
-    peeking eye and any reaction meme that's up (both boil on their own)"""
+    peeking mascot and any reaction meme that's up (both boil on their own)"""
     t = f / fps
     si = max(0, min(len(scenes) - 1, int(np.searchsorted(starts, t, side="right")) - 1))
     lt = t - starts[si]
@@ -339,8 +339,8 @@ def _frame(scenes, starts, fb, f: int, fps: int, eye=None) -> np.ndarray:
 
 
 def peek_eye(plan: dict, scenes, starts, total: float, log=print):
-    """the peeking logo (mascot.py), its peeks planned around what each moment of the video shows;
-    None with "peek_eye": false"""
+    """the peeking mascot (mascot.py: Ziova, or "mascot", your own picture or GIF), its peeks planned
+    around what each moment of the video shows; None with "peek_eye": false"""
     if not plan.get("peek_eye", True):
         return None
     from .mascot import PeekEye
@@ -350,7 +350,12 @@ def peek_eye(plan: dict, scenes, starts, total: float, log=print):
         lt = t - starts[si]
         return R.draw(scenes[si], lt, O.draw(scenes[si], lt, scenes[si].render(lt)))   # (it keeps off the memes and overlays too)
 
-    eye = PeekEye(views.W, views.H, int(plan.get("peek_size", 300)), int(plan.get("peek_seed", 5)))
+    size, seed, art = int(plan.get("peek_size", 300)), int(plan.get("peek_seed", 5)), plan.get("mascot")
+    try:
+        eye = PeekEye(views.W, views.H, size, seed, art)
+    except (OSError, ValueError) as e:                      # moved, deleted or not a picture: Ziova peeks instead
+        log(f"your mascot: {e}; Ziova peeks instead")
+        eye = PeekEye(views.W, views.H, size, seed)
     busy = [(starts[i] + r.t0, starts[i] + r.t1) for i, sc in enumerate(scenes) for r in getattr(sc, "reactions", ())]
     eye.plan(total, bare, log, busy)
     return eye

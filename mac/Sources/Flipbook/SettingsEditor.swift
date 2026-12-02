@@ -78,10 +78,15 @@ struct SettingsEditor: View {
                 Field(label: "Hand-drawn boil", help: "Every line wobbles a little, redrawn ten times a second.") {
                     Toggle("On", isOn: t.flag("boil", true)).toggleStyle(.square).font(Theme.font(13))
                 }
-                Field(label: "Peeking eye", help: "Your logo's eye peeks in from an edge every few seconds, blinks and looks around, only where nothing is drawn.") {
+                Field(label: "Mascot", help: s.str("mascot") == nil
+                      ? "Ziova, the eye, peeks in from an edge every few seconds, blinks and follows what's playing with its pupil. It only goes where nothing is drawn."
+                      : "Your mascot peeks in from an edge every few seconds, bobs and leans, only where nothing is drawn. Only Ziova follows what's playing with its eye.") {
                     VStack(alignment: .leading, spacing: 8) {
                         Toggle("On", isOn: t.flag("peek_eye", true)).toggleStyle(.square).font(Theme.font(13))
                         if t.wrappedValue.flag("peek_eye") ?? true {
+                            MascotPicker(path: Binding(get: { s.str("mascot") }, set: { v in
+                                if let v { t.wrappedValue["mascot"] = .string(v) } else { t.wrappedValue.removeValue(forKey: "mascot") }
+                            }))
                             ValueSlider(value: t.number("peek_size", 300, dropDefault: true), range: 160...520, step: 10,
                                         defaultValue: 300, unit: "px")
                         }
@@ -259,6 +264,63 @@ struct PathRow: View {
             if let clear { Button("Clear", action: clear).buttonStyle(.quiet) }
         }
     }
+}
+
+/// who peeks in: Ziova (the eye, the only one with a pupil that follows what's playing) or your own
+/// picture or GIF (fltut/mascot.py: "mascot")
+struct MascotPicker: View {
+    @Binding var path: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Segments(selection: Binding(get: { path == nil ? "ziova" : "own" }, set: { v in
+                if v == "ziova" { path = nil } else if path == nil, let p = chooseMascotFile() { path = p }
+            }), options: [("ziova", "Ziova"), ("own", "Your own")])
+            if let path {
+                let missing = !FileManager.default.fileExists(atPath: path)
+                HStack(spacing: 10) {
+                    MascotThumb(path: path)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text((path as NSString).lastPathComponent).font(Theme.font(13)).foregroundStyle(Theme.ink)
+                            .lineLimit(1).truncationMode(.middle).frame(maxWidth: 220, alignment: .leading)
+                            .help((path as NSString).abbreviatingWithTildeInPath)
+                        if missing {
+                            Text("Can't find it, so Ziova peeks instead.").font(Theme.font(11)).foregroundStyle(Theme.pinkDeep)
+                        }
+                    }
+                    Button("Choose\u{2026}") { if let p = chooseMascotFile() { self.path = p } }.buttonStyle(FlatButtonStyle())
+                }
+            }
+        }
+    }
+}
+
+/// your mascot, whole, on a light grey square
+struct MascotThumb: View {
+    let path: String
+    @State private var image: NSImage?
+
+    var body: some View {
+        ZStack {
+            Rectangle().fill(Theme.field)
+            if let image {
+                Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).padding(4)
+            } else {
+                Image(systemName: "photo").font(.system(size: 14)).foregroundStyle(Theme.faint)
+            }
+        }
+        .frame(width: 38, height: 38)
+        .task(id: path) { image = NSImage(contentsOfFile: path) }
+    }
+}
+
+func chooseMascotFile() -> String? {
+    let p = NSOpenPanel()
+    var types: [UTType] = [.png, .gif, .webP, .jpeg]
+    if let apng = UTType(filenameExtension: "apng") { types.append(apng) }
+    p.allowedContentTypes = types
+    p.message = "Your mascot: a picture or a GIF. A PNG with a see-through background looks best."
+    return p.runModal() == .OK ? p.url?.path : nil
 }
 
 // MARK: panels

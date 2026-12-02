@@ -24,7 +24,7 @@ On a scene: "overlays": [{...}]        on the hook (the first scene's intro): "i
 Files are decoded once: GIFs and pictures into memory, videos (their first VIDEO_SECONDS, looped, at
 most VIDEO_FPS and VIDEO_SIDE px) into a cache in ~/.cache/fltut/overlays that every render worker
 reads. A .webm or .mov keeps its transparency. Drawn over the frame after the page's boil, under the
-peeking eye and the reactions."""
+peeking mascot and the reactions."""
 from __future__ import annotations
 
 import hashlib

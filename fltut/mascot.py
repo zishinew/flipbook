@@ -1,5 +1,5 @@
-"""The peeking eye: a watermark that turns up now and then (every 11 to 19 s): the eye from your
-yearofziova.com logo peeks in from an edge of the frame, looks at what's playing (the notes, the playlist, the hook), darts its pupil around
+"""The peeking mascot: a watermark that turns up now and then (every 11 to 19 s). Ziova, the eye from
+your yearofziova.com logo, peeks in from an edge of the frame, looks at what's playing (the notes, the playlist, the hook), darts its pupil around
 it, maybe looks at you, looks at you before it goes, and slides back out, then peeks in somewhere else. It only
 peeks where nothing is drawn, so it never covers the FL picture, the titles or the hook. Idle the
 whole time like on the site: it bobs, the iris glances around, it blinks, and it boils like the rest
@@ -9,7 +9,11 @@ Layers, from the site (src/components/eye-sun.tsx, globals.css): fltut/assets/ey
 (eye-lids-2) over iris.png (eye-iris-3), the iris clipped to the eye opening and slid around in it;
 the blink is the site's keyframes.
 
-Plan: "peek_eye": false turns it off; "peek_size" is the eye's width in px (default 300)."""
+Your own mascot (a picture or GIF, "mascot" in the plan) peeks, bobs, leans and boils the same way, and
+squishes a little where Ziova blinks; only Ziova has a pupil to look at things with.
+
+Plan: "peek_eye": false turns it off; "peek_size" is the eye's width in px (default 300; your mascot is
+sized to cover as much of the page as Ziova would); "mascot": the path of your own picture or GIF."""
 from __future__ import annotations
 
 import math
@@ -90,10 +94,12 @@ def _back_in(p: float, s: float = 1.4) -> float:
 
 
 class Logo:
-    """the eye, drawn at any moment of its idle loop"""
+    """Ziova, the eye, drawn at any moment of its idle loop"""
+    tracks = True                                           # it has a pupil to look at things with
 
     def __init__(self, E: int = SIZE):
         self.E = E                                          # its width
+        self.wu = self.hu = E                               # the size its peeks and room are measured in
         aw = int(E)
         ah = round(aw * ART_ASPECT)
         self.aw, self.ah = aw, ah
@@ -134,33 +140,95 @@ class Logo:
         return art
 
 
+SQUISH = 0.12                         # how much of Ziova's blink your mascot does: a little squish
+MASCOT_CACHE = 240                    # boiled drawings of your mascot kept per process
+
+
+class Mascot:
+    """your own mascot (a picture or a GIF, which plays), drawn at any moment like Ziova: as much of the
+    page as Ziova at the same size, its see-through margins trimmed off"""
+    tracks = False
+
+    def __init__(self, path: str, E: int = SIZE):
+        from .overlays import load_media
+        m = load_media(path)
+        frames = [np.asarray(f) for f in m.frames]
+        al = np.zeros(frames[0].shape[:2], bool)
+        for f in frames:
+            al |= f[..., 3] > 8
+        if not al.any():
+            raise ValueError(f"nothing to see in {Path(path).name}")
+        ys, xs = np.nonzero(al)
+        y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+        w0, h0 = x1 - x0, y1 - y0
+        k = math.sqrt(E * E * ART_ASPECT / (w0 * h0))
+        k = min(k, 1.25 * E / max(w0, h0))                 # a long thin one doesn't run off the page
+        aw, ah = max(1, round(w0 * k)), max(1, round(h0 * k))
+        self.E, self.aw, self.ah = E, aw, ah
+        self.wu, self.hu = float(aw), ah / ART_ASPECT       # (in Ziova's units: its width, its height / aspect)
+        self.pad = p = int(math.ceil(BOIL_PX)) + 2 + round(0.03 * max(aw, ah))
+        self.frames = [np.asarray(Logo._padded(Image.fromarray(f[y0:y1, x0:x1]).resize((aw, ah), Image.LANCZOS), p))
+                       for f in frames]
+        self.starts, self.length = m.starts, m.length
+        self.cache: dict = {}
+
+    def _drawing(self, i: int, d: int) -> Image.Image:
+        k = (i, d)
+        if k not in self.cache:
+            if len(self.cache) >= MASCOT_CACHE:
+                self.cache.pop(next(iter(self.cache)))
+            a = self.frames[i].astype(np.float32)
+            a[..., :3] *= a[..., 3:] / 255
+            g = B.warp(a, 13 * 31 + d, BOIL_PX, BOIL_GRAIN)
+            g[..., :3] /= np.maximum(g[..., 3:], 1e-3) / 255
+            self.cache[k] = Image.fromarray(np.clip(g + 0.5, 0, 255).astype(np.uint8), "RGBA")
+        return self.cache[k]
+
+    def draw(self, t: float, look=None, blink=(1.0, 1.0)) -> Image.Image:
+        i = 0
+        if len(self.frames) > 1:
+            i = int(np.searchsorted(self.starts, t % self.length, side="right")) - 1
+            i = max(0, min(i, len(self.frames) - 1))
+        art = self._drawing(i, B.index(t))
+        sx, sy = 1 + (blink[0] - 1) * SQUISH, 1 + (blink[1] - 1) * SQUISH
+        if abs(sx - 1) > 1e-3 or abs(sy - 1) > 1e-3:
+            cw, ch = art.size
+            w, h = max(1, round(cw * sx)), max(1, round(ch * sy))
+            sq = art.resize((w, h), Image.BILINEAR)
+            art = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+            art.paste(sq, ((cw - w) // 2, (ch - h) // 2))
+        return art
+
+
 # --------------------------------------------------------------------------
 # where and when it peeks
 # --------------------------------------------------------------------------
-def spots(W: int, H: int, E: int) -> list[dict]:
-    """edges it can peek from: anchor on the edge, the way in, and how far in it comes. The lower
-    right and the very bottom are left alone: Shorts/Reels/TikTok put their buttons and caption there."""
+def spots(W: int, H: int, wu: float, hu: float) -> list[dict]:
+    """edges it can peek from: anchor on the edge, the way in, and how far in it comes (wu, hu: the
+    mascot's size in Ziova's units). The lower right and the very bottom are left alone:
+    Shorts/Reels/TikTok put their buttons and caption there."""
     out = []
     for fy in (0.1, 0.2, 0.32, 0.45, 0.58, 0.7):
-        out.append({"edge": "left", "at": (0.0, fy * H), "n": (1.0, 0.0), "in": 0.3 * E})
+        out.append({"edge": "left", "at": (0.0, fy * H), "n": (1.0, 0.0), "in": 0.3 * wu})
     for fy in (0.1, 0.2, 0.32, 0.45):
-        out.append({"edge": "right", "at": (float(W), fy * H), "n": (-1.0, 0.0), "in": 0.3 * E})
+        out.append({"edge": "right", "at": (float(W), fy * H), "n": (-1.0, 0.0), "in": 0.3 * wu})
     for fx in (0.2, 0.42, 0.62, 0.82):
-        out.append({"edge": "top", "at": (fx * W, 0.0), "n": (0.0, 1.0), "in": 0.2 * E})
+        out.append({"edge": "top", "at": (fx * W, 0.0), "n": (0.0, 1.0), "in": 0.2 * hu})
     r = math.sqrt(0.5)
+    E = (wu + hu) / 2
     out.append({"edge": "corner", "at": (0.0, 0.0), "n": (r, r), "in": 0.38 * E})
     out.append({"edge": "corner", "at": (float(W), 0.0), "n": (-r, r), "in": 0.38 * E})
     return out
 
 
-def _footprint(W: int, H: int, E: int, cx: float, cy: float, q: int) -> tuple[np.ndarray, tuple]:
-    """where the eye (leaning either way) would be, over a q-times-smaller grid"""
-    x0, x1 = max(0, int((cx - 0.6 * E) / q)), min(W // q, int((cx + 0.6 * E) / q) + 1)
-    y0, y1 = max(0, int((cy - 0.45 * E) / q)), min(H // q, int((cy + 0.45 * E) / q) + 1)
+def _footprint(W: int, H: int, wu: float, hu: float, cx: float, cy: float, q: int) -> tuple[np.ndarray, tuple]:
+    """where the mascot (leaning either way) would be, over a q-times-smaller grid"""
+    x0, x1 = max(0, int((cx - 0.6 * wu) / q)), min(W // q, int((cx + 0.6 * wu) / q) + 1)
+    y0, y1 = max(0, int((cy - 0.45 * hu) / q)), min(H // q, int((cy + 0.45 * hu) / q) + 1)
     if x1 <= x0 or y1 <= y0:
         return np.zeros((0, 0), np.float32), (0, 0, 0, 0)
     yy, xx = np.mgrid[y0:y1, x0:x1]
-    r = np.hypot(((xx + 0.5) * q - cx) / (0.56 * E), ((yy + 0.5) * q - cy) / (0.4 * E))
+    r = np.hypot(((xx + 0.5) * q - cx) / (0.56 * wu), ((yy + 0.5) * q - cy) / (0.4 * hu))
     w = (r < 1).astype(np.float32)
     return w, (x0, y0, x1, y1)
 
@@ -169,12 +237,14 @@ class Peek:
     """one peek: in from an edge, a look around, out again. sees(t) is what's drawn around then (the
     planner's ink grid, q px a cell), so it looks at the notes, the playlist, the hook."""
 
-    def __init__(self, t0: float, hold: float, spot: dict, E: int, rng, sees=None, q: int = 6):
+    def __init__(self, t0: float, hold: float, spot: dict, E: int, rng, sees=None, q: int = 6, units=None):
         self.t0, self.hold, self.spot, self.E = t0, hold, spot, E
+        wu, hu = units or (E, E)
+        self.reach = max(wu, hu)
         self.t1 = t0 + SLIDE_IN + hold + SLIDE_OUT
         n = spot["n"]
         ax, ay = spot["at"]
-        out = (abs(n[0]) * 0.64 + abs(n[1]) * 0.5) * E     # far enough past the edge to be gone
+        out = (abs(n[0]) * 0.64 + abs(n[1]) * 0.5 * hu / wu) * wu     # far enough past the edge to be gone
         self.hide = (ax - n[0] * out, ay - n[1] * out)
         self.show = (ax + n[0] * spot["in"], ay + n[1] * spot["in"])
         # it leans out from behind the edge, top toward the middle of the frame
@@ -219,7 +289,7 @@ class Peek:
             return (cx + (540 - cx) * 0.9, cy + (960 - cy) * 0.9)
         ys, xs = np.nonzero(mask)
         px, py = (xs + 0.5) * q, (ys + 0.5) * q
-        far = np.hypot(px - cx, py - cy) > 0.75 * self.E
+        far = np.hypot(px - cx, py - cy) > 0.75 * self.reach
         if far.any():
             px, py = px[far], py[far]
         pick = rng.integers(0, len(px), 10)
@@ -287,9 +357,9 @@ class Peek:
 class PeekEye:
     """the schedule of peeks over the whole video and drawing them; plan it before the workers fork"""
 
-    def __init__(self, W: int, H: int, size: int = SIZE, seed: int = 5):
+    def __init__(self, W: int, H: int, size: int = SIZE, seed: int = 5, art: str | None = None):
         self.W, self.H, self.E = W, H, int(size)
-        self.logo = Logo(self.E)
+        self.logo = Mascot(art, self.E) if art else Logo(self.E)
         self.seed = seed
         self.peeks: list[Peek] = []
 
@@ -299,7 +369,8 @@ class PeekEye:
         W, H, E = self.W, self.H, self.E
         q = 6
         rng = np.random.default_rng(self.seed)
-        cands = spots(W, H, E)
+        wu, hu = self.logo.wu, self.logo.hu
+        cands = spots(W, H, wu, hu)
         cache = {}
 
         def ink(t):
@@ -333,7 +404,7 @@ class PeekEye:
             scored = []
             for s in cands:
                 cx, cy = s["at"][0] + s["n"][0] * s["in"], s["at"][1] + s["n"][1] * s["in"]
-                w, (x0, y0, x1, y1) = _footprint(W, H, E, cx, cy, q)
+                w, (x0, y0, x1, y1) = _footprint(W, H, wu, hu, cx, cy, q)
                 if w.size == 0:
                     continue
                 tot = float(w.sum())
@@ -351,10 +422,10 @@ class PeekEye:
             def sees(tt, seen=seen):                        # what's drawn nearest then
                 return seen[min(seen, key=lambda x: abs(x - tt))]
 
-            self.peeks.append(Peek(t, hold, s, E, rng, sees, q))
+            self.peeks.append(Peek(t, hold, s, E, rng, sees, q, (wu, hu)))
             last = s
             t = t1 + float(rng.uniform(*GAP))
-        log(f"peeking eye: {len(self.peeks)} peeks")
+        log(f"{'Ziova' if self.logo.tracks else 'your mascot'}: {len(self.peeks)} peeks")
 
     def draw(self, t: float, frame: np.ndarray) -> np.ndarray:
         pk = next((p for p in self.peeks if p.t0 <= t < p.t1), None)
@@ -362,7 +433,7 @@ class PeekEye:
             return frame
         cx, cy, lean = pk.place(t)
         cy += -self.E * BOB * (0.5 - 0.5 * math.cos(2 * math.pi * t / BOB_PERIOD))
-        im = self.logo.draw(t, pk.look(t), pk.blink(t))
+        im = self.logo.draw(t, pk.look(t) if self.logo.tracks else None, pk.blink(t))
         im = im.rotate(-lean, Image.BICUBIC, expand=True)
         a = np.asarray(im, np.float32)
         H, W = frame.shape[:2]

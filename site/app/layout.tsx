@@ -11,13 +11,13 @@ const geist = localFont({
 });
 
 export const metadata: Metadata = {
-  title: "Flipbook: stay in the studio",
+  title: "Flipbook: from FL Studio to the For You page",
   description:
-    "Open your FL Studio project and get a finished video, ready to post. No editing. For Mac.",
+    "Open your FL Studio project, pick the drop, hit render. Flipbook does all the editing. For Mac.",
   openGraph: {
-    title: "Flipbook: stay in the studio",
+    title: "Flipbook: from FL Studio to the For You page",
     description:
-      "Open your FL Studio project and get a finished video, ready to post. No editing. For Mac.",
+      "Open your FL Studio project, pick the drop, hit render. Flipbook does all the editing. For Mac.",
     type: "website",
   },
 };

@@ -27,13 +27,14 @@ export function Hero() {
     <section id="top" className="relative px-5 pt-32 sm:px-8 sm:pt-40">
       <div className="mx-auto flex max-w-[1240px] flex-col items-center text-center">
         <FadeUp delay={0.05}>
-          <h1 className="boil max-w-[1080px] text-[44px] leading-[1.02] font-semibold tracking-[-0.025em] text-balance text-ink sm:text-[72px] lg:text-[88px]">
-            Stay in the studio.
+          <h1 className="boil max-w-[1080px] text-[40px] leading-[1.04] font-semibold tracking-[-0.025em] text-balance text-ink sm:text-[72px] lg:text-[88px]">
+            From FL&nbsp;Studio
+            <br className="hidden sm:block" /> to the&nbsp;For&nbsp;You&nbsp;page.
           </h1>
         </FadeUp>
         <FadeUp delay={0.18}>
           <p className="mx-auto mt-6 max-w-[600px] text-[18px] text-balance leading-[1.45] text-muted sm:text-[20px]">
-            Open your FL Studio project and get a finished video, ready to post. No editing.
+            Open your project, pick the drop, hit render. Flipbook does all the editing.
           </p>
         </FadeUp>
         <FadeUp delay={0.28} className="mt-9 flex flex-wrap items-center justify-center gap-3">

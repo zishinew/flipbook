@@ -358,7 +358,7 @@ final class Studio {
         listen?.stop()
         listen = nil
         Audition.shared.stop()
-        job?.process?.terminate()
+        stopJob()
         job = nil
         preview = nil
         Stills.shared.reset()
@@ -702,26 +702,31 @@ final class Studio {
             return
         }
         guard !busy else { return }
-        do {
-            let file = try writeTemp(plan, "preview")
-            let out = FileManager.default.temporaryDirectory.appendingPathComponent("fltut-preview-\(UUID().uuidString).mp4")
-            pp.halt()
-            // the intro: up to two bars past the drop, not the whole first scene
-            var args = ["render", file.path, "--out", out.path, "--progress"]
-            let stills = Stills.shared
-            if target == "intro", stills.shown == "intro", stills.end > 0, let spb = info?.sec_per_bar {
-                args += ["--max-seconds", String(format: "%.2f", stills.end + 2 * spb)]
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("fltut-preview-\(UUID().uuidString).mp4")
+        pp.halt()
+        // made by the preview's own process, which already has the project and its audio loaded
+        var request: Dict = ["plan": .object(plan), "out": .string(out.path)]
+        if target == "intro", let still = stillRequest(for: nil) {
+            request["intro"] = .object(still.payload)                    // up to two bars past the drop
+            request["bars"] = .number(2)
+        }
+        let job = Job(kind: .preview, title: "Making a preview of \(name)", output: out)
+        job.target = target
+        job.cancel = { Stills.shared.stopClip() }
+        self.job = job
+        Stills.shared.clip(request, progress: { p in job.progress = p }, done: { [weak self] err in
+            job.finished = true
+            job.error = err
+            guard let self else { return }
+            if err == nil || err == "Stopped." {                 // (stopped from the pane: nothing to say)
+                if self.job === job { self.job = nil }
             }
-            run(.preview, "Making a preview of \(name)", args, output: out,
-                onDone: { [weak self] in
-                    self?.job = nil
-                    // (only if you're still on it: the clip is kept either way)
-                    let here = self.map { $0.stillTarget == target } ?? false
-                    pp.load(out, target: target, key: key, play: here)
-                    if here { self?.listen?.pause() }
-                })
-            job?.target = target
-        } catch { alert = error.localizedDescription }
+            guard err == nil else { return }
+            // (only if you're still on it: the clip is kept either way)
+            let here = self.stillTarget == target
+            pp.load(out, target: target, key: key, play: here)
+            if here { self.listen?.pause() }
+        })
     }
 
     /// what the preview pane shows: "intro" or the selected scene's id
@@ -772,18 +777,16 @@ final class Studio {
                 if !t.isEmpty { job.status = t }
             }
             onLine?(l)
-        }, done: { [weak self] err in
+        }, done: { err in
             job.finished = true
             job.error = err
-            if err == nil {
-                onDone?()
-            } else if kind == .preview, err == "Stopped." {
-                if self?.job === job { self?.job = nil }        // (stopped from the pane: nothing to say)
-            }
+            if err == nil { onDone?() }
         })
     }
 
-    func stopJob() { job?.process?.terminate() }
+    func stopJob() {
+        if let c = job?.cancel { c() } else { job?.process?.terminate() }
+    }
 }
 
 @Observable
@@ -798,6 +801,8 @@ final class Job {
     var finished = false
     var error: String?
     var process: Process?
+    /// how to stop it when it isn't a process of its own (a preview clip)
+    @ObservationIgnored var cancel: (() -> Void)?
     /// a preview's: what it's of ("intro" or a scene's id)
     var target: String?
 

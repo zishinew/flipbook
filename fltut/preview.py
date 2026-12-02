@@ -6,6 +6,11 @@ scrubbing through the same scene only draws.
 request:  {"id", "plan": top-level keys, "scene": the scene's keys, "intro": draw the hook,
            "last": it's the video's last scene, "at": seconds into it or null, "width": pixels}
 answer:   @@still {"id", "path", "at", "end", "bar_sec", "overlays", "ms"}   or   @@error {"id", "message"}
+
+A clip for the preview to play: {"id", "clip": {"plan": a whole plan, "out": an .mp4, "max_seconds",
+"intro": the intro's still request, to end the clip "bars" (2) bars past the drop}}, made as
+`fltut render` makes it but from the project and audio already loaded here. While it's made:
+@@progress {"id", "p"}; then @@clip {"id", "path", "ms"} (or @@error). SIGUSR1 stops it ("Stopped.").
 "overlays": where each of the scene's overlays (the hook's, for the intro) sits, for dragging them about:
 [{"i": its place in the list, "x", "y": its middle, "w", "h": its size, all fractions of the frame, "on"}]
 "at" counts from the scene's first frame (the hook's start for the intro); null picks a moment
@@ -15,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import signal
 import sys
 import tempfile
 import time
@@ -112,10 +118,54 @@ class Previewer:
                 "bar_sec": v.bar_sec, "overlays": O.boxes(v, lt, intro), "ms": round((time.time() - t0) * 1000)}
 
 
+class Stopped(BaseException):                     # (not an Exception: nothing on the way swallows it)
+    pass
+
+
+_CLIPPING = False
+
+
+def _stop(*_):
+    """SIGUSR1: the app's Stop for a clip being made (ignored between clips)"""
+    if _CLIPPING:
+        raise Stopped("Stopped.")
+
+
+def clip(p: Previewer, req: dict, out) -> dict:
+    """a quick clip of `plan` from what's loaded (the render module forks its workers from here)"""
+    global _CLIPPING
+    from .render import render
+    t0 = time.time()
+    c = req["clip"]
+    plan, path = c["plan"], c["out"]
+    rid = req.get("id")
+
+    def progress(x: float):
+        out.write("@@progress " + json.dumps({"id": rid, "p": round(x, 4)}) + "\n")
+        out.flush()
+
+    _CLIPPING = True
+    try:
+        proj, src = p._project(plan)                   # (a Stop while it loads leaves the last project as it was)
+        most = c.get("max_seconds")
+        if c.get("intro"):                             # (the still just drawn has it, so it's usually already built)
+            v, _ = p._scene(c["intro"])
+            most = v.lead + float(c.get("bars", 2)) * v.bar_sec
+        render(plan, path, log=lambda *a, **k: None, progress=progress, max_seconds=most, sources=(proj, src))
+    except BaseException:
+        if os.path.exists(path):
+            os.remove(path)
+        raise
+    finally:
+        _CLIPPING = False
+    return {"id": rid, "path": path, "ms": round((time.time() - t0) * 1000)}
+
+
 def serve() -> int:
     p = Previewer()
     out = sys.stdout
     sys.stdout = sys.stderr                            # anything printed while drawing stays off the answers
+    signal.signal(signal.SIGUSR1, _stop)
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -124,7 +174,12 @@ def serve() -> int:
         try:
             req = json.loads(line)
             rid = req.get("id")
-            out.write("@@still " + json.dumps(p.still(req)) + "\n")
+            if "clip" in req:
+                out.write("@@clip " + json.dumps(clip(p, req, out)) + "\n")
+            else:
+                out.write("@@still " + json.dumps(p.still(req)) + "\n")
+        except Stopped:
+            out.write("@@error " + json.dumps({"id": rid, "message": "Stopped."}) + "\n")
         except Exception as e:                         # one bad request mustn't end the preview
             msg = (f"missing {e.args[0]!r}" if isinstance(e, KeyError)
                    else str(e).strip().splitlines()[-1] if str(e).strip() else type(e).__name__)

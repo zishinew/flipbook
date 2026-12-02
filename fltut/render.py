@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import os
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -486,11 +487,15 @@ def _render_parallel(scenes, starts, fb, plan, fps, nframes, wav, out_path, work
 
 def render(plan: dict, out_path: str, stem_dir: str | None = None, log=print, progress=None,
            max_seconds: float | None = None, stills_dir: str | None = None, still_times=None,
-           audio_only: bool = False) -> str:
+           audio_only: bool = False, sources=None) -> str:
+    """sources: (project, its Sources) already loaded (the preview's server has them), else read here"""
     t_start = time.time()
-    proj = flp.load(plan["project"])
+    if sources is not None:
+        proj, src = sources
+    else:
+        proj = flp.load(plan["project"])
+        src = A.build_sources(proj, stem_dir or plan.get("stems"), log=log)
     log(f"project: {proj.name}  {proj.tempo:g} BPM")
-    src = A.build_sources(proj, stem_dir or plan.get("stems"), log=log)
     for w in src.warnings:
         log("warning: " + w)
     ctx = Ctx(proj, src, plan)
@@ -506,67 +511,70 @@ def render(plan: dict, out_path: str, stem_dir: str | None = None, log=print, pr
     # audio track
     full = np.concatenate([s.track for s in scenes])[: int(total * SR)]
     tmpdir = tempfile.mkdtemp(prefix="fltut_")
-    wav = os.path.join(tmpdir, "audio.wav")
-    A.write_wav(wav, full)
-    if audio_only:                                    # just the soundtrack: a quick listen
-        A.write_wav(out_path, full)
-        log("@@scenes " + " ".join(f"{x:.3f}" for x in np.cumsum([0] + [s.duration for s in scenes])[:-1]))
+    try:
+        wav = os.path.join(tmpdir, "audio.wav")
+        A.write_wav(wav, full)
+        if audio_only:                                    # just the soundtrack: a quick listen
+            A.write_wav(out_path, full)
+            log("@@scenes " + " ".join(f"{x:.3f}" for x in np.cumsum([0] + [s.duration for s in scenes])[:-1]))
+            log(f"done: {out_path}  ({time.time() - t_start:.0f}s)")
+            return out_path
+
+        # stills mode (for quick checks)
+        if stills_dir:
+            from PIL import Image
+            os.makedirs(stills_dir, exist_ok=True)
+            starts = np.cumsum([0] + [s.duration for s in scenes])
+            eye = peek_eye(plan, scenes, starts, total, log)
+            out = []
+            for t in still_times or []:
+                i = int(np.searchsorted(starts, t, side="right") - 1)
+                i = max(0, min(i, len(scenes) - 1))
+                lt = t - starts[i]
+                sc = scenes[i]
+                # step through earlier frames so stateful meters settle
+                for k in range(6, 0, -1):
+                    sc.render(max(0.0, lt - k / fps))
+                fn = os.path.join(stills_dir, f"still_{t:06.2f}.png")
+                fr = sc.render(lt)
+                if plan.get("boil", True) and not getattr(sc, "boiled", False):
+                    fr = boil.FrameBoil(views.W, views.H).apply(O.draw(sc, lt, fr, under=True), t)
+                    fr = O.draw(sc, lt, fr, under=False)
+                else:
+                    fr = O.draw(sc, lt, fr)
+                if eye is not None:
+                    fr = eye.draw(t, fr)
+                fr = R.draw(sc, lt, fr)
+                Image.fromarray(fr).save(fn)
+                out.append(fn)
+            return "\n".join(out)
+
+        nframes = int(round(total * fps))
+        starts = np.cumsum([0] + [s.duration for s in scenes])
+        fb = boil.FrameBoil(views.W, views.H) if plan.get("boil", True) else None
+        eye = peek_eye(plan, scenes, starts, total, log)
+        workers = _workers(plan, nframes, fps)
+        if workers > 1:
+            _render_parallel(scenes, starts, fb, plan, fps, nframes, wav, out_path, workers, tmpdir, log, progress,
+                             t_start, total, eye)
+        else:
+            proc = subprocess.Popen(_x264(plan, fps, out_path, audio=wav), stdin=subprocess.PIPE)
+            try:
+                for f in range(nframes):
+                    proc.stdin.write(np.ascontiguousarray(_frame(scenes, starts, fb, f, fps, eye)).tobytes())
+                    if progress and f % 15 == 0:
+                        progress(f / nframes)
+                    if f and f % (fps * 10) == 0:
+                        el = time.time() - t_start
+                        log(f"  {f / fps:5.1f}s / {total:.1f}s   ({f / max(el, 1e-3):.0f} fps)")
+            finally:
+                proc.stdin.close()
+                rc = proc.wait()
+            if rc != 0:
+                raise RuntimeError(f"ffmpeg failed ({rc})")
+        if progress:
+            progress(1.0)
         log(f"done: {out_path}  ({time.time() - t_start:.0f}s)")
         return out_path
-
-    # stills mode (for quick checks)
-    if stills_dir:
-        from PIL import Image
-        os.makedirs(stills_dir, exist_ok=True)
-        starts = np.cumsum([0] + [s.duration for s in scenes])
-        eye = peek_eye(plan, scenes, starts, total, log)
-        out = []
-        for t in still_times or []:
-            i = int(np.searchsorted(starts, t, side="right") - 1)
-            i = max(0, min(i, len(scenes) - 1))
-            lt = t - starts[i]
-            sc = scenes[i]
-            # step through earlier frames so stateful meters settle
-            for k in range(6, 0, -1):
-                sc.render(max(0.0, lt - k / fps))
-            fn = os.path.join(stills_dir, f"still_{t:06.2f}.png")
-            fr = sc.render(lt)
-            if plan.get("boil", True) and not getattr(sc, "boiled", False):
-                fr = boil.FrameBoil(views.W, views.H).apply(O.draw(sc, lt, fr, under=True), t)
-                fr = O.draw(sc, lt, fr, under=False)
-            else:
-                fr = O.draw(sc, lt, fr)
-            if eye is not None:
-                fr = eye.draw(t, fr)
-            fr = R.draw(sc, lt, fr)
-            Image.fromarray(fr).save(fn)
-            out.append(fn)
-        return "\n".join(out)
-
-    nframes = int(round(total * fps))
-    starts = np.cumsum([0] + [s.duration for s in scenes])
-    fb = boil.FrameBoil(views.W, views.H) if plan.get("boil", True) else None
-    eye = peek_eye(plan, scenes, starts, total, log)
-    workers = _workers(plan, nframes, fps)
-    if workers > 1:
-        _render_parallel(scenes, starts, fb, plan, fps, nframes, wav, out_path, workers, tmpdir, log, progress,
-                         t_start, total, eye)
-    else:
-        proc = subprocess.Popen(_x264(plan, fps, out_path, audio=wav), stdin=subprocess.PIPE)
-        try:
-            for f in range(nframes):
-                proc.stdin.write(np.ascontiguousarray(_frame(scenes, starts, fb, f, fps, eye)).tobytes())
-                if progress and f % 15 == 0:
-                    progress(f / nframes)
-                if f and f % (fps * 10) == 0:
-                    el = time.time() - t_start
-                    log(f"  {f / fps:5.1f}s / {total:.1f}s   ({f / max(el, 1e-3):.0f} fps)")
-        finally:
-            proc.stdin.close()
-            rc = proc.wait()
-        if rc != 0:
-            raise RuntimeError(f"ffmpeg failed ({rc})")
-    if progress:
-        progress(1.0)
-    log(f"done: {out_path}  ({time.time() - t_start:.0f}s)")
-    return out_path
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)    # the soundtrack and parts (the preview's server makes many)

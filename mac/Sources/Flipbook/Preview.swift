@@ -3,7 +3,8 @@ import SwiftUI
 
 /// A still of the scene being edited, redrawn as you edit it. A `fltut stills` process stays
 /// running with the project and its audio loaded, so an edit comes back in a fraction of a second;
-/// one picture is asked for at a time and only the newest edit waits behind it.
+/// one picture is asked for at a time and only the newest edit waits behind it. The play button's
+/// clips are made there too, from what's already loaded.
 @MainActor @Observable
 final class Stills {
     static let shared = Stills()
@@ -37,12 +38,31 @@ final class Stills {
     @ObservationIgnored private var buf = Data()
     /// goes up when the preview is reset, so a stopped process's last words are ignored
     @ObservationIgnored private var generation = 0
+    /// a clip for the play button: the one waiting its turn, and the one being made
+    @ObservationIgnored private var clipQueued: Clip?
+    @ObservationIgnored private var clipSent: Clip?
+
+    private final class Clip {
+        let request: Dict
+        let progress: (Double) -> Void
+        let done: (String?) -> Void
+        var id = 0
+        var stopped = false
+        init(_ request: Dict, _ progress: @escaping (Double) -> Void, _ done: @escaping (String?) -> Void) {
+            self.request = request
+            self.progress = progress
+            self.done = done
+        }
+    }
 
     /// stop drawing and forget everything (the project closed, or another one is opening)
     func reset() {
         generation += 1
         proc?.terminate()
         proc = nil
+        for c in [clipSent, clipQueued].compactMap({ $0 }) { c.done("Stopped.") }
+        clipSent = nil
+        clipQueued = nil
         input = nil
         waiting = false
         queued = nil
@@ -76,8 +96,42 @@ final class Stills {
         pump()
     }
 
+    /// make a quick clip of `request` ({"plan", "out", "max_seconds"}): ahead of any still waiting.
+    /// `done` gets nil once it's there, else what went wrong ("Stopped." after `stopClip`).
+    func clip(_ request: Dict, progress: @escaping (Double) -> Void, done: @escaping (String?) -> Void) {
+        clipQueued?.done("Stopped.")
+        clipQueued = Clip(request, progress, done)
+        pump()
+    }
+
+    /// stop the clip being made (or waiting)
+    func stopClip() {
+        if let c = clipQueued {
+            clipQueued = nil
+            c.done("Stopped.")
+        }
+        if let c = clipSent, !c.stopped {
+            c.stopped = true
+            if let p = proc, p.isRunning { kill(p.processIdentifier, SIGUSR1) }
+        }
+    }
+
     private func pump() {
-        guard !waiting, let q = queued else { busy = waiting; return }
+        if !waiting, let c = clipQueued {
+            clipQueued = nil
+            guard start() else { c.done("The preview couldn't start."); return pump() }
+            let id = nextID
+            nextID += 1
+            c.id = id
+            guard let data = try? JSONEncoder().encode(JSON.object(["id": .number(Double(id)), "clip": .object(c.request)]))
+            else { c.done("Couldn't send the clip."); return pump() }
+            clipSent = c
+            waiting = true
+            busy = queued != nil
+            do { try input?.write(contentsOf: data + Data([0x0A])) } catch { stopped() }
+            return
+        }
+        guard !waiting, let q = queued else { busy = queued != nil || (waiting && clipSent == nil); return }
         queued = nil
         guard start() else {
             error = "The preview couldn't start."
@@ -127,6 +181,7 @@ final class Stills {
         let bar_sec: Double?
         let overlays: [OverlayBox]?
         let message: String?
+        let p: Double?
     }
 
     private func received(_ d: Data) {
@@ -134,9 +189,22 @@ final class Stills {
         while let nl = buf.firstIndex(of: 0x0A) {
             let line = String(decoding: buf[buf.startIndex..<nl], as: UTF8.self)
             buf.removeSubrange(buf.startIndex...nl)
-            for tag in ["@@still ", "@@error "] where line.hasPrefix(tag) {
+            for tag in ["@@still ", "@@error ", "@@clip ", "@@progress "] where line.hasPrefix(tag) {
                 guard let a = try? JSONDecoder().decode(Answer.self, from: Data(line.dropFirst(tag.count).utf8)) else { continue }
-                answered(a, ok: tag == "@@still ")
+                if let c = clipSent, a.id == c.id {
+                    if tag == "@@progress " {
+                        if let p = a.p { c.progress(p) }
+                    } else {
+                        clipSent = nil
+                        waiting = false
+                        // (a Stop that came too late to stop it still counts)
+                        if tag == "@@clip ", c.stopped, let p = a.path { try? FileManager.default.removeItem(atPath: p) }
+                        c.done(tag == "@@clip " && !c.stopped ? nil : c.stopped ? "Stopped." : a.message ?? "Couldn't make the clip.")
+                        pump()
+                    }
+                } else if tag == "@@still " || tag == "@@error " {
+                    answered(a, ok: tag == "@@still ")
+                }
             }
         }
     }
@@ -168,6 +236,11 @@ final class Stills {
     private func stopped() {
         proc = nil
         input = nil
+        if let c = clipSent {
+            clipSent = nil
+            waiting = false
+            c.done(c.stopped ? "Stopped." : "The preview stopped. Press play to try again.")
+        }
         if waiting {
             waiting = false
             error = "The preview stopped. It starts again on your next edit."

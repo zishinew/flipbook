@@ -78,15 +78,13 @@ struct SettingsEditor: View {
                 Field(label: "Hand-drawn boil", help: "Every line wobbles a little, redrawn ten times a second.") {
                     Toggle("On", isOn: t.flag("boil", true)).toggleStyle(.square).font(Theme.font(13))
                 }
-                Field(label: "Mascot", help: s.str("mascot") == nil
+                Field(label: "Mascot", help: MascotStore.shared.file == nil
                       ? "Ziova, the eye, peeks in from an edge every few seconds, blinks and follows what's playing with its pupil. It only goes where nothing is drawn."
                       : "Your mascot peeks in from an edge every few seconds, bobs and leans, only where nothing is drawn. Only Ziova follows what's playing with its eye.") {
                     VStack(alignment: .leading, spacing: 8) {
                         Toggle("On", isOn: t.flag("peek_eye", true)).toggleStyle(.square).font(Theme.font(13))
                         if t.wrappedValue.flag("peek_eye") ?? true {
-                            MascotPicker(path: Binding(get: { s.str("mascot") }, set: { v in
-                                if let v { t.wrappedValue["mascot"] = .string(v) } else { t.wrappedValue.removeValue(forKey: "mascot") }
-                            }))
+                            MascotPicker()
                             ValueSlider(value: t.number("peek_size", 300, dropDefault: true), range: 160...520, step: 10,
                                         defaultValue: 300, unit: "px")
                         }
@@ -266,38 +264,85 @@ struct PathRow: View {
     }
 }
 
-/// who peeks in: Ziova (the eye, the only one with a pupil that follows what's playing) or your own
-/// picture or GIF (fltut/mascot.py: "mascot")
+/// who peeks in, in every project: Ziova (the eye, the only one with a pupil that follows what's
+/// playing) or your own picture or GIF
 struct MascotPicker: View {
-    @Binding var path: String?
+    @State private var store = MascotStore.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Segments(selection: Binding(get: { path == nil ? "ziova" : "own" }, set: { v in
-                if v == "ziova" { path = nil } else if path == nil, let p = chooseMascotFile() { path = p }
+            Segments(selection: Binding(get: { store.file == nil ? "ziova" : "own" }, set: { v in
+                if v == "ziova" { store.clear() } else if store.file == nil { store.choose() }
             }), options: [("ziova", "Ziova"), ("own", "Your own")])
-            if let path {
-                let missing = !FileManager.default.fileExists(atPath: path)
+            if let f = store.file {
                 HStack(spacing: 10) {
-                    MascotThumb(path: path)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text((path as NSString).lastPathComponent).font(Theme.font(13)).foregroundStyle(Theme.ink)
-                            .lineLimit(1).truncationMode(.middle).frame(maxWidth: 220, alignment: .leading)
-                            .help((path as NSString).abbreviatingWithTildeInPath)
-                        if missing {
-                            Text("Can't find it, so Ziova peeks instead.").font(Theme.font(11)).foregroundStyle(Theme.pinkDeep)
-                        }
-                    }
-                    Button("Choose\u{2026}") { if let p = chooseMascotFile() { self.path = p } }.buttonStyle(FlatButtonStyle())
+                    MascotThumb(path: f.path, version: store.version)
+                    Text(f.lastPathComponent).font(Theme.font(13)).foregroundStyle(Theme.ink)
+                        .lineLimit(1).truncationMode(.middle).frame(maxWidth: 220, alignment: .leading)
+                    Button("Choose\u{2026}") { store.choose() }.buttonStyle(FlatButtonStyle())
                 }
             }
+            if let e = store.error {
+                Text(e).font(Theme.font(11)).foregroundStyle(Theme.pinkDeep)
+            }
+            Text("The same in all your projects.").font(Theme.font(11)).foregroundStyle(Theme.faint)
         }
+    }
+}
+
+/// your own mascot, the same in every project: a copy of the picture or GIF you chose, kept in
+/// ~/Library/Application Support/Flipbook/Mascot, where the engine looks (fltut/mascot.py); none: Ziova
+@Observable
+final class MascotStore {
+    static let shared = MascotStore()
+    static let dir = Recents.dir.appendingPathComponent("Mascot", isDirectory: true)
+    static let exts = ["png", "gif", "webp", "apng", "jpg", "jpeg"]
+
+    private(set) var file: URL?
+    /// goes up each time a file is chosen, so its picture reloads
+    private(set) var version = 0
+    private(set) var error: String?
+
+    private init() { file = Self.find() }
+
+    private static func find() -> URL? {
+        let fm = FileManager.default
+        let names = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
+        return names.sorted().first { !$0.hasPrefix(".") && exts.contains(($0 as NSString).pathExtension.lowercased()) }
+            .map { dir.appendingPathComponent($0) }
+    }
+
+    func choose() {
+        guard let p = chooseMascotFile() else { return }
+        let fm = FileManager.default
+        let src = URL(fileURLWithPath: p)
+        let tmp = Recents.dir.appendingPathComponent("Mascot-new", isDirectory: true)
+        do {
+            try? fm.removeItem(at: tmp)
+            try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+            try fm.copyItem(at: src, to: tmp.appendingPathComponent(src.lastPathComponent))
+            try? fm.removeItem(at: Self.dir)
+            try fm.moveItem(at: tmp, to: Self.dir)
+            error = nil
+        } catch {
+            self.error = "Couldn't keep a copy of \(src.lastPathComponent): \(error.localizedDescription)"
+        }
+        file = Self.find()
+        version += 1
+    }
+
+    /// back to Ziova (the file you chose stays where it was)
+    func clear() {
+        try? FileManager.default.removeItem(at: Self.dir)
+        file = nil
+        error = nil
     }
 }
 
 /// your mascot, whole, on a light grey square
 struct MascotThumb: View {
     let path: String
+    var version = 0
     @State private var image: NSImage?
 
     var body: some View {
@@ -310,7 +355,7 @@ struct MascotThumb: View {
             }
         }
         .frame(width: 38, height: 38)
-        .task(id: path) { image = NSImage(contentsOfFile: path) }
+        .task(id: "\(path)#\(version)") { image = NSImage(contentsOfFile: path) }
     }
 }
 

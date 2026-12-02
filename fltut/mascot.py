@@ -9,11 +9,12 @@ Layers, from the site (src/components/eye-sun.tsx, globals.css): fltut/assets/ey
 (eye-lids-2) over iris.png (eye-iris-3), the iris clipped to the eye opening and slid around in it;
 the blink is the site's keyframes.
 
-Your own mascot (a picture or GIF, "mascot" in the plan) peeks, bobs, leans and boils the same way, and
-squishes a little where Ziova blinks; only Ziova has a pupil to look at things with.
+Your own mascot (a picture or GIF chosen in Flipbook, for all your projects: kept in MASCOT_DIR) peeks,
+bobs, leans and boils the same way, and squishes a little where Ziova blinks; only Ziova has a pupil to
+look at things with.
 
 Plan: "peek_eye": false turns it off; "peek_size" is the eye's width in px (default 300; your mascot is
-sized to cover as much of the page as Ziova would); "mascot": the path of your own picture or GIF."""
+sized to cover as much of the page as Ziova would)."""
 from __future__ import annotations
 
 import math
@@ -25,6 +26,9 @@ from PIL import Image, ImageDraw
 from . import boil as B
 
 DIR = Path(__file__).parent / "assets" / "eye"
+# your own mascot, the same for every project: Flipbook keeps a copy of the file you chose here
+MASCOT_DIR = Path.home() / "Library" / "Application Support" / "Flipbook" / "Mascot"
+MASCOT_EXT = (".png", ".gif", ".webp", ".apng", ".jpg", ".jpeg")
 SIZE = 300                            # the eye's width in px
 
 # the eye opening the iris shows through, in % of the eye art (globals.css .eye-iris-socket)
@@ -138,6 +142,15 @@ class Logo:
             art = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
             art.paste(sq, ((cw - w) // 2, (ch - h) // 2))
         return art
+
+
+def chosen() -> str | None:
+    """your own mascot's file, or None for Ziova"""
+    if MASCOT_DIR.is_dir():
+        for f in sorted(MASCOT_DIR.iterdir()):
+            if f.suffix.lower() in MASCOT_EXT and not f.name.startswith("."):
+                return str(f)
+    return None
 
 
 SQUISH = 0.12                         # how much of Ziova's blink your mascot does: a little squish

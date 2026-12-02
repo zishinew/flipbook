@@ -137,8 +137,7 @@ hit, in beats, any value: 0.25 is a 16th, 0.375 a dotted 16th), then `voice_eq`,
 q above 0.71 adds resonance). The app draws its curve with the same filters the render uses. Global: `fps`, `gap` (silent blank
 between clips, default 0.4 s), `fade` (0.3 s), `fade_in`, `font`, `boil`, `master`, `x264_preset`, `crf`,
 `workers` (how many processes draw the video: all but two cores, at most 8, by default; 1 draws in one process),
-`peek_eye` (false: no peeking mascot), `peek_size` (Ziova's width, 300 px), `mascot` (the path of your own
-picture or GIF to peek in instead of Ziova), `accent` (the video's colour, hex,
+`peek_eye` (false: no peeking mascot), `peek_size` (Ziova's width, 300 px), `accent` (the video's colour, hex,
 default `"#ff2d6f"`), `look` (`"filled"`, `"outline"`, `"tint"` or `"mono"`).
 
 **Speed**: the video is cut into 2-second parts that forked processes draw and encode at the same time, then
@@ -213,10 +212,11 @@ somewhere else. Before drawing, each peek's spot is checked against
 what the video shows for that whole stretch, so it only goes where nothing is drawn. It stays out of the lower
 right and the bottom, where Shorts/Reels/TikTok put their buttons and caption (`fltut/mascot.py`).
 In Settings > Video > Mascot, **Your own** swaps Ziova for your own picture or GIF (`.png .gif .webp .apng
-.jpg`; a PNG with a see-through background looks best, and see-through margins are trimmed). It peeks, bobs,
-leans and boils the same way, a GIF plays, and it squishes a little where Ziova blinks; only Ziova has a pupil
-to follow what's playing. It's sized to cover as much of the page as Ziova at the same size. If the file goes
-missing, Ziova peeks instead.
+.jpg`; a PNG with a see-through background looks best, and see-through margins are trimmed), for all your
+projects: Flipbook keeps a copy in `~/Library/Application Support/Flipbook/Mascot/`, so moving the original
+changes nothing (outside the app, put one picture there). It peeks, bobs, leans and boils the same way, a GIF
+plays, and it squishes a little where Ziova blinks; only Ziova has a pupil to follow what's playing. It's
+sized to cover as much of the page as Ziova at the same size. Whether it peeks and its size stay per project.
 
 **The spinning flower** is your own sakura (`fltut/assets/sakura.png`), sized, placed and spun
 (~99°/s clockwise) to match the reference. Replace the file to change it.

@@ -339,18 +339,18 @@ def _frame(scenes, starts, fb, f: int, fps: int, eye=None) -> np.ndarray:
 
 
 def peek_eye(plan: dict, scenes, starts, total: float, log=print):
-    """the peeking mascot (mascot.py: Ziova, or "mascot", your own picture or GIF), its peeks planned
-    around what each moment of the video shows; None with "peek_eye": false"""
+    """the peeking mascot (mascot.py: Ziova, or your own picture or GIF, chosen in Flipbook for all your
+    projects), its peeks planned around what each moment of the video shows; None with "peek_eye": false"""
     if not plan.get("peek_eye", True):
         return None
-    from .mascot import PeekEye
+    from .mascot import PeekEye, chosen
 
     def bare(t):
         si = max(0, min(len(scenes) - 1, int(np.searchsorted(starts, t, side="right")) - 1))
         lt = t - starts[si]
         return R.draw(scenes[si], lt, O.draw(scenes[si], lt, scenes[si].render(lt)))   # (it keeps off the memes and overlays too)
 
-    size, seed, art = int(plan.get("peek_size", 300)), int(plan.get("peek_seed", 5)), plan.get("mascot")
+    size, seed, art = int(plan.get("peek_size", 300)), int(plan.get("peek_seed", 5)), chosen()
     try:
         eye = PeekEye(views.W, views.H, size, seed, art)
     except (OSError, ValueError) as e:                      # moved, deleted or not a picture: Ziova peeks instead

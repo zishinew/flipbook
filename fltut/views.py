@@ -354,12 +354,14 @@ def key_word_indices(words: list[str], accent) -> list[int]:
 
 class Hook:
     """The hook, sung: each word cuts in on its syllable (two frames of RGB split, then clean),
-    stacked loose and left-leaning in three sizes; the key word gets the sakura. A few frames of
-    tearing take it out."""
+    stacked loose and left-leaning in three sizes; the key word gets the sakura. A word too long for
+    the frame ("MELODIES") is drawn smaller until its line fits. A few frames of tearing take it out."""
 
     ACCENT_FPS = 12           # the key word boils faster and harder than the rest of the page
     ACCENT_DRAWINGS = 4
     PIC_BIG = 1.3             # a picture with no room beside its word goes on its own line this much bigger
+    MARGIN = 60               # the words (and the sakura) keep this far from the frame's sides
+    FLOWER_REACH = 110        # the sakura's far edge past the last key word: centred 58 px out, 104 across
 
     def __init__(self, text: str, times: list[float], dur: float, fps: int, font_path=None,
                  accent_font: str | None = None, accent_color=None, accent_word: str | None = None,
@@ -372,11 +374,11 @@ class Hook:
         low = [w.lower() for w in words]
         keyed = key_word_indices(words, accent_word)
         acc = set(keyed)
+        fit = {}                  # word -> scale, for a word too wide for the frame (a long key word: "MELODIES")
 
         def size(i):
-            if i in acc:
-                return 196
-            return 120 if low[i] in STOP else 168
+            base = 196 if i in acc else (120 if low[i] in STOP else 168)
+            return int(base * fit[i]) if i in fit else base
 
         def mask(i):
             if i in acc:              # a key word ("BEATS") in its own font, in caps
@@ -385,7 +387,6 @@ class Hook:
                 return S.text_mask(words[i].upper(), az, fobj=S.accent_font(an, az))
             return S.text_mask(low[i], size(i), font_path)
 
-        masks = [mask(i) for i in range(len(words))]
         # the pictures, each laid out right after its word as if it were one more word
         pics = {}
         for im in images or []:
@@ -412,29 +413,62 @@ class Hook:
             return 26 if a[1] is not None or b[1] is not None else 18
 
         maxw = 900
-        # lines: greedy up to maxw, key words on a line of their own (side by side if they fit); a
-        # picture sits beside its word, or starts the next line when there's no room for it
-        lines, cur, cw, alone = [], [], 0, set()
-        for tk in tokens:
-            w, g = width(tk), (gap(cur[-1], tk) if cur else 0)
-            if cur and tk[1] is not None and cw + g + w > maxw:
-                # no room beside its word: a line of its own, a little bigger and centred
-                pc, n = tk[2]
-                lines += [cur, [(tk[0], sized(pc, n * self.PIC_BIG), None)]]
-                alone.add(len(lines) - 1)
-                cur, cw = [], 0
-                continue
-            if cur and (cw + g + w > maxw or (tk[0] in acc) != (cur[-1][0] in acc)):
+        room = W - 2 * self.MARGIN
+        indents = [0, 64, 18, 80]
+        flower_word = keyed[-1] if keyed else None
+
+        def reach(ln, x):
+            """how far right a line starting at x reaches, the sakura beside the last key word included"""
+            far = x
+            for k, tk in enumerate(ln):
+                x += (gap(ln[k - 1], tk) if k else 0) + width(tk)
+                far = max(far, x + (self.FLOWER_REACH if tk[1] is None and tk[0] == flower_word else 0))
+            return far
+
+        for _ in range(8):
+            masks = [mask(i) for i in range(len(words))]
+            # lines: greedy up to maxw (less where the line's indent would take it into the margin), key
+            # words on a line of their own (side by side if they fit); a picture sits beside its word, or
+            # starts the next line when there's no room for it
+            lines, cur, cw, alone = [], [], 0, set()
+            for tk in tokens:
+                lim = min(maxw, room - indents[(len(lines) - len(alone)) % len(indents)])
+                w, g = width(tk), (gap(cur[-1], tk) if cur else 0)
+                if cur and tk[1] is not None and cw + g + w > lim:
+                    # no room beside its word: a line of its own, a little bigger and centred
+                    pc, n = tk[2]
+                    lines += [cur, [(tk[0], sized(pc, n * self.PIC_BIG), None)]]
+                    alone.add(len(lines) - 1)
+                    cur, cw = [], 0
+                    continue
+                if cur and (cw + g + w > lim or (tk[0] in acc) != (cur[-1][0] in acc)):
+                    lines.append(cur)
+                    cur, cw, g = [], 0, 0
+                cur.append(tk)
+                cw += g + w
+            if cur:
                 lines.append(cur)
-                cur, cw, g = [], 0, 0
-            cur.append(tk)
-            cw += g + w
-        if cur:
-            lines.append(cur)
+            # a line still too wide is a word too long for the frame on its own (or key words side by
+            # side, with the sakura): its words get drawn smaller until it fits
+            far, tl, fitted = 0, 0, True
+            for li, ln in enumerate(lines):
+                if li in alone:
+                    continue
+                r = reach(ln, indents[tl % len(indents)])
+                tl += 1
+                far = max(far, r)
+                ws = [tk[0] for tk in ln if tk[1] is None]
+                if r > room and ws:
+                    tot = sum(masks[i][0].shape[1] for i in ws)
+                    k = max(0.2, (tot - (r - room)) / tot) * 0.99
+                    for i in ws:
+                        fit[i] = fit.get(i, 1.0) * k
+                    fitted = False
+            if fitted:
+                break
 
         self.items = []
         made, placed = [], []                         # words (i, mask, x, y), pictures (i, pic, x, y)
-        indents = [0, 64, 18, 80]
         y, right, tl = 0.0, 0, 0
         for li, ln in enumerate(lines):
             if li in alone:
@@ -467,7 +501,8 @@ class Hook:
             for i, pc, x0, py in ps:
                 placed.append((i, pc, x0, y - top + py))
             y += bot - top + 14                       # a little air between lines
-        ox = (W - right) / 2 - 30
+        # leaning a little left of centre, but never into the margin on either side
+        ox = min(max((W - right) / 2 - 30, self.MARGIN), W - self.MARGIN - far)
         oy = CENTER_Y - y / 2 - 40
 
         def when(i):

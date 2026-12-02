@@ -80,17 +80,20 @@ def drop_strength(proj: Project, bar: int, act=None, drums=None) -> float:
 
 
 def best_window(proj: Project, bars: int, channels: set[int] | None = None, after: int = 0,
-                aligned: bool = True, drop: bool = False) -> int:
+                aligned: bool = True, drop: bool = False, within: tuple[int, int] | None = None) -> int:
     """Start bar of the `bars`-long window to show: phrase-aligned, busiest, and with `drop`,
-    the one that starts on the hardest drop."""
+    the one that starts on the hardest drop. within: (first bar, end bar) it has to fit in (it
+    starts at the first bar when it can't)"""
     act = _active_matrix(proj, channels)
     n = len(act)
     if n == 0:
         return 0
     bars = min(bars, n)
+    lo, hi = within if within else (0, n)
+    lo, hi = max(0, min(lo, n - bars)), min(n, max(hi, lo + bars))
     full = act if channels is None else _active_matrix(proj)
     cands = section_starts(proj, full) if aligned else []
-    cands = [b for b in cands if b + bars <= n] or list(range(0, n - bars + 1))
+    cands = [b for b in cands if lo <= b and b + bars <= hi] or list(range(lo, hi - bars + 1)) or [lo]
     drums = None
     if drop:
         cls = classify(proj)
@@ -122,13 +125,17 @@ def buildup(proj: Project, bar: int, lead: float = 2.5) -> set[int]:
     return out
 
 
-def drum_window(proj: Project, bars: int, group: set[int]) -> tuple[int, set[int]]:
+def drum_window(proj: Project, bars: int, group: set[int],
+                within: tuple[int, int] | None = None) -> tuple[int, set[int]]:
     """(start bar, build-up channels) for the drums scene: it ends on a drop the song builds into
     (risers, crashes, rolls), so the cut into the final beat lands like that drop; the busiest
-    such window wins. Without any build-up it's just the busiest window."""
+    such window wins. Without any build-up it's just the busiest window. within: (first bar, end
+    bar) of the song it comes from"""
     act = _active_matrix(proj, group)
+    lo, hi = within if within else (0, len(act))
     best, best_score, best_fx = None, -1.0, set()
-    for b in range(bars, len(act) + 1, 4):               # drops land on phrase boundaries
+    first = lo + bars + (-(lo + bars)) % 4
+    for b in range(first, min(hi, len(act)) + 1, 4):     # drops land on phrase boundaries
         fx = buildup(proj, b)
         if not fx:
             continue
@@ -136,7 +143,7 @@ def drum_window(proj: Project, bars: int, group: set[int]) -> tuple[int, set[int
         if score > best_score:
             best, best_score, best_fx = b - bars, score, fx
     if best is None:
-        return best_window(proj, bars, group), set()
+        return best_window(proj, bars, group, within=within), set()
     return best, best_fx
 
 
@@ -173,18 +180,43 @@ def _first_bar(proj: Project, pred) -> int | None:
     return None
 
 
+def suggest_section(proj: Project, bars: int = 16) -> tuple[int, int]:
+    """(first bar, end bar) of the part of the song with everything playing: the busiest stretch
+    that starts on the hardest drop"""
+    n = int(math.ceil(proj.song_bars))
+    if n <= 0:
+        return 0, 0
+    bars = min(bars, n)
+    s = best_window(proj, bars, drop=True)
+    return s, min(n, s + bars)
+
+
 def make_plan(proj: Project, *, hook: str = "how to make beats like", credits: str = "",
               loop_credit: str = "", preview_bars: int = 8, element_bars: int = 4,
               drum_bars: int = 8, final_bars: int = 12, fps: int = 60, max_instruments: int = 4,
-              max_loops: int = 2, stem_dir: str | None = None, gap: float = 0.4) -> dict:
+              max_loops: int = 2, stem_dir: str | None = None, gap: float = 0.4,
+              section: tuple[int, int] | None = None) -> dict:
+    """section: (first bar, end bar), the part of the song the instruments, loops and drums are shown
+    from (the drop, say); without one, each comes from where it first plays"""
     cls = classify(proj)
     have, missing = available_channels(proj, stem_dir)
-    used: dict[int, int] = {}           # channel -> first tick used
-    for c in proj.clips:
-        if c.muted:
-            continue
+    tpb = proj.ticks_per_bar
+    n_bars = max(1, int(math.ceil(proj.song_bars)))
+    if section is not None:
+        lo = max(0, min(int(section[0]), n_bars - 1))
+        section = (lo, max(lo + 1, min(int(section[1]), n_bars)))
+
+    def inside(c) -> bool:
+        return section is None or (c.pos < section[1] * tpb and c.pos + c.length > section[0] * tpb)
+
+    def first_tick(c) -> int:                   # where the clip starts playing, in the section
+        return c.pos if section is None else max(c.pos, section[0] * tpb)
+
+    used: dict[int, int] = {}           # channel -> first tick used (in the section)
+    for c in sorted((c for c in proj.clips if not c.muted and inside(c)), key=first_tick):
         for ch in proj.clip_channels(c):
-            used.setdefault(ch, c.pos)
+            used.setdefault(ch, first_tick(c))
+    anywhere = {ch for c in proj.clips if not c.muted for ch in proj.clip_channels(c)}
 
     scenes = []
     # 1) hook + preview -------------------------------------------------
@@ -212,7 +244,7 @@ def make_plan(proj: Project, *, hook: str = "how to make beats like", credits: s
     # 2) loops: original (unused long audio) then the flipped one ---------------
     loops_used = [i for i in sorted(used, key=lambda k: used[k]) if cls.get(i) == "loop" and i in have][:max_loops]
     loops_unused = [ch.index for ch in proj.channels.values()
-                    if cls.get(ch.index) == "loop" and ch.index not in used and ch.sample_path and ch.index in have]
+                    if cls.get(ch.index) == "loop" and ch.index not in anywhere and ch.sample_path and ch.index in have]
     if loops_used and loops_unused:
         orig = proj.channels[loops_unused[0]]
         scenes.append({
@@ -234,11 +266,13 @@ def make_plan(proj: Project, *, hook: str = "how to make beats like", credits: s
             "start_bar": first, "bars": element_bars, "audio": [li],
         })
 
-    # 3) melodic instruments: piano roll per pattern --------------------------
+    # 3) melodic instruments: piano roll per pattern (from a chosen section: every instrument in it,
+    # the ones past max_instruments left out of the video until you turn them on) ----------------
     seen_channels: set[int] = set()
     n_inst = 0
-    for c in proj.clips:
-        if c.kind != "pattern" or c.muted or n_inst >= max_instruments:
+    cap = 16 if section else max_instruments
+    for c in sorted((c for c in proj.clips if inside(c)), key=first_tick) if section else proj.clips:
+        if c.kind != "pattern" or c.muted or n_inst >= cap:
             continue
         pat = proj.patterns.get(c.ref)
         if not pat or not pat.notes:
@@ -267,16 +301,18 @@ def make_plan(proj: Project, *, hook: str = "how to make beats like", credits: s
             title = f"{title} {sum(t.startswith(title) for t in titles) + 1}"
         scenes.append({
             "kind": "pianoroll", "title": title, "subtitle": "", "pattern": pat.id,
-            "channels": mel, "start_bar": int(c.pos // proj.ticks_per_bar),
+            "channels": mel, "start_bar": int(first_tick(c) // tpb),
             "bars": element_bars, "audio": mel,
         })
+        if n_inst > max_instruments:
+            scenes[-1]["skip"] = True
 
     # 4) drums (+ atmos) ------------------------------------------------------
     drums = {i for i in used if cls.get(i) == "drums" and i in have}
     fx = {i for i in used if cls.get(i) == "fx" and i in have}
     if drums:
         group = drums | fx
-        dstart, build = drum_window(proj, drum_bars, group)
+        dstart, build = drum_window(proj, drum_bars, group, within=section)
         build = {c for c in build if c in have}
         group |= build
         tracks = sorted({c.track for c in proj.clips if proj.clip_channels(c) & group})
@@ -301,12 +337,15 @@ def make_plan(proj: Project, *, hook: str = "how to make beats like", credits: s
         "seamless": True,
     })
 
-    return {
+    out = {
         "project": proj.path, "fps": fps, "width": 1080, "height": 1920,
         "gap": gap, "fade": 0.3, "fade_in": 0.05,
         "missing_samples": missing,
         "scenes": scenes,
     }
+    if section is not None:
+        out["section"] = list(section)
+    return out
 
 
 def save(plan: dict, path: str) -> None:

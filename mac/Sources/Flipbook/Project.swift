@@ -13,6 +13,8 @@ struct ProjectInfo: Decodable {
     var voices: [VoiceInfo]
     var reactions: [ReactionInfo]?
     var missing_samples: [String]
+    /// where a new plan's instrument, loop and drum scenes are suggested from: [first bar, end bar)
+    var suggested_section: [Double]?
 
     func channel(_ i: Int) -> ChannelInfo? { channels.first { $0.index == i } }
     func pattern(_ i: Int) -> PatternInfo? { patterns.first { $0.id == i } }

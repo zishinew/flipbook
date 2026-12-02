@@ -73,7 +73,7 @@ private struct GuideStep {
                   art: .stems),
         GuideStep(eyebrow: "IN FLIPBOOK \u{00B7} 1 OF 3", short: "Start a project",
                   title: "Start a project from the .flp.",
-                  body: "**New project** (\u{2318}N) and choose the .flp, or drop it on the window. Flipbook plans the scenes for you: the hook and a preview of the beat, the loop, each instrument, the drums, then the whole beat.",
+                  body: "**New project** (\u{2318}N) and choose the .flp, or drop it on the window. Pick the part of the song with everything playing (usually the drop) and Flipbook plans the scenes from it: the hook and a preview of the beat, the loop, each instrument, the drums, then the whole beat.",
                   art: .start),
         GuideStep(eyebrow: "IN FLIPBOOK \u{00B7} 2 OF 3", short: "Write the hook",
                   title: "Write the hook.",

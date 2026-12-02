@@ -41,7 +41,11 @@ the arrangement, or per-channel audio, so it can't build these scenes. This tool
    gets a short tour of the editor; both show once, and *Help ▸ Flipbook Guide* / *Tour the Editor* bring
    them back. It opens on **Projects**: your recent plans as covers (the hook as the preview
    last drew it, else a frame of the rendered video, which plays when you rest the pointer on it). **New
-   project** (⌘N) takes an `.flp` and plans the scenes for you; **Open…** (⌘O) takes a saved plan (`.json`);
+   project** (⌘N) takes an `.flp`, asks **which part of the song** the scenes come from (the whole
+   playlist with a pink window over the bars, suggested on the drop; drag it or its edges, and play it with
+   space to hear just those bars), then plans the scenes: each instrument, loop and the drums from those
+   bars. Four instruments are in the video; the rest of the ones in those bars come too, left out (click
+   their eye to put one in). **Open…** (⌘O) takes a saved plan (`.json`);
    dropping either anywhere on the window or on the icon works too. Search (⌘F, Return opens the first
    match), sort by Recent or Name, arrow keys and Return to open, Delete to take one off the list,
    right-click for Show in Finder / Play the Video. A plan that moved asks you to find it. *File ▸ Open
@@ -108,9 +112,11 @@ Command line:
 python3 -m fltut make ~/prod/wip/flower/flower.flp --credits "@yearofziova + @_sen0wya_" --loop-credit "@_sen0wya_"
 python3 -m fltut info  project.flp          # what was read + planned scenes
 python3 -m fltut plan  project.flp          # write the plan JSON only, edit it, then:
+python3 -m fltut plan  project.flp --section 17-32   # instruments, loops and drums from bars 17-32 (the drop)
 python3 -m fltut render "project tutorial.json"
 python3 -m fltut render plan.json --audio-only --out x.wav   # just the soundtrack
 python3 -m fltut inspect project.flp --json               # what the Mac app offers as choices
+python3 -m fltut song project.flp                         # the whole song as one .wav (the section picker plays it)
 python3 -m fltut voice plan.json --out x.wav              # just the intro voice, through its effects
 python3 -m fltut voice plan.json --spectrum               # its spectrum going into the EQ (JSON)
 ```

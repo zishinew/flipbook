@@ -46,6 +46,8 @@ final class Studio {
     var opening: Opening?
     /// the hook as it was opened, with its word timings (so editing it and going back restores them)
     var openedHook: (text: String, times: JSON?)?
+    /// the new project's section picker, waiting for an answer
+    @ObservationIgnored private var sectionWaiter: CheckedContinuation<(Int, Int)?, Never>?
 
     var hasPlan: Bool { !top.isEmpty || !scenes.isEmpty }
 
@@ -119,6 +121,8 @@ final class Studio {
         var isNew: Bool
         var cover: NSImage?
         var steps: [Step] = []
+        /// a new project, waiting for you to pick the part of the song its scenes come from
+        var picking: ProjectInfo?
 
         struct Step: Identifiable, Equatable {
             let id: Int
@@ -168,18 +172,25 @@ final class Studio {
         do {
             if isNew {
                 step("Reading \(url.lastPathComponent)")
+                let found = try JSONDecoder().decode(ProjectInfo.self, from: Data(try await Backend.run(["inspect", url.path, "--json"]).utf8))
+                finishStep("\(Int(found.tempo.rounded())) BPM · \(Int(found.song_bars.rounded(.up))) bars")
+                try? await Task.sleep(for: .milliseconds(260))
+                // which part of the song the instruments, loops and drums come from (the drop, say)
+                guard let section = await pickSection(found) else {
+                    reset()
+                    withAnimation(.easeOut(duration: 0.25)) { opening = nil }
+                    return
+                }
+                step("Planning from bars \(section.0 + 1)\u{2013}\(section.1)")
                 let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("fltut-new-\(UUID().uuidString).json")
-                _ = try await Backend.run(["plan", url.path, "--out", tmp.path])
+                _ = try await Backend.run(["plan", url.path, "--out", tmp.path, "--section", "\(section.0 + 1)-\(section.1)"])
                 try load(tmp, inspecting: false)
                 planURL = nil                                   // untitled until saved
                 let base = url.deletingPathExtension().lastPathComponent + " tutorial"
                 videoURL = url.deletingLastPathComponent().appendingPathComponent(base + ".mp4")
                 saved = Data()                                  // a new plan counts as unsaved
-                await inspect()
-                finishStep(info.map { "\(Int($0.tempo.rounded())) BPM · \(Int($0.song_bars.rounded(.up))) bars" })
-                try? await Task.sleep(for: .milliseconds(160))
-                step("Planning the scenes")
-                try? await Task.sleep(for: .milliseconds(220))
+                info = found
+                infoError = nil
                 let n = scenes.filter { $0.d.flag("skip") != true }.count
                 finishStep("\(n) scenes · \(clock(estimatedSeconds))")
             } else {
@@ -213,6 +224,24 @@ final class Studio {
         let left = 1.25 - Date().timeIntervalSince(started)
         try? await Task.sleep(for: .milliseconds(Int(max(0.22, left) * 1000)))
         withAnimation(.easeInOut(duration: 0.42)) { opening = nil }
+    }
+
+    /// the loading screen turns into the section picker until you pick the bars (nil: cancelled)
+    @MainActor
+    private func pickSection(_ found: ProjectInfo) async -> (Int, Int)? {
+        await withCheckedContinuation { c in
+            sectionWaiter = c
+            withAnimation(.easeInOut(duration: 0.35)) { opening?.picking = found }
+        }
+    }
+
+    /// the section picker's answer: (first bar, end bar), or nil to go back
+    @MainActor
+    func chooseSection(_ s: (Int, Int)?) {
+        guard let c = sectionWaiter else { return }
+        sectionWaiter = nil
+        withAnimation(.easeInOut(duration: 0.35)) { opening?.picking = nil }
+        c.resume(returning: s)
     }
 
     /// before this project goes away: a running render and unsaved changes get a say

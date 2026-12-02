@@ -6,6 +6,7 @@
   python3 -m fltut render plan.json [--out x.mp4]    render an (edited) plan
   python3 -m fltut info project.flp                  show what was read from the project
   python3 -m fltut inspect project.flp --json        the project as JSON (for the Mac app)
+  python3 -m fltut song project.flp                  the whole song as one .wav, to listen through it
   python3 -m fltut voice plan.json --out x.wav       just the intro voice, with its effects
   python3 -m fltut voice plan.json --spectrum        its spectrum into the EQ (JSON, for the Mac app)
   python3 -m fltut words plan.json                   when each hook word is said, and what was heard (JSON)
@@ -59,7 +60,20 @@ def _plan_args(p: argparse.ArgumentParser):
     p.add_argument("--element-bars", type=int, default=4)
     p.add_argument("--drum-bars", type=int, default=8)
     p.add_argument("--final-bars", type=int, default=12)
+    p.add_argument("--section", help="the bars the instrument, loop and drum scenes come from, as FL numbers them: "
+                                     "'17-32' (the drop, say). Left out, each comes from where it first plays")
     p.add_argument("--out")
+
+
+def parse_section(text: str | None) -> tuple[int, int] | None:
+    """'17-32' (FL's bar numbers, both included) -> (16, 32): first bar from 0, end bar"""
+    if not text:
+        return None
+    a, _, b = text.replace(":", "-").partition("-")
+    first, last = int(a), int(b or a)
+    if last < first:
+        first, last = last, first
+    return max(0, first - 1), max(1, last)
 
 
 def _make_plan(a) -> dict:
@@ -67,7 +81,7 @@ def _make_plan(a) -> dict:
     pl = planmod.make_plan(proj, hook=a.hook, credits=a.credits, loop_credit=a.loop_credit,
                            preview_bars=a.preview_bars, element_bars=a.element_bars,
                            drum_bars=a.drum_bars, final_bars=a.final_bars, fps=a.fps, stem_dir=a.stems,
-                           gap=a.gap)
+                           gap=a.gap, section=parse_section(a.section))
     v = pl["scenes"][0].get("intro_voice") if pl["scenes"] else None
     print(f"intro voice: {os.path.basename(v)}" if v else
           f"no voice line matches {a.hook!r}: add an mp3 named like 'miku {a.hook}.mp3' to fltut/voices")
@@ -170,6 +184,30 @@ def sound_previews(project: str, stems: str | None = None) -> dict[str, str]:
     return res
 
 
+def song_audio(project: str, stems: str | None = None) -> str:
+    """the whole song as one .wav (your master export, else the sounds summed), from its first bar:
+    what the Mac app plays while you pick the part of the song to show. Made once, then kept in the
+    temp folder until the project or its exports change."""
+    import hashlib
+    import tempfile
+
+    from . import audio as A
+    proj = flp.load(project)
+    files = A.find_stem_files(proj, stems)
+    key = hashlib.sha1(repr(sorted((f, os.path.getsize(f), os.path.getmtime(f))
+                                   for f in {proj.path, *files} if os.path.exists(f))).encode()).hexdigest()[:16]
+    out = os.path.join(tempfile.gettempdir(), f"fltut-song-{key}.wav")
+    if not os.path.exists(out):
+        src = A.build_sources(proj, stems, log=lambda *a, **k: None)
+        n = int((proj.ticks_to_sec(proj.song_ticks) + 1.0) * A.SR)
+        x = src.mix[:n]
+        f = min(len(x), int(0.3 * A.SR))
+        x[len(x) - f:] *= __import__("numpy").linspace(1, 0, f, dtype="float32")[:, None]
+        A.write_wav(out + ".part.wav", x)
+        os.replace(out + ".part.wav", out)
+    return out
+
+
 def inspect(project: str, stems: str | None = None) -> dict:
     """Everything the Mac app needs to offer as choices: channels (sounds) with their role and
     whether we can make sound for them, playlist tracks with their clips, patterns, voice lines."""
@@ -207,6 +245,8 @@ def inspect(project: str, stems: str | None = None) -> dict:
         "voices": [{"text": k, "path": v} for k, v in sorted(A.voice_lines().items())],
         "reactions": reactions.library(),
         "missing_samples": missing,
+        # the bars a new plan's instrument, loop and drum scenes are suggested from: [first, end)
+        "suggested_section": list(planmod.suggest_section(proj)),
     }
 
 
@@ -263,6 +303,9 @@ def main(argv=None) -> int:
     j.add_argument("project")
     j.add_argument("--stems")
     j.add_argument("--json", action="store_true")
+    sg = sub.add_parser("song")
+    sg.add_argument("project")
+    sg.add_argument("--stems")
     so = sub.add_parser("sounds")
     so.add_argument("project")
     so.add_argument("--stems")
@@ -281,6 +324,9 @@ def main(argv=None) -> int:
         return 0
     if a.cmd == "inspect":
         print(json.dumps(inspect(a.project, a.stems)))
+        return 0
+    if a.cmd == "song":
+        print(song_audio(a.project, a.stems), flush=True)
         return 0
     if a.cmd == "sounds":
         print(json.dumps(sound_previews(a.project, a.stems)))

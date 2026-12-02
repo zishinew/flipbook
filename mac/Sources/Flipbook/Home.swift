@@ -794,6 +794,18 @@ struct OpeningView: View {
     var body: some View {
         ZStack {
             Color.white
+            if let info = opening.picking {
+                SectionPicker(info: info, name: opening.name)
+                    .transition(.opacity)
+            } else {
+                loading.transition(.opacity)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    private var loading: some View {
+        ZStack {
             VStack(spacing: 0) {
                 cover
                     .frame(width: 198, height: 352)
@@ -810,7 +822,6 @@ struct OpeningView: View {
             .frame(maxWidth: 360)
             .offset(y: -10)
         }
-        .contentShape(Rectangle())
     }
 
     @ViewBuilder private var cover: some View {

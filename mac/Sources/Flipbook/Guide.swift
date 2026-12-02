@@ -78,7 +78,7 @@ private struct GuideStep {
         GuideStep(eyebrow: "IN FLIPBOOK \u{00B7} 2 OF 3", short: "Write the hook",
                   title: "Write the hook.",
                   body: "The video opens on a line spoken over a white screen, like \u{201C}how to make beats like\u{2026}\u{201D}. Click **Intro** in the list and type it: the recording that says it is picked for you. Its tabs have the voice, its effects and the key word\u{2019}s picture.",
-                  note: "Voice lines live in fltut/voices, or choose any audio file with Other file\u{2026}",
+                  note: "Voice lines live in fltut/voices, or choose any audio file with Your own\u{2026}",
                   art: .hook),
         GuideStep(eyebrow: "IN FLIPBOOK \u{00B7} 3 OF 3", short: "Make the video",
                   title: "Check it, then make the video.",

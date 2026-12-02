@@ -51,20 +51,22 @@ struct SettingsEditor: View {
                     Toggle("On", isOn: t.flag("boil", true)).toggleStyle(.square).font(Theme.font(13))
                 }
                 Field(label: "Mascot", help: MascotStore.shared.file == nil
-                      ? "Ziova, the eye, peeks in from an edge every few seconds, blinks and follows what's playing with its pupil. It only goes where nothing is drawn."
-                      : "Your mascot peeks in from an edge every few seconds, bobs and leans, only where nothing is drawn. Only Ziova follows what's playing with its eye.") {
+                      ? "Ziova, the eye, peeks in from an edge now and then and watches what's playing. Only where nothing is drawn."
+                      : "Your mascot peeks in from an edge now and then, only where nothing is drawn.") {
                     VStack(alignment: .leading, spacing: 8) {
                         Toggle("On", isOn: t.flag("peek_eye", true)).toggleStyle(.square).font(Theme.font(13))
-                        if t.wrappedValue.flag("peek_eye") ?? true {
-                            MascotPicker()
-                            ValueSlider(value: t.number("peek_size", 300, dropDefault: true), range: 160...520, step: 10,
-                                        defaultValue: 300, unit: "px")
-                        }
+                        if t.wrappedValue.flag("peek_eye") ?? true { MascotPicker() }
+                    }
+                }
+                if t.wrappedValue.flag("peek_eye") ?? true {
+                    Field(label: "Mascot size") {
+                        ValueSlider(value: t.number("peek_size", 300, dropDefault: true), range: 160...520, step: 10,
+                                    defaultValue: 300, unit: "px")
                     }
                 }
             }
             EditorSection(title: "Sound") {
-                Field(label: "Master chain", help: "Scenes that play only some sounds (the drums, one synth) go through a copy of your master's clipping, fitted from the exported master. Full-mix scenes are your master already.") {
+                Field(label: "Master chain", help: "Scenes that play only some sounds (the drums, one synth) get your master's clipping too, so they sound finished.") {
                     Toggle("Run everything through my master chain", isOn: t.flag("master", true)).toggleStyle(.square).font(Theme.font(13))
                 }
                 Field(label: "Between scenes", help: "Silence between one scene and the next. A scene's own In & out tab can change it.") {
@@ -80,7 +82,7 @@ struct SettingsEditor: View {
                 }
             }
             EditorSection(title: "The video file") {
-                Field(label: "Saves to", help: "Where Make my video saves the MP4. You choose it the first time; change it here, with Video \u{25B8} Make Video As\u{2026} (\u{21E7}\u{2318}R), or by right-clicking Make my video.") {
+                Field(label: "Saves to", help: "Where Make my video saves the MP4.") {
                     PathRow(path: studio.chosenVideoURL?.path, empty: "Asked the first time") { chooseVideo(studio) }
                 }
                 Field(label: "Frame rate") {

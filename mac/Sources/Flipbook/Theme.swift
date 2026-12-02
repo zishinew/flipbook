@@ -74,8 +74,8 @@ struct EditorSection<Content: View>: View {
     }
 }
 
-/// a labelled row. `help` is the row's tooltip (the explanation, out of the way); `note` stays on
-/// screen under the control, for things you need to see now (a warning, what was found)
+/// a labelled row. `help` says what it does, quietly under the control (as the web app has it);
+/// `note` is for things you need to see now (a warning, what was found), in pink
 struct Field<Content: View>: View {
     let label: String
     var help: String? = nil
@@ -88,16 +88,22 @@ struct Field<Content: View>: View {
                 .font(Theme.font(13))
                 .foregroundStyle(Theme.muted)
                 .frame(width: Theme.labelWidth, alignment: .leading)
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 6) {
                 content
                 if let note {
-                    Text(note).font(Theme.font(11)).foregroundStyle(Theme.pinkDeep)
+                    Text(note).font(Theme.font(11.5)).foregroundStyle(Theme.pinkDeep)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+                if let help, !help.isEmpty {
+                    Text(help).font(Theme.font(11.5)).foregroundStyle(Theme.muted)
+                        .lineSpacing(1.5)
+                        .frame(maxWidth: 440, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .transition(.opacity)
                 }
             }
             Spacer(minLength: 0)
         }
-        .help(help ?? "")
     }
 }
 

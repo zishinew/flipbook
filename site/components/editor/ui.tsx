@@ -45,7 +45,7 @@ export function Segments<T extends string | number | boolean>({
   onChange: (v: T) => void;
 }) {
   return (
-    <div className="inline-flex max-w-full flex-wrap gap-1 rounded-[22px] bg-field p-1">
+    <div className="inline-flex w-fit max-w-full flex-wrap gap-1 rounded-[22px] bg-field p-1">
       {options.map(([v, label]) => (
         <button
           key={String(v)}

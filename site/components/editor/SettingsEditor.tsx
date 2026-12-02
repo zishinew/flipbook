@@ -92,7 +92,7 @@ export function SettingsEditor({ top, info, onChange }: { top: Dict; info: Info;
       </Section>
 
       <Section title="Sound">
-        <Field label="Master chain" help="Scenes that play only some sounds go through a copy of your master's clipping, fitted from the exported master.">
+        <Field label="Master chain" help="Scenes that play only some sounds (the drums, one synth) get your master's clipping too, so they sound finished.">
           <div className="flex h-10 items-center">
             <Check checked={flag(top, "master", true)} onChange={(v) => onChange(set(top, "master", v ? undefined : false))}>
               Run everything through my master chain
@@ -154,55 +154,61 @@ function Mascot({ peek, top, onChange }: { peek: boolean; top: Dict; onChange: (
     }
   };
   return (
-    <Field
-      label="Mascot"
-      help={
-        own
-          ? "Your mascot peeks in from an edge every few seconds, bobs and leans, only where nothing is drawn. Only Ziova follows what's playing with its eye."
-          : "Ziova, the eye, peeks in from an edge every few seconds, blinks and follows what's playing with its pupil. It only goes where nothing is drawn."
-      }
-    >
-      <div className="flex h-10 items-center">
-        <Check checked={peek} onChange={(v) => onChange(set(top, "peek_eye", v ? undefined : false))}>
-          On
-        </Check>
-      </div>
-      {peek && own !== undefined && (
-        <div className="flex flex-col gap-3">
-          <Segments
-            value={own ? "own" : "ziova"}
-            options={[
-              ["ziova", "Ziova"],
-              ["own", "Your own"],
-            ]}
-            onChange={(v) => (v === "ziova" ? void choose(null) : !own && input.current?.click())}
-          />
-          {own && (
-            <div className="flex items-center gap-3">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={own.url} alt="" className="size-10 rounded-[10px] bg-field object-contain" />
-              <span className="max-w-[220px] truncate text-[14px] text-ink">{own.name}</span>
-              <button type="button" className={light} onClick={() => input.current?.click()}>
-                Choose…
-              </button>
-            </div>
-          )}
-          {error && <span className="text-[13px] text-pink-deep">{error}</span>}
-          <span className="text-[12px] text-faint">The same in all your projects, in this browser.</span>
-          <input
-            ref={input}
-            type="file"
-            accept="image/png,image/gif,image/webp,image/apng,image/jpeg"
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              e.target.value = "";
-              if (f) void choose(f);
-            }}
-          />
+    <>
+      <Field
+        label="Mascot"
+        help={
+          own
+            ? "Your mascot peeks in from an edge now and then, only where nothing is drawn."
+            : "Ziova, the eye, peeks in from an edge now and then and watches what's playing. Only where nothing is drawn."
+        }
+      >
+        <div className="flex h-10 items-center">
+          <Check checked={peek} onChange={(v) => onChange(set(top, "peek_eye", v ? undefined : false))}>
+            On
+          </Check>
         </div>
+        {peek && own !== undefined && (
+          <div className="flex flex-col gap-3">
+            <Segments
+              value={own ? "own" : "ziova"}
+              options={[
+                ["ziova", "Ziova"],
+                ["own", "Your own"],
+              ]}
+              onChange={(v) => (v === "ziova" ? void choose(null) : !own && input.current?.click())}
+            />
+            {own && (
+              <div className="flex items-center gap-3">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={own.url} alt="" className="size-10 rounded-[10px] bg-field object-contain" />
+                <span className="max-w-[220px] truncate text-[14px] text-ink">{own.name}</span>
+                <button type="button" className={light} onClick={() => input.current?.click()}>
+                  Choose…
+                </button>
+              </div>
+            )}
+            {error && <span className="text-[13px] text-pink-deep">{error}</span>}
+            <span className="text-[12px] text-faint">The same in all your projects, in this browser.</span>
+            <input
+              ref={input}
+              type="file"
+              accept="image/png,image/gif,image/webp,image/apng,image/jpeg"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (f) void choose(f);
+              }}
+            />
+          </div>
+        )}
+      </Field>
+      {peek && (
+        <Field label="Mascot size">
+          <Slider value={num(top, "peek_size", 300)} min={160} max={520} step={10} def={300} unit="px" onChange={(v) => onChange(set(top, "peek_size", v))} />
+        </Field>
       )}
-      {peek && <Slider value={num(top, "peek_size", 300)} min={160} max={520} step={10} def={300} unit="px" onChange={(v) => onChange(set(top, "peek_size", v))} />}
-    </Field>
+    </>
   );
 }

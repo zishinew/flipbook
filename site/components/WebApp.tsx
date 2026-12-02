@@ -77,10 +77,6 @@ export function WebApp() {
     h.redo = [];
     counted();
   }
-  function forget() {
-    hist.current = { undo: [], redo: [], at: 0 };
-    counted();
-  }
   function changeDraft(draft: Draft) {
     if (draft !== draftNow.current) remember(true);
     edit((e) => ({ ...e, draft }));
@@ -189,7 +185,8 @@ export function WebApp() {
     }
     const s = new Session(project);
     session.current = s;
-    forget();
+    hist.current = { undo: [], redo: [], at: 0 };   // a new project: nothing to undo
+    setSteps({ undo: 0, redo: 0 });
     setState({ kind: "opening", project, progress: { stage: "loading" } });
     try {
       const { info, plan } = await s.open((progress) => setState({ kind: "opening", project, progress }));
@@ -306,7 +303,8 @@ export function WebApp() {
     void open(await fromDrop(e.dataTransfer));
   }
 
-  const wide = state.kind === "editing";
+  // a project open (being edited, made or done): the page is the app, no hero above it
+  const wide = state.kind === "editing" || state.kind === "rendering" || state.kind === "done";
   const step = state.kind === "idle" || state.kind === "error" || state.kind === "opening" ? 1 : state.kind === "editing" ? 2 : 3;
   // with a project open the editor is the page: it fills the window under the bar, each column
   // scrolling on its own, so the preview and Make my video never scroll away
@@ -470,7 +468,7 @@ function Done({ state, onEdit, onAgain }: { state: Extract<State, { kind: "done"
         src={`${state.url}#t=1.5`}
         controls
         playsInline
-        className="aspect-[9/16] h-[min(64vh,600px)] rounded-[18px] bg-black object-contain"
+        className="aspect-[9/16] h-[min(72vh,640px)] rounded-[18px] bg-black object-contain"
       />
       <div className="flex flex-col items-center text-center sm:items-start sm:text-left">
         <Title>Your video is ready</Title>

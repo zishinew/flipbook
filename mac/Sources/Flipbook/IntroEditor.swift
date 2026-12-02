@@ -175,10 +175,10 @@ struct VoiceSection: View {
         let path = s.str("intro_voice") ?? ""
         let voices = studio.info?.voices ?? []
         EditorSection(title: "Line") {
-            Field(label: "Voice line", help: "Drop new lines into fltut/voices, named like \u{201C}miku how to make beats like.mp3\u{201D}.") {
+            Field(label: "Voice line") {
                 HStack(spacing: 10) {
                     FlatPicker(selection: Binding(get: { path }, set: { d.wrappedValue["intro_voice"] = .string($0) }), options: (path.isEmpty ? [("", "Found from the hook")] : []) + voices.map { ($0.path, voiceLabel($0)) } + (!path.isEmpty && !voices.contains(where: { $0.path == path }) ? [(path, (path as NSString).lastPathComponent)] : []), width: 340)
-                    Button("Other file…") { chooseVoice() }.buttonStyle(FlatButtonStyle())
+                    Button("Your own…") { chooseVoice() }.buttonStyle(FlatButtonStyle())
                     PlayVoiceButton(d: d)
                 }
                 if !path.isEmpty, !FileManager.default.fileExists(atPath: path) {

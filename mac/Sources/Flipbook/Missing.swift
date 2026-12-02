@@ -75,8 +75,11 @@ struct MissingNote: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(Theme.pinkDeep)
-            Text(text).font(Theme.font(12)).foregroundStyle(Theme.pinkDeep).fixedSize(horizontal: false, vertical: true)
-            Button(fix, action: action).buttonStyle(.text).font(Theme.font(12, .semibold))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(text).font(Theme.font(12)).foregroundStyle(Theme.pinkDeep).fixedSize(horizontal: false, vertical: true)
+                Button(fix, action: action).buttonStyle(.text).font(Theme.font(12, .semibold))
+            }
+            .frame(maxWidth: 440, alignment: .leading)
         }
     }
 }

@@ -345,8 +345,20 @@ function VoicePlay() {
   const b = usePlayButton("voice", files.voice);
   return (
     <>
-      <button type="button" className={textButton} disabled={b.making} onClick={b.toggle}>
-        {b.making ? "Making…" : b.playing ? "Stop" : "Play"}
+      <button
+        type="button"
+        className="inline-flex h-10 items-center gap-2 rounded-full bg-field pr-4 pl-3.5 text-[14px] font-medium text-ink hover:bg-black/[0.08] disabled:opacity-70"
+        disabled={b.making}
+        onClick={b.toggle}
+      >
+        {b.making ? (
+          <span className="size-3 animate-spin rounded-full border-[1.5px] border-ink/25 border-t-ink" />
+        ) : b.playing ? (
+          <svg viewBox="0 0 12 12" className="size-3" fill="currentColor"><rect x="2" y="2" width="8" height="8" rx="1" /></svg>
+        ) : (
+          <svg viewBox="0 0 12 12" className="size-3" fill="currentColor"><path d="M3 1.8v8.4a.6.6 0 0 0 .9.5l7-4.2a.6.6 0 0 0 0-1L3.9 1.3a.6.6 0 0 0-.9.5z" /></svg>
+        )}
+        {b.playing ? "Stop" : "Play"}
       </button>
       {b.error && <span className="text-[13px] text-pink-deep">{b.error}</span>}
     </>

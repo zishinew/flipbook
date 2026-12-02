@@ -984,7 +984,9 @@ class WaveStrip(El):
             px = int(frac * BW)
             K = v.unplayed.copy()
             K[:, :px] = v.played[:, :px]
-            K[:, px:px + 3] = v.cursor
+            w = min(3, BW - px)                   # the playhead runs off the right edge at the end
+            if w > 0:
+                K[:, px:px + w] = v.cursor[:, :w]
         else:
             c = int(frac * v.zoom.shape[1])
             sx = c - BW // 2

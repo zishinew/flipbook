@@ -33,7 +33,7 @@ export function Hero() {
         </FadeUp>
         <FadeUp delay={0.18}>
           <p className="mx-auto mt-6 max-w-[600px] text-[18px] text-balance leading-[1.45] text-muted sm:text-[20px]">
-            Drop in your FL Studio project and Flipbook makes the &ldquo;how I made this beat&rdquo; video for you.
+            Open your FL Studio project and get a finished video, ready to post. No editing.
           </p>
         </FadeUp>
         <FadeUp delay={0.28} className="mt-9 flex flex-wrap items-center justify-center gap-3">

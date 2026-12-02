@@ -1,302 +1,360 @@
 "use client";
 
-import { AnimatePresence, motion, useInView, useMotionValueEvent, useScroll, useSpring } from "motion/react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { IPhone } from "./IPhone";
-import { Mark } from "./Mark";
-import { SectionPicker } from "./SectionPicker";
+import { motion, useReducedMotion, useScroll, useSpring, useTransform } from "motion/react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { MacBook } from "./MacBook";
+import { Reveal } from "./Reveal";
 
-const EASE = [0.22, 1, 0.36, 1] as const;
+/** Where the pointer is at a moment of the recording, in % of the app window. `down` holds from
+ *  that key to the next one. */
+type Key = { t: number; x: number; y: number; down?: boolean };
 
-const STEPS = [
+/** The three steps, each a screen recording of the app doing it (glacier.flp, start to finish).
+ *  The recordings have no pointer, so it's drawn over them on the same timeline. */
+const CLIPS: {
+  title: string;
+  body: string;
+  src: string;
+  poster: string;
+  track: Key[];
+  /** the seconds the .flp is being dragged in */
+  carry?: [number, number];
+}[] = [
   {
     title: "Open the .flp",
     body: "Drag your project onto the window.",
+    src: "/media/how/open.mp4",
+    poster: "/media/how/open.jpg",
+    track: [
+      { t: 0, x: 80, y: 78 },
+      { t: 0.4, x: 80, y: 78, down: true },
+      { t: 1.85, x: 26.4, y: 33, down: true },
+      { t: 2.0, x: 26.4, y: 33 },
+      { t: 3.4, x: 31, y: 44 },
+    ],
+    carry: [0.4, 2.0],
   },
   {
     title: "Pick the drop",
-    body: "Choose the bars to show. Play them to check.",
+    body: "Slide the window over the bars you want to show.",
+    src: "/media/how/pick.mp4",
+    poster: "/media/how/pick.jpg",
+    track: [
+      { t: 0, x: 58, y: 70 },
+      { t: 1.0, x: 84.5, y: 52 },
+      { t: 1.52, x: 84.5, y: 52, down: true },
+      { t: 1.64, x: 84.5, y: 52, down: true },
+      { t: 2.06, x: 48.4, y: 52, down: true },
+      { t: 2.16, x: 48.4, y: 52 },
+      { t: 2.95, x: 48.4, y: 52, down: true },
+      { t: 3.07, x: 48.4, y: 52, down: true },
+      { t: 3.4, x: 84.5, y: 52, down: true },
+      { t: 3.5, x: 84.5, y: 52 },
+      { t: 4.4, x: 92.5, y: 94.7 },
+      { t: 4.5, x: 92.5, y: 94.7, down: true },
+      { t: 4.6, x: 92.5, y: 94.7 },
+      { t: 7.9, x: 92.5, y: 94.7 },
+      { t: 9.1, x: 62, y: 62 },
+    ],
   },
   {
     title: "Hit render",
-    body: "That's it. Tweak a scene if you want to.",
+    body: "Change any scene if you want to. Then render.",
+    src: "/media/how/render.mp4",
+    poster: "/media/how/render.jpg",
+    track: [
+      { t: 0, x: 40, y: 60 },
+      { t: 1.6, x: 9.3, y: 23.3 },
+      { t: 2.12, x: 9.3, y: 23.3, down: true },
+      { t: 2.24, x: 9.3, y: 23.3 },
+      { t: 5.1, x: 9.3, y: 23.3 },
+      { t: 5.7, x: 9.3, y: 35.1 },
+      { t: 5.82, x: 9.3, y: 35.1, down: true },
+      { t: 5.94, x: 9.3, y: 35.1 },
+      { t: 8.0, x: 9.3, y: 35.1 },
+      { t: 9.45, x: 95.3, y: 2.1 },
+      { t: 9.62, x: 95.3, y: 2.1, down: true },
+      { t: 9.74, x: 95.3, y: 2.1 },
+      { t: 10.8, x: 78, y: 44 },
+      { t: 13.7, x: 78, y: 44 },
+      { t: 14.6, x: 64.6, y: 97.2 },
+    ],
   },
 ];
 
-/** How it works, as you scroll: the steps on the left, and on the right the step itself, happening. */
+const ease = (u: number) => (u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2);
+
+function pointer(track: Key[], t: number) {
+  let press = -1;
+  for (let i = 0; i < track.length; i++) {
+    const k = track[i];
+    if (k.t > t) break;
+    if (k.down && !track[i - 1]?.down) press = k.t;
+  }
+  for (let i = 0; i < track.length - 1; i++) {
+    const a = track[i];
+    const b = track[i + 1];
+    if (t < b.t) {
+      const u = t <= a.t ? 0 : ease((t - a.t) / (b.t - a.t));
+      return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, down: t >= a.t && !!a.down, press };
+    }
+  }
+  const z = track[track.length - 1];
+  return { x: z.x, y: z.y, down: !!z.down, press };
+}
+
+/** How it works: the real app on a MacBook, doing the three steps one after another. The lid opens
+ *  as it scrolls up; click a step to watch it again. */
 export function Story() {
-  const root = useRef<HTMLDivElement>(null);
+  const still = useReducedMotion();
+  const box = useRef<HTMLDivElement>(null);
+  const videos = useRef<(HTMLVideoElement | null)[]>([]);
+  const bars = useRef<(HTMLSpanElement | null)[]>([]);
+  const cursor = useRef<HTMLDivElement>(null);
+  const ring = useRef<HTMLSpanElement>(null);
+  const file = useRef<HTMLDivElement>(null);
   const [step, setStep] = useState(0);
-  const { scrollYProgress } = useScroll({ target: root, offset: ["start start", "end end"] });
-  const bar = useSpring(scrollYProgress, { stiffness: 200, damping: 40 });
-  useMotionValueEvent(scrollYProgress, "change", (v) => setStep(Math.min(2, Math.max(0, Math.floor(v * 3 * 0.999)))));
+  const [seen, setSeen] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const stepRef = useRef(0);
+  const seenRef = useRef(false);
+  const pausedRef = useRef(false);
+
+  // the lid comes up and the screen wakes
+  const { scrollYProgress } = useScroll({ target: box, offset: ["start 0.98", "start 0.3"] });
+  const p = useSpring(scrollYProgress, { stiffness: 120, damping: 26, mass: 0.6 });
+  const lidX = useTransform(p, [0, 1], still ? [0, 0] : [-84, 0]);
+  const dark = useTransform(p, [0.55, 0.92], still ? [0, 0] : [1, 0]);
+
+  const play = useCallback((i: number) => {
+    videos.current.forEach((v, j) => {
+      if (!v) return;
+      if (j !== i) {
+        v.pause();
+        return;
+      }
+      if (seenRef.current && !pausedRef.current && !(still && !v.dataset.asked)) v.play().catch(() => {});
+    });
+  }, [still]);
+
+  const go = (i: number, asked = true) => {
+    const v = videos.current[i];
+    if (v) {
+      v.currentTime = 0;
+      if (asked) v.dataset.asked = "1";
+    }
+    stepRef.current = i;
+    pausedRef.current = false;
+    setPaused(false);
+    setStep(i);
+    bars.current.forEach((b, j) => b && (b.style.transform = `scaleX(${j < i ? 1 : 0})`));
+    play(i);
+  };
+
+  // play while it's on screen
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const io = new IntersectionObserver(
+      ([e]) => {
+        seenRef.current = e.isIntersecting;
+        if (e.isIntersecting) {
+          setSeen(true);
+          play(stepRef.current);
+        } else videos.current.forEach((v) => v?.pause());
+      },
+      { threshold: 0.55 },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [play]);
+
+  // the pointer, the dragged file and the step's progress follow the recording
+  useEffect(() => {
+    if (!seen) return;
+    let raf = 0;
+    const tick = () => {
+      const i = stepRef.current;
+      const v = videos.current[i];
+      const c = CLIPS[i];
+      if (v && cursor.current && ring.current && file.current) {
+        const t = v.currentTime;
+        const at = pointer(c.track, t);
+        cursor.current.style.left = `${at.x}%`;
+        cursor.current.style.top = `${at.y}%`;
+        cursor.current.style.transform = `scale(${at.down ? 0.88 : 1})`;
+        const since = at.press < 0 ? 9 : t - at.press;
+        ring.current.style.opacity = since < 0.45 ? String(0.55 * (1 - since / 0.45)) : "0";
+        ring.current.style.transform = `translate(-50%, -50%) scale(${0.4 + Math.min(1, since / 0.45) * 1.1})`;
+        let f = 0;
+        if (c.carry) {
+          const [a, b] = c.carry;
+          f = Math.min(1, Math.max(0, (t - a) / 0.15)) * Math.min(1, Math.max(0, (b - t) / 0.15));
+        }
+        file.current.style.opacity = String(f * 0.92);
+        file.current.style.left = `${at.x}%`;
+        file.current.style.top = `${at.y}%`;
+        file.current.style.transform = `translate(-50%, -62%) scale(${0.55 + 0.45 * f})`;
+        const bar = bars.current[i];
+        if (bar && v.duration) bar.style.transform = `scaleX(${Math.min(1, t / v.duration)})`;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [seen]);
+
+  const toggle = () => {
+    const v = videos.current[stepRef.current];
+    if (!v) return;
+    v.dataset.asked = "1";
+    if (v.paused) {
+      pausedRef.current = false;
+      setPaused(false);
+      v.play().catch(() => {});
+    } else {
+      pausedRef.current = true;
+      setPaused(true);
+      v.pause();
+    }
+  };
 
   return (
-    <section id="how" className="relative bg-rail">
-      {/* desktop: pinned while the three steps play */}
-      <div ref={root} className="relative hidden h-[330vh] lg:block">
-        <div className="sticky top-0 flex h-screen items-center overflow-hidden">
-          <div className="mx-auto grid w-full max-w-[1240px] grid-cols-[400px_1fr] items-center gap-16 px-8">
-            <div>
-              <div className="text-[13px] font-medium text-muted">How it works</div>
-              <div className="relative mt-10 pl-8">
-                <div className="absolute top-1 bottom-1 left-0 w-px bg-hair" />
-                <motion.div style={{ scaleY: bar }} className="absolute top-1 bottom-1 left-0 w-px origin-top bg-pink" />
-                {STEPS.map((s, i) => (
-                  <div key={s.title} className="relative py-5">
-                    <motion.div
-                      animate={{ scale: i === step ? 1 : 0.6, opacity: i <= step ? 1 : 0.4 }}
-                      className={`absolute top-[30px] -left-[36px] size-[9px] ${i <= step ? "bg-pink" : "bg-[#d0d0d0]"}`}
-                    />
-                    <motion.h3
-                      animate={{ color: i === step ? "#171717" : "#bdbdbd" }}
-                      transition={{ duration: 0.4 }}
-                      className="text-[40px] leading-[1.05] font-semibold tracking-[-0.04em]"
-                    >
-                      {s.title}
-                    </motion.h3>
-                    <AnimatePresence initial={false}>
-                      {i === step && (
-                        <motion.p
-                          initial={{ height: 0, opacity: 0 }}
-                          animate={{ height: "auto", opacity: 1 }}
-                          exit={{ height: 0, opacity: 0 }}
-                          transition={{ duration: 0.45, ease: EASE }}
-                          className="overflow-hidden"
-                        >
-                          <span className="block pt-3 text-[16px] leading-[1.55] text-muted">{s.body}</span>
-                        </motion.p>
-                      )}
-                    </AnimatePresence>
-                  </div>
-                ))}
-              </div>
-            </div>
-            <div className="relative h-[560px]">
-              <AnimatePresence mode="wait">
-                <motion.div
-                  key={step}
-                  initial={{ opacity: 0, y: 30, scale: 0.98 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -20, scale: 0.99 }}
-                  transition={{ duration: 0.5, ease: EASE }}
-                  className="absolute inset-0 flex items-center"
-                >
-                  <StepArt step={step} />
-                </motion.div>
-              </AnimatePresence>
-            </div>
-          </div>
-        </div>
-      </div>
+    <section id="how" className="border-t border-hair px-5 py-28 sm:px-8 sm:py-36">
+      <div className="mx-auto max-w-[1240px]">
+        <Reveal>
+          <h2 className="text-[40px] leading-[1.02] font-semibold tracking-[-0.045em] text-ink sm:text-[60px]">How it works</h2>
+        </Reveal>
 
-      {/* phones and tablets: one after another */}
-      <div className="px-5 py-24 sm:px-8 lg:hidden">
-        <div className="text-[13px] font-medium text-muted">How it works</div>
-        {STEPS.map((s, i) => (
-          <MobileStep key={s.title} n={i}>
-            <h3 className="text-[34px] leading-[1.05] font-semibold tracking-[-0.04em] text-ink">
-              <span className="mr-3 text-pink tabular-nums">0{i + 1}</span>
-              {s.title}
-            </h3>
-            <p className="mt-3 text-[16px] leading-[1.55] text-muted">{s.body}</p>
-          </MobileStep>
-        ))}
+        <div ref={box} className="mx-auto mt-16 max-w-[1060px] sm:mt-20">
+          <MacBook lid={{ rotateX: lidX }} glow={{ opacity: dark }}>
+            <button
+              onClick={toggle}
+              className="absolute inset-0 block cursor-pointer overflow-hidden rounded-[0.6cqw] bg-white shadow-[0_0_0_0.06cqw_rgba(0,0,0,0.16)]"
+              aria-label={paused ? "Play the recording" : "Pause the recording"}
+            >
+              {CLIPS.map((c, i) => (
+                <video
+                  key={c.src}
+                  ref={(el) => {
+                    videos.current[i] = el;
+                  }}
+                  src={c.src}
+                  poster={c.poster}
+                  muted
+                  playsInline
+                  preload="auto"
+                  onEnded={() => {
+                    if (stepRef.current === i) go((i + 1) % CLIPS.length, false);
+                  }}
+                  className="absolute inset-0 size-full object-cover"
+                  style={{ opacity: i === step ? 1 : 0 }}
+                  aria-label={`${c.title}, recorded in Flipbook`}
+                />
+              ))}
+
+              {/* the window's controls, lit: the recording was made with it in the background */}
+              {["#ff5f57", "#febc2e", "#28c840"].map((col, i) => (
+                <span
+                  key={col}
+                  className="absolute block rounded-full"
+                  style={{
+                    left: `${[1.127, 2.746, 4.366][i]}%`,
+                    top: "1.875%",
+                    width: "0.775cqw",
+                    height: "0.775cqw",
+                    transform: "translate(-50%, -50%)",
+                    background: col,
+                    boxShadow: "inset 0 0 0 0.04cqw rgba(0,0,0,0.12)",
+                  }}
+                />
+              ))}
+
+              {/* the .flp, while it's dragged in */}
+              <div ref={file} className="pointer-events-none absolute flex flex-col items-center" style={{ opacity: 0, width: "7cqw" }}>
+                <FileIcon />
+                <span className="mt-[0.3cqw] rounded-[0.3cqw] bg-[#2f6fe4] px-[0.45cqw] py-[0.08cqw] text-[0.9cqw] font-medium text-white">
+                  glacier.flp
+                </span>
+              </div>
+
+              {/* the pointer */}
+              <div ref={cursor} className="pointer-events-none absolute" style={{ left: "60%", top: "70%", transformOrigin: "0 0" }}>
+                <span ref={ring} className="absolute top-0 left-0 block size-[3cqw] rounded-full bg-black/40" style={{ opacity: 0 }} />
+                <svg viewBox="0 0 16 22" className="relative block h-[1.75cqw] -translate-x-[8%] -translate-y-[4%]" aria-hidden>
+                  <path
+                    d="M1.5 1.2v16.4l4.1-3.9 2.7 6.2 2.9-1.2-2.6-6.1h5.7z"
+                    fill="#0d0d0d"
+                    stroke="#fff"
+                    strokeWidth="1.3"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </div>
+            </button>
+          </MacBook>
+
+          {/* the steps: the one playing fills its line */}
+          <div className="mt-14 grid grid-cols-3 gap-4 sm:mt-16 sm:gap-10">
+            {CLIPS.map((c, i) => (
+              <button key={c.title} onClick={() => go(i)} className="group relative flex cursor-pointer flex-col items-start pt-5 text-left">
+                <span className="absolute inset-x-0 top-0 h-px bg-hair" />
+                <span
+                  ref={(el) => {
+                    bars.current[i] = el;
+                  }}
+                  className="absolute inset-x-0 -top-px block h-[2px] origin-left bg-pink"
+                  style={{ transform: "scaleX(0)" }}
+                />
+                <span className="block text-[13px] font-medium text-pink tabular-nums">0{i + 1}</span>
+                <span
+                  className={`mt-2 block text-[17px] leading-[1.1] font-semibold tracking-[-0.03em] transition-colors duration-300 sm:text-[26px] ${
+                    i === step ? "text-ink" : "text-faint group-hover:text-muted"
+                  }`}
+                >
+                  {c.title}
+                </span>
+                <span
+                  className={`mt-2.5 hidden text-[15px] leading-[1.5] transition-colors duration-300 sm:block ${
+                    i === step ? "text-muted" : "text-faint"
+                  }`}
+                >
+                  {c.body}
+                </span>
+              </button>
+            ))}
+          </div>
+          <motion.p
+            key={step}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="mt-4 text-[15px] leading-[1.5] text-muted sm:hidden"
+          >
+            {CLIPS[step].body}
+          </motion.p>
+        </div>
       </div>
     </section>
   );
 }
 
-function MobileStep({ n, children }: { n: number; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const seen = useInView(ref, { once: true, margin: "0px 0px -25% 0px" });
+/** a project file's icon, as Finder draws it while you drag it */
+function FileIcon() {
   return (
-    <div ref={ref} className="mt-14">
-      {children}
-      <div className="mt-8">{seen && <StepArt step={n} />}</div>
-    </div>
-  );
-}
-
-function StepArt({ step }: { step: number }) {
-  if (step === 0) return <OpenArt />;
-  if (step === 1)
-    return (
-      <div className="w-full">
-        <SectionPicker autoplay />
-      </div>
-    );
-  return <RenderArt />;
-}
-
-/* ---------- 01: the project drops in, and what's read from it ticks off ---------- */
-
-const READ = ["Tempo", "Sounds", "Notes", "Arrangement", "Mixer"];
-
-function OpenArt() {
-  const [landed, setLanded] = useState(false);
-  const [ticks, setTicks] = useState(0);
-  useEffect(() => {
-    if (!landed) return;
-    const id = window.setInterval(() => setTicks((t) => (t >= READ.length ? t : t + 1)), 170);
-    return () => window.clearInterval(id);
-  }, [landed]);
-
-  return (
-    <div className="grid w-full gap-6 sm:grid-cols-[1.1fr_1fr]">
-      <div
-        className={`relative grid h-[300px] place-items-center border transition-colors duration-500 sm:h-[420px] ${
-          landed ? "border-pink bg-pink-wash" : "border-hair bg-white"
-        }`}
-      >
-        <div className="text-center">
-          <motion.div animate={{ opacity: landed ? 0 : 1 }} className="text-[14px] text-muted">
-            Drop an .flp anywhere
-          </motion.div>
-        </div>
-        <motion.div
-          initial={{ x: 160, y: -220, rotate: 14, opacity: 0 }}
-          animate={{ x: 0, y: 0, rotate: -3, opacity: 1 }}
-          transition={{ type: "spring", stiffness: 120, damping: 13, delay: 0.25 }}
-          onAnimationComplete={() => setLanded(true)}
-          className="absolute"
-        >
-          <FileTile />
-        </motion.div>
-      </div>
-      <div className="flex flex-col justify-center">
-        <div className="text-[12px] font-medium text-muted">Reading glacier.flp</div>
-        <ul className="mt-4">
-          {READ.map((r, i) => (
-            <li key={r} className="flex items-center gap-3 border-b border-hair py-[11px] text-[15px]">
-              <span className={`grid size-4 place-items-center transition-colors duration-300 ${i < ticks ? "bg-pink" : "bg-[#e4e4e4]"}`}>
-                <motion.svg viewBox="0 0 12 12" className="size-3" initial={false}>
-                  <motion.path
-                    d="M2.5 6.2 5 8.6l4.6-5"
-                    fill="none"
-                    stroke="#fff"
-                    strokeWidth="1.8"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    initial={{ pathLength: 0 }}
-                    animate={{ pathLength: i < ticks ? 1 : 0 }}
-                    transition={{ duration: 0.25 }}
-                  />
-                </motion.svg>
-              </span>
-              <span className={`transition-colors duration-300 ${i < ticks ? "text-ink" : "text-faint"}`}>{r}</span>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </div>
-  );
-}
-
-function FileTile() {
-  return (
-    <div className="w-[132px] select-none">
-      <div className="relative mx-auto h-[150px] w-[118px] bg-white shadow-[0_18px_40px_-16px_rgba(0,0,0,0.35),0_0_0_1px_rgba(0,0,0,0.08)] [clip-path:polygon(0_0,76%_0,100%_18%,100%_100%,0_100%)]">
-        <div className="absolute top-0 right-0 h-[27px] w-[28px] bg-[#e9e9e9]" />
-        <div className="absolute inset-x-0 bottom-5 text-center text-[22px] font-semibold tracking-[-0.03em] text-ink">FLP</div>
-        <div className="absolute top-8 left-1/2 -translate-x-1/2">
-          <svg viewBox="0 0 40 24" className="w-12" aria-hidden>
-            {[0, 1, 2, 3, 4].map((r) =>
-              [0, 1, 2, 3].map((c) =>
-                (r + c * 2) % 3 !== 0 ? <rect key={`${r}${c}`} x={c * 10 + 0.5} y={r * 4.8} width="9" height="3.6" fill="#d0d0d0" /> : null,
-              ),
-            )}
-          </svg>
-        </div>
-      </div>
-      <div className="mt-2 text-center text-[13px] text-ink">glacier.flp</div>
-    </div>
-  );
-}
-
-/* ---------- 03: the parts render eight at a time, then the video flips through ---------- */
-
-const PARTS = 48; // a 1:36 video in 2-second parts
-const WORKERS = 8;
-const ORDER = Array.from({ length: PARTS }, (_, i) => ({ i, jitter: ((i * 7919) % 13) / 13 }));
-
-function RenderArt() {
-  const [done, setDone] = useState(false);
-  const [pct, setPct] = useState(0);
-  const total = (PARTS / WORKERS) * 0.32 + 0.4;
-  useEffect(() => {
-    const t0 = performance.now();
-    let raf = 0;
-    const tick = (t: number) => {
-      const s = (t - t0) / 1000;
-      setPct(Math.min(1, s / total));
-      if (s < total) raf = requestAnimationFrame(tick);
-      else setDone(true);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [total]);
-
-  return (
-    <div className="grid w-full items-center gap-10 sm:grid-cols-[1fr_auto]">
-      <div>
-        <div className="flex items-baseline justify-between text-[13px]">
-          <span className="font-medium text-ink">{done ? "Rendered" : "Rendering"} glacier.mp4</span>
-          <span className="tabular-nums text-muted">{Math.round(pct * 100)}%</span>
-        </div>
-        <div className="mt-3 h-[3px] bg-[#e4e4e4]">
-          <div className="h-full bg-pink" style={{ width: `${pct * 100}%` }} />
-        </div>
-        <div className="mt-6 grid grid-cols-12 gap-[5px]">
-          {ORDER.map(({ i, jitter }) => {
-            const start = Math.floor(i / WORKERS) * 0.32 + jitter * 0.12;
-            return (
-              <span key={i} className="relative aspect-square bg-[#e4e4e4]">
-                <span
-                  className="absolute inset-0 origin-bottom bg-pink"
-                  style={{ animation: `part-fill 0.34s ${start}s cubic-bezier(.2,.8,.2,1) both` }}
-                />
-              </span>
-            );
-          })}
-        </div>
-      </div>
-      <motion.div
-        initial={{ opacity: 0, y: 40, rotate: 4 }}
-        animate={done ? { opacity: 1, y: 0, rotate: 0 } : undefined}
-        transition={{ type: "spring", stiffness: 110, damping: 16 }}
-        className="mx-auto w-[200px] sm:w-[220px]"
-      >
-        <IPhone>
-          <FlipFrames />
-        </IPhone>
-      </motion.div>
-    </div>
-  );
-}
-
-/** the video's scenes flicking past, like a flipbook */
-function FlipFrames() {
-  const [k, setK] = useState(0);
-  useEffect(() => {
-    const id = window.setInterval(() => setK((x) => (x + 1) % 8), 420);
-    return () => window.clearInterval(id);
-  }, []);
-  return (
-    <div className="absolute top-1/2 left-0 aspect-[9/16] w-full -translate-y-1/2">
-      {Array.from({ length: 8 }, (_, i) => (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          key={i}
-          src={`/media/frames/${i}.jpg`}
-          alt=""
-          className="absolute inset-0 size-full object-cover"
-          style={{ opacity: i === k ? 1 : 0 }}
-        />
-      ))}
-      <span className="absolute right-[5cqw] bottom-[-7cqw] flex items-center gap-[1.5cqw] text-[3.2cqw] font-medium text-ink">
-        <Mark size={11} /> glacier.mp4
-      </span>
-    </div>
+    <svg viewBox="0 0 48 60" className="block w-[4.2cqw] drop-shadow-[0_0.3cqw_0.6cqw_rgba(0,0,0,0.25)]" aria-hidden>
+      <path d="M4 2h28l12 12v42a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" fill="#fff" stroke="#cfcfcf" strokeWidth="1" />
+      <path d="M32 2v10a2 2 0 0 0 2 2h10" fill="#ececec" stroke="#cfcfcf" strokeWidth="1" />
+      <g fill="#d2d2d2">
+        <rect x="10" y="20" width="9" height="3" />
+        <rect x="21" y="20" width="9" height="3" />
+        <rect x="10" y="25" width="5" height="3" />
+        <rect x="17" y="25" width="13" height="3" />
+        <rect x="10" y="30" width="14" height="3" />
+        <rect x="26" y="30" width="6" height="3" />
+      </g>
+      <text x="24" y="50" textAnchor="middle" fontSize="10" fontWeight="700" fill="#171717" fontFamily="inherit">
+        FLP
+      </text>
+    </svg>
   );
 }

@@ -89,15 +89,6 @@ body {
   animation-delay: var(--delay, 0ms);
 }
 
-@keyframes part-fill {
-  from {
-    transform: scaleY(0);
-  }
-  to {
-    transform: scaleY(1);
-  }
-}
-
 /* if scripts never run, the opening still gets out of the way */
 @keyframes intro-out {
   to {
@@ -219,6 +210,117 @@ body {
 }
 .iphone-dark .iphone-home {
   background: rgba(255, 255, 255, 0.88);
+}
+
+/* A silver MacBook Pro, front on. Sizes are in cqw, the width of the base. */
+.macbook {
+  container-type: inline-size;
+  position: relative;
+}
+.macbook::after {
+  content: "";
+  position: absolute;
+  left: 3%;
+  right: 3%;
+  bottom: -1.6cqw;
+  height: 2.6cqw;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(20, 16, 18, 0.32), rgba(20, 16, 18, 0));
+  z-index: -1;
+}
+.macbook-hinge-wrap {
+  perspective: 240cqw;
+  perspective-origin: 50% 140%;
+}
+.macbook-lid {
+  position: relative;
+  width: 87.6cqw;
+  margin: 0 auto;
+  padding: 1.5cqw 1.5cqw 2.05cqw;
+  border-radius: 3cqw 3cqw 0.5cqw 0.5cqw;
+  background: #0a0a0b;
+  box-shadow:
+    0 0 0 0.24cqw #c9cbce,
+    0 0 0 0.32cqw #a9abaf,
+    inset 0 0 0 0.14cqw #29292b;
+  transform-origin: 50% 100%;
+}
+.macbook-screen {
+  position: relative;
+  overflow: hidden;
+  border-radius: 1.4cqw 1.4cqw 0.2cqw 0.2cqw;
+  background: #e8e4e6;
+  isolation: isolate;
+}
+.macbook-menubar {
+  height: 1.95cqw;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 1.6cqw;
+  font-size: 0.96cqw;
+  letter-spacing: -0.01em;
+  color: #161616;
+  background: rgba(252, 252, 252, 0.92);
+}
+.macbook-desk {
+  position: relative;
+  aspect-ratio: 1420 / 880;
+}
+.macbook-dark {
+  position: absolute;
+  inset: 0;
+  background: #050505;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 5;
+}
+.macbook-notch {
+  position: absolute;
+  top: 1.5cqw;
+  left: 50%;
+  width: 11cqw;
+  height: 1.95cqw;
+  transform: translateX(-50%);
+  border-radius: 0 0 0.85cqw 0.85cqw;
+  background: #0a0a0b;
+  z-index: 6;
+}
+.macbook-notch::after {
+  content: "";
+  position: absolute;
+  top: 0.62cqw;
+  left: 50%;
+  width: 0.62cqw;
+  height: 0.62cqw;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #2c3346, #0c0d12 70%);
+}
+.macbook-hinge {
+  width: 84cqw;
+  height: 0.55cqw;
+  margin: 0 auto;
+  background: linear-gradient(#2a2a2c, #56575a);
+}
+.macbook-base {
+  position: relative;
+  width: 100cqw;
+  height: 1.9cqw;
+  border-radius: 0.25cqw 0.25cqw 2.6cqw 2.6cqw / 0.25cqw 0.25cqw 1.6cqw 1.6cqw;
+  background: linear-gradient(#f4f5f6, #d9dbde 28%, #bbbec2 70%, #8f9297);
+  box-shadow: inset 0 0.08cqw 0 rgba(255, 255, 255, 0.9);
+}
+.macbook-base::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 15cqw;
+  height: 0.8cqw;
+  transform: translateX(-50%);
+  border-radius: 0 0 1cqw 1cqw;
+  background: linear-gradient(#a6a9ad, #cdd0d3);
 }
 
 /* the feed on the phone: the sound's disc turns, its name scrolls */

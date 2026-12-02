@@ -46,10 +46,10 @@ export function Hero() {
             <span className="font-normal text-white/55">for Mac</span>
           </a>
           <a
-            href="#how"
+            href="/app"
             className="group inline-flex h-12 items-center gap-2 rounded-full bg-black/[0.06] px-6 text-[16px] font-semibold tracking-[0.01em] text-ink transition-colors hover:bg-black/[0.1]"
           >
-            See how it works
+            Try it in your browser
             <Arrow className="size-4 transition-transform duration-300 group-hover:translate-x-0.5" />
           </a>
         </FadeUp>

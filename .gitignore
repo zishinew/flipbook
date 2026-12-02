@@ -11,3 +11,7 @@ examples/*.png
 
 # the website's demo reel is meant to be committed
 !site/public/media/*.mp4
+
+# what the web app loads, made by site/scripts/web-assets.mjs
+site/public/fltut.zip
+site/public/vendor/

@@ -13,7 +13,7 @@ export const useReady = () => useContext(Ready);
 
 /** The page around everything: smooth scrolling, the opening (the mark riffles in the middle, then
  *  settles into the corner, as the app does on launch) and the bar on top. */
-export function Shell({ children }: { children: ReactNode }) {
+export function Shell({ children, base = "" }: { children: ReactNode; base?: string }) {
   const [intro, setIntro] = useState(true);
   const [smooth, setSmooth] = useState(false);
 
@@ -49,7 +49,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </motion.div>
         )}
       </AnimatePresence>
-      <Nav ready={!intro} />
+      <Nav ready={!intro} base={base} />
       <Ready.Provider value={!intro}>{children}</Ready.Provider>
     </LayoutGroup>
   );
@@ -59,9 +59,11 @@ const LINKS = [
   ["How it works", "#how"],
   ["Scenes", "#scenes"],
   ["Looks", "#looks"],
+  ["Web app", "/app"],
 ];
 
-function Nav({ ready }: { ready: boolean }) {
+/** base: where the page's own anchors live ("/" when on another page) */
+function Nav({ ready, base }: { ready: boolean; base: string }) {
   const { scrollY } = useScroll();
   const [hidden, setHidden] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -84,7 +86,7 @@ function Nav({ ready }: { ready: boolean }) {
       <div className="mx-auto flex h-16 max-w-[1240px] items-center justify-between px-5 sm:px-8">
         <div className="flex items-center gap-10">
           <a
-            href="#top"
+            href={`${base}#top`}
             aria-label="Flipbook"
             className="flex items-center gap-2.5"
             onPointerEnter={() => setHover(true)}
@@ -108,7 +110,7 @@ function Nav({ ready }: { ready: boolean }) {
           </a>
           <nav className="hidden items-center gap-7 md:flex">
             {LINKS.map(([name, href]) => (
-              <a key={href} href={href} className="text-[15px] font-medium text-ink/70 transition-colors hover:text-ink">
+              <a key={href} href={href.startsWith("#") ? base + href : href} className="text-[15px] font-medium text-ink/70 transition-colors hover:text-ink">
                 {name}
               </a>
             ))}

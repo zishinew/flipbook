@@ -1,0 +1,198 @@
+/* Flipbook's renderer in a browser tab. Pyodide runs the same Python the Mac app runs (fltut, entry
+   point fltut/web.py); this worker hands it the project's files, then draws its share of the video's
+   frames and encodes them with WebCodecs. The page (lib/web-render.ts) runs several of these, as
+   module workers. */
+
+const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
+
+const W = 1080;
+const H = 1920;
+let py = null;
+let api = null;     // the Python side, below
+let encoder = null;
+let encodeError = null;
+let currentPart = -1;
+
+const PY = `
+import json, os
+from fltut import web
+
+def plan(args):
+    a = json.loads(args)
+    p = web.plan_project(a["project"], a.get("hook") or "how to make beats like", int(a.get("fps") or 60))
+    return json.dumps({"plan": p, "needs": web.needs(p)})
+
+JOB = None
+
+def build(plan_json, memo_path):
+    global JOB
+    JOB = None
+    p = json.loads(plan_json)
+    memo = None
+    if memo_path:
+        with open(memo_path, "rb") as f:
+            memo = f.read()
+        os.remove(memo_path)
+    else:
+        web.needs(p)                            # which stretches of the song were decoded
+    JOB = web.Job(p, memo)
+    out = {"nframes": JOB.nframes, "fps": JOB.fps, "total": JOB.total,
+           "warnings": JOB.warnings, "seconds": round(JOB.build_seconds, 1)}
+    if memo is None:
+        with open("/tmp/memo.bin", "wb") as f:
+            f.write(JOB.memo())
+        JOB._memo = None
+        JOB.track.tofile("/tmp/track.f32")
+        JOB.track = None
+    return json.dumps(out)
+
+def warm(f):
+    JOB.warm(int(f))
+
+def frame(f):
+    return JOB.frame(int(f))
+`;
+
+function write(path, data, mtime) {
+  const dir = path.slice(0, path.lastIndexOf("/"));
+  if (dir) py.FS.mkdirTree(dir);
+  py.FS.writeFile(path, data);
+  if (mtime) py.FS.utime(path, mtime, mtime);
+}
+
+function take(path) {
+  const data = py.FS.readFile(path);
+  py.FS.unlink(path);
+  return data;
+}
+
+const handlers = {
+  async boot({ zip }) {
+    const { loadPyodide } = await import(PYODIDE + "pyodide.mjs");
+    py = await loadPyodide({ indexURL: PYODIDE });
+    py.setStdout({ batched: (text) => postMessage({ type: "log", text }) });
+    py.setStderr({ batched: (text) => postMessage({ type: "log", text }) });
+    await py.loadPackage(["numpy", "pillow"], { messageCallback: () => {} });
+    py.unpackArchive(zip, "zip", { extractDir: "/flipbook" });
+    py.runPython("import sys; sys.path.insert(0, '/flipbook')");
+    py.runPython(PY, { globals: (api = py.toPy({})) });
+    py.runPython("from fltut import web; web.install()");
+    return {};
+  },
+
+  // the project's files: real bytes, or empty stand-ins for audio the browser decodes instead
+  files({ files }) {
+    for (const f of files) write(f.path, f.data ? new Uint8Array(f.data) : new Uint8Array(0), f.mtime);
+    return {};
+  },
+
+  // a file's bytes (the voice lines in the bundle, for the page to decode)
+  read({ path }) {
+    const data = py.FS.readFile(path);
+    return { result: { data: data.buffer }, transfer: [data.buffer] };
+  },
+
+  // audio the page decoded: float32 stereo at 48 kHz, next to where fltut looks for it
+  decoded({ items }) {
+    for (const it of items) write("/decoded" + it.path + ".f32", new Uint8Array(it.data));
+    return {};
+  },
+
+  plan({ project, hook, fps }) {
+    return { result: JSON.parse(api.get("plan")(JSON.stringify({ project, hook, fps }))) };
+  },
+
+  build({ plan, memo }) {
+    if (memo) write("/tmp/memo_in.bin", new Uint8Array(memo));
+    const info = JSON.parse(api.get("build")(JSON.stringify(plan), memo ? "/tmp/memo_in.bin" : ""));
+    if (memo) return { result: info };
+    const m = take("/tmp/memo.bin");
+    const t = take("/tmp/track.f32");
+    return { result: { ...info, memo: m.buffer, track: t.buffer }, transfer: [m.buffer, t.buffer] };
+  },
+
+  async encoder({ config }) {
+    encoder = new VideoEncoder({
+      output: (chunk, meta) => {
+        const data = new Uint8Array(chunk.byteLength);
+        chunk.copyTo(data);
+        const desc = meta && meta.decoderConfig && meta.decoderConfig.description;
+        postMessage(
+          {
+            type: "chunk",
+            part: currentPart,
+            key: chunk.type === "key",
+            timestamp: chunk.timestamp,
+            duration: chunk.duration,
+            data: data.buffer,
+            config: meta && meta.decoderConfig
+              ? { ...meta.decoderConfig, description: desc ? copyBytes(desc) : undefined }
+              : undefined,
+          },
+          [data.buffer],
+        );
+      },
+      error: (e) => {
+        encodeError = e;
+      },
+    });
+    encoder.configure(config);
+    return {};
+  },
+
+  // frames f0..f1-1 of the video, encoded; the first is a keyframe, so parts join end to end
+  async part({ part, f0, f1, fps }) {
+    currentPart = part;
+    api.get("warm")(f0);
+    const frameFn = api.get("frame");
+    const step = 1e6 / fps;
+    let sent = 0;
+    for (let f = f0; f < f1; f++) {
+      if (encodeError) throw encodeError;
+      const arr = frameFn(f);
+      const buf = arr.getBuffer("u8");
+      try {
+        const vf = new VideoFrame(buf.data, {
+          format: "RGBX",
+          codedWidth: W,
+          codedHeight: H,
+          timestamp: Math.round(f * step),
+          duration: Math.round(step),
+        });
+        encoder.encode(vf, { keyFrame: f === f0 });
+        vf.close();
+      } finally {
+        buf.release();
+        arr.destroy();
+      }
+      while (encoder.encodeQueueSize > 3) await new Promise((r) => encoder.addEventListener("dequeue", r, { once: true }));
+      if (++sent === 10) {
+        postMessage({ type: "progress", frames: sent });
+        sent = 0;
+      }
+    }
+    await encoder.flush();
+    if (encodeError) throw encodeError;
+    if (sent) postMessage({ type: "progress", frames: sent });
+    return {};
+  },
+};
+
+function copyBytes(src) {
+  const view = ArrayBuffer.isView(src) ? new Uint8Array(src.buffer, src.byteOffset, src.byteLength) : new Uint8Array(src);
+  return view.slice().buffer;
+}
+
+// one request at a time, in order
+let queue = Promise.resolve();
+onmessage = (e) => {
+  const { id, type, ...args } = e.data;
+  queue = queue.then(async () => {
+    try {
+      const out = (await handlers[type](args)) || {};
+      postMessage({ id, ok: true, result: out.result }, out.transfer || []);
+    } catch (err) {
+      postMessage({ id, ok: false, error: String((err && err.message) || err) });
+    }
+  });
+};

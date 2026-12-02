@@ -1,0 +1,418 @@
+"""Flipbook in a web browser (Pyodide): the same renderer, without the Mac.
+
+The page does what ffmpeg does on the Mac: it decodes the audio with the browser (to float32 stereo
+at audio.SR, written as DECODED/<path>.f32) and encodes the video with WebCodecs. Time-stretching
+(ffmpeg's atempo on the Mac) is done here in numpy.
+
+Memory is what a browser runs out of, so:
+  - only the stretches of the song the video plays are kept (WINDOWS), not every stem end to end;
+  - one worker loads the audio and builds the video's sound (Job without `memo`); every other
+    worker gets those finished sounds (Job.memo()) and never loads a stem.
+Frames are a function of time, so each worker can draw any part of the video.
+"""
+from __future__ import annotations
+
+import json
+import os
+import pickle
+import struct
+import time
+
+import numpy as np
+
+from . import audio as A
+from . import boil, flp, views
+from . import plan as planmod
+from . import reactions as R
+from . import render as RD
+
+DECODED = "/decoded"
+WINDOWS: list[tuple[int, int, int]] = []      # (song start, song end, where it starts in the kept audio), samples
+KEPT = 0                                      # samples kept in all
+SONG_FILES: set[str] = set()                  # stems and the master: on the song's timeline, so windowed
+MONO_GAIN = 0.7071067811865476                # a mono file in stereo, as ffmpeg (and so the Mac app) makes it
+
+
+def decoded_path(path: str) -> str:
+    return DECODED + os.path.abspath(path) + ".f32"
+
+
+# ---------------------------------------------------------------------------- reading audio
+def _resample(x: np.ndarray, ratio: float) -> np.ndarray:
+    """x resampled to len(x) * ratio samples, band-limited (FFT), per channel"""
+    n = len(x)
+    m = max(1, int(round(n * ratio)))
+    if m == n or n < 2:
+        return x.astype(np.float32, copy=False)
+    spec = np.fft.rfft(x, axis=0)
+    k = m // 2 + 1
+    if k <= spec.shape[0]:
+        spec = spec[:k]
+    else:
+        spec = np.concatenate([spec, np.zeros((k - spec.shape[0], x.shape[1]), spec.dtype)])
+    return (np.fft.irfft(spec, m, axis=0) * (m / n)).astype(np.float32)
+
+
+def _pcm(raw: bytes, bits: int, chans: int, big: bool, flt: bool) -> np.ndarray:
+    e = ">" if big else "<"
+    if flt:
+        a = np.frombuffer(raw[: len(raw) // (bits // 8) * (bits // 8)], e + ("f4" if bits == 32 else "f8"))
+    elif bits == 8:
+        a = (np.frombuffer(raw, np.int8).astype(np.float32) if big else
+             np.frombuffer(raw, np.uint8).astype(np.float32) - 128) / 128
+    elif bits == 24:
+        b = np.frombuffer(raw[: len(raw) // 3 * 3], np.uint8).reshape(-1, 3).astype(np.int32)
+        v = (b[:, 0] << 16 | b[:, 1] << 8 | b[:, 2]) if big else (b[:, 2] << 16 | b[:, 1] << 8 | b[:, 0])
+        a = np.where(v >= 1 << 23, v - (1 << 24), v) / float(1 << 23)
+    else:
+        w = bits // 8
+        a = np.frombuffer(raw[: len(raw) // w * w], e + {2: "i2", 4: "i4"}[w]) / float(1 << (bits - 1))
+    a = np.asarray(a, np.float32)
+    a = a[: len(a) // chans * chans].reshape(-1, chans)
+    if chans == 1:                                   # as ffmpeg upmixes it: centre, at -3 dB
+        return np.repeat(a, 2, axis=1) * np.float32(MONO_GAIN)
+    return np.ascontiguousarray(a[:, :2])
+
+
+def read_pcm_file(path: str) -> np.ndarray:
+    """a WAV or AIFF the browser couldn't decode (Chrome doesn't do AIFF), read here, at audio.SR"""
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:4] == b"RIFF" and data[8:12] == b"WAVE":
+        i, fmt, raw = 12, None, None
+        while i + 8 <= len(data):
+            cid, size = data[i:i + 4], struct.unpack("<I", data[i + 4:i + 8])[0]
+            body = data[i + 8:i + 8 + size]
+            if cid == b"fmt ":
+                tag, chans, rate, _, _, bits = struct.unpack("<HHIIHH", body[:16])
+                if tag == 0xFFFE and len(body) >= 26:
+                    tag = struct.unpack("<H", body[24:26])[0]
+                fmt = (tag, chans, rate, bits)
+            elif cid == b"data":
+                raw = body
+            i += 8 + size + (size & 1)
+        if not fmt or raw is None:
+            raise ValueError("not a WAV we can read")
+        tag, chans, rate, bits = fmt
+        a = _pcm(raw, bits, chans, False, tag == 3)
+    elif data[:4] == b"FORM" and data[8:12] in (b"AIFF", b"AIFC"):
+        i, comm, raw = 12, None, None
+        while i + 8 <= len(data):
+            cid, size = data[i:i + 4], struct.unpack(">I", data[i + 4:i + 8])[0]
+            body = data[i + 8:i + 8 + size]
+            if cid == b"COMM":
+                chans, _, bits = struct.unpack(">hIh", body[:8])
+                ex, hi, lo = struct.unpack(">HII", body[8:18])          # 80-bit extended sample rate
+                rate = (hi * 2.0 ** -31 + lo * 2.0 ** -63) * 2.0 ** ((ex & 0x7FFF) - 16383)
+                comp = body[18:22] if data[8:12] == b"AIFC" else b"NONE"
+                comm = (chans, rate, bits, comp)
+            elif cid == b"SSND":
+                off = struct.unpack(">I", body[:4])[0]
+                raw = body[8 + off:]
+            i += 8 + size + (size & 1)
+        if not comm or raw is None:
+            raise ValueError("not an AIFF we can read")
+        chans, rate, bits, comp = comm
+        a = _pcm(raw, bits, chans, comp != b"sowt", comp.lower() in (b"fl32", b"fl64"))
+    else:
+        raise ValueError("the browser couldn't decode it")
+    return _resample(a, A.SR / rate) if abs(rate - A.SR) > 0.5 else a
+
+
+def load_audio(path: str) -> np.ndarray:
+    if path in A._cache:
+        return A._cache[path]
+    d = decoded_path(path)
+    if os.path.exists(d):                       # the browser's decoding (song files already windowed)
+        a = np.fromfile(d, np.float32).reshape(-1, 2)
+    else:
+        try:
+            a = read_pcm_file(path)
+        except (OSError, ValueError, KeyError, struct.error) as e:
+            raise RuntimeError(f"couldn't read {os.path.basename(path)}: {e}") from None
+        if WINDOWS and os.path.abspath(path) in SONG_FILES:
+            a = keep(a)
+    A._cache[path] = a
+    return a
+
+
+def find_sample(path: str, project_dir: str) -> str | None:
+    """audio.find_sample, and then the same name in any case (a Windows project's paths)"""
+    got = _orig["find_sample"](path, project_dir)
+    if got or not path:
+        return got
+    base = os.path.basename(path.replace("\\", "/")).lower()
+    for root in (project_dir, os.path.dirname(project_dir)):
+        for dirpath, _dirs, files in os.walk(root):
+            for f in files:
+                if f.lower() == base:
+                    return os.path.join(dirpath, f)
+    return None
+
+
+# ---------------------------------------------------------------------------- stretching (atempo)
+def _wsola(x: np.ndarray, rate: float, win: int = 2048) -> np.ndarray:
+    """time-stretch x to len(x) / rate samples, pitch kept: overlap-added windows, each placed where
+    it lines up best with what came before (waveform-similarity overlap-add, as ffmpeg's atempo)"""
+    n = len(x)
+    out_len = int(round(n / rate))
+    if n < win * 2 or abs(rate - 1) < 1e-4:
+        return _resample(x, out_len / max(n, 1)) if n and out_len != n else x
+    hop = win // 2
+    tol = win // 2
+    w = np.hanning(win).astype(np.float32)
+    mono = x.mean(axis=1)
+    out = np.zeros((out_len + win, 2), np.float32)
+    norm = np.zeros(out_len + win, np.float32)
+    prev = None
+    pos = 0
+    while pos < out_len:
+        ana = int(pos * rate)
+        lo, hi = max(0, ana - tol), min(n - win, ana + tol)
+        if prev is None or prev + hop + win > n or hi <= lo:
+            start = max(0, min(ana, n - win))
+        else:
+            target = mono[prev + hop:prev + hop + win]          # what naturally follows the last window
+            seg = mono[lo:hi + win]
+            L = 1 << int(np.ceil(np.log2(len(seg) + win)))
+            c = np.fft.irfft(np.fft.rfft(seg, L) * np.conj(np.fft.rfft(target, L)), L)[: hi - lo + 1]
+            start = lo + int(np.argmax(c))
+        out[pos:pos + win] += x[start:start + win] * w[:, None]
+        norm[pos:pos + win] += w
+        prev = start
+        pos += hop
+    out = out[:out_len]
+    out /= np.maximum(norm[:out_len], 1e-3)[:, None]
+    return out
+
+
+def stretch_audio(a: np.ndarray, speed: float = 1.0, cents: float = 0.0, keep_pitch: bool = True) -> np.ndarray:
+    """audio.stretch_audio without ffmpeg: same arguments, same lengths"""
+    p = 2 ** (cents / 1200.0)
+    if abs(speed - 1) < 1e-4 and not cents:
+        return a
+    if not keep_pitch:                                # tape-style: speed and pitch together
+        return _resample(a, 1.0 / (speed * p))
+    x = _resample(a, 1.0 / p) if cents else a        # up by p (and shorter by p) ...
+    return _wsola(x, speed / p)                       # ... then to the length `speed` asks for
+
+
+# ---------------------------------------------------------------------------- the song, windowed
+class Win(np.ndarray):
+    """song-timeline audio holding only WINDOWS: indexed as the song by render._cut"""
+
+
+def set_windows(spans: list[tuple[int, int]], full: int) -> None:
+    global KEPT
+    WINDOWS.clear()
+    merged: list[list[int]] = []
+    for a, b in sorted((max(0, int(a)), min(full, int(b))) for a, b in spans):
+        if b <= a:
+            continue
+        if merged and a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    off = 0
+    for a, b in merged:
+        WINDOWS.append((a, b, off))
+        off += b - a
+    KEPT = off
+
+
+def keep(a: np.ndarray) -> np.ndarray:
+    """the WINDOWS of a song-length array (zeros where it ends early)"""
+    out = np.zeros((KEPT, 2), np.float32)
+    for s0, s1, o in WINDOWS:
+        hi = min(s1, len(a))
+        if hi > s0:
+            out[o:o + hi - s0] = a[s0:hi]
+    return out
+
+
+def _cut(full: np.ndarray, a: int, b: int) -> np.ndarray:
+    if not (WINDOWS and isinstance(full, Win)):
+        return _orig["_cut"](full, a, b)
+    seg = np.zeros((max(0, b - a), 2), np.float32)
+    base = np.asarray(full)
+    for s0, s1, o in WINDOWS:
+        lo, hi = max(a, s0), min(b, s1)
+        if hi > lo:
+            seg[lo - a:hi - a] = base[o + lo - s0:o + hi - s0]
+    return seg
+
+
+def _full_length(src) -> int:
+    return _orig["length"](src)
+
+
+def _length(src) -> int:
+    return KEPT if WINDOWS else _full_length(src)
+
+
+def _solo(src, channels):
+    out = _orig["solo"](src, channels)
+    return out.view(Win) if WINDOWS else out
+
+
+def _windowed(name):
+    """render_sampler & co. draw the channel over the whole song; keep only the windows"""
+    def f(proj, *args):
+        *rest, length = args
+        if not WINDOWS:
+            return _orig[name](proj, *args)
+        n = int(np.ceil(proj.ticks_to_sec(proj.song_ticks) * A.SR)) + A.SR * 2
+        return keep(_orig[name](proj, *rest, n))
+    return f
+
+
+# ---------------------------------------------------------------------------- the video's sounds, shared
+MEMO_FUNCS = ("scene_audio", "scene_tail", "scene_ring", "drop_fx", "scene_gain")
+_memo: dict | None = None          # being recorded (the worker that loads the audio)
+_given: dict | None = None         # recorded elsewhere (every other worker)
+
+
+def _key(name, spec, args, kw) -> str:
+    return name + "|" + json.dumps(spec, sort_keys=True, default=repr) + "|" + repr(args) + repr(sorted(kw.items()))
+
+
+def _shared(name):
+    def f(ctx, spec, *args, **kw):
+        if _given is not None:
+            k = _key(name, spec, args, kw)
+            if k not in _given:
+                raise RuntimeError(f"no shared sound for {name} (the workers' plans differ)")
+            return pickle.loads(_given[k])            # a fresh copy each time, as the original makes
+        out = _orig[name](ctx, spec, *args, **kw)
+        if _memo is not None:                         # as it is now: the scenes may change it later
+            _memo[_key(name, spec, args, kw)] = pickle.dumps(out, protocol=pickle.HIGHEST_PROTOCOL)
+        return out
+    return f
+
+
+_orig: dict = {}
+
+
+def install() -> None:
+    """point the renderer at the browser's decoding, the numpy stretch, and the windows"""
+    if _orig:
+        return
+    _orig.update(find_sample=A.find_sample, length=A.Sources.length, solo=A.Sources.solo, _cut=RD._cut,
+                 **{n: getattr(A, n) for n in ("render_sampler", "render_audio_clip", "render_synth")},
+                 **{n: getattr(RD, n) for n in MEMO_FUNCS})
+    A.load_audio = load_audio
+    A.stretch_audio = stretch_audio
+    A.heard = lambda path: None                       # no dictation in a browser: words are timed from the audio
+    A.find_sample = find_sample
+    A.Sources.length = _length
+    A.Sources.solo = _solo
+    RD._cut = _cut
+    for n in ("render_sampler", "render_audio_clip", "render_synth"):
+        setattr(A, n, _windowed(n))
+    for n in MEMO_FUNCS:
+        setattr(RD, n, _shared(n))
+
+
+# ---------------------------------------------------------------------------- planning
+def plan_project(project: str, hook: str = "how to make beats like", fps: int = 60) -> dict:
+    """the plan the Mac app would suggest: the scenes from the drop"""
+    proj = flp.load(project)
+    section = planmod.suggest_section(proj)
+    pl = planmod.make_plan(proj, hook=hook, fps=fps, section=section if section[1] > section[0] else None)
+    pl["web"] = {"name": proj.name, "tempo": proj.tempo, "bars": round(float(proj.song_bars), 2),
+                 "section": [float(x) for x in section]}
+    return pl
+
+
+def needs(plan: dict) -> dict:
+    """the audio files this plan plays, and the stretches of the song it plays (sets WINDOWS).
+    song: stems and master, decoded only inside `windows` (samples, laid end to end);
+    whole: samples and the voice line, decoded whole."""
+    proj = flp.load(plan["project"])
+    proj_dir = os.path.dirname(proj.path)
+    stems, master = A.match_stems(proj, A.find_stem_files(proj, plan.get("stems")))
+    song = sorted({os.path.abspath(p) for p in [*stems.values(), master] if p})
+    whole = set()
+    for ch in proj.channels.values():
+        if ch.index not in stems and ch.kind in ("sampler", "audio_clip") and ch.sample_path:
+            p = A.find_sample(ch.sample_path, proj_dir)
+            if p:
+                whole.add(os.path.abspath(p))
+    full = int(np.ceil(proj.ticks_to_sec(proj.song_ticks) * A.SR)) + A.SR * 2
+    ring = proj.bars_to_sec(RD.RING_BARS)
+    spans = []
+    for i, s in enumerate(x for x in plan["scenes"] if not x.get("skip")):
+        if s.get("intro_text") or s.get("intro_voice"):
+            v = s.get("intro_voice") or A.find_voice(s.get("intro_text", ""))
+            if v and os.path.exists(v):
+                whole.add(os.path.abspath(v))
+        if s.get("audio", "mix") == "sample":
+            continue
+        t0 = proj.bars_to_sec(float(s.get("start_bar", 0)))
+        t1 = t0 + proj.bars_to_sec(float(s["bars"]))
+        pre = float(s.get("pre_roll", 0.25)) + float(s.get("intro_seconds") or 0) + 12.0
+        spans.append(((t0 - pre) * A.SR, (t1 + ring + 2.0) * A.SR))
+        if s.get("drop_fx_bar") is not None:
+            at = proj.bars_to_sec(float(s["drop_fx_bar"]))
+            spans.append(((at - pre) * A.SR, (at + ring + 2.0) * A.SR))
+    set_windows(spans, full)
+    SONG_FILES.clear()
+    SONG_FILES.update(song)
+    return {"song": song, "whole": sorted(whole - set(song)),
+            "windows": [[a, b] for a, b, _ in WINDOWS], "kept_seconds": KEPT / A.SR,
+            "song_seconds": full / A.SR}
+
+
+# ---------------------------------------------------------------------------- drawing
+class Job:
+    """the scenes of a plan, built once per worker, then drawn frame by frame.
+    Job(plan) loads the audio and records the video's sounds (memo()); Job(plan, memo) uses them."""
+
+    def __init__(self, plan: dict, memo: bytes | None = None, log=print):
+        global _memo, _given
+        t = time.time()
+        install()
+        proj = flp.load(plan["project"])
+        if memo is None:
+            _memo, _given = {}, None
+            src = A.build_sources(proj, plan.get("stems"), log=log)
+            if WINDOWS and src.mix is not None:
+                src.mix = src.mix.view(Win)
+        else:
+            _memo, _given = None, pickle.loads(memo)
+            src = A.Sources(project=proj)            # every sound comes from the memo
+        self.warnings = list(src.warnings)
+        try:
+            ctx = RD.Ctx(proj, src, plan)
+            self.scenes = RD.build_scenes(ctx, log=log)
+        finally:
+            self._memo, _memo, _given = _memo, None, None
+        R.place_all(self.scenes, log)
+        self.fps = int(plan.get("fps", 60))
+        self.total = float(sum(s.duration for s in self.scenes))
+        self.nframes = int(round(self.total * self.fps))
+        self.starts = np.cumsum([0] + [s.duration for s in self.scenes])
+        self.fb = boil.FrameBoil(views.W, views.H) if plan.get("boil", True) else None
+        self.eye = RD.peek_eye(plan, self.scenes, self.starts, self.total, log)
+        self.track = None
+        if memo is None:
+            self.track = np.ascontiguousarray(
+                np.concatenate([s.track for s in self.scenes])[: int(self.total * A.SR)], np.float32)
+        del src, ctx
+        A._cache.clear()                              # the scenes keep what they play
+        self.rgba = np.full((views.H, views.W, 4), 255, np.uint8)
+        self.build_seconds = time.time() - t
+
+    def memo(self) -> bytes:
+        """the video's sounds, for the other workers"""
+        return pickle.dumps(self._memo, protocol=pickle.HIGHEST_PROTOCOL)
+
+    def warm(self, f: int) -> None:
+        """draw the frames just before f and throw them away, so a part can start anywhere"""
+        for k in range(max(0, f - RD.WARMUP_FRAMES), f):
+            RD._frame(self.scenes, self.starts, self.fb, k, self.fps, self.eye)
+
+    def frame(self, f: int) -> np.ndarray:
+        """frame f as RGBX, what a WebCodecs VideoFrame takes"""
+        self.rgba[..., :3] = RD._frame(self.scenes, self.starts, self.fb, f, self.fps, self.eye)
+        return self.rgba

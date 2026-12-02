@@ -20,6 +20,13 @@ npm run build    # production build
 - `components/Scenes.tsx`: every scene of the glacier tutorial, as a row you scroll sideways.
 - `components/Looks.tsx`: one piano-roll scene rendered by `fltut` in every colour and style.
 - `components/Details.tsx`: what's in every video, three cards with a frame from the tutorial.
+- `/app` (`app/app/page.tsx`, `components/WebApp.tsx`): Flipbook in the browser. Drop a project folder or
+  zip; `lib/web-render.ts` decodes its audio and runs the renderer in workers (`public/flipbook-worker.js`:
+  Pyodide from jsDelivr running `fltut/web.py`, frames encoded with WebCodecs), then joins the parts and
+  the soundtrack into an MP4 (mediabunny). Chrome and Edge, on Windows or Mac. `scripts/web-assets.mjs`
+  (run before `dev` and `build`) packs `../fltut` into `public/fltut.zip` and copies mediabunny's own
+  build to `public/vendor/` (Turbopack's transform breaks one of its loops). In development,
+  `window.flipbookOpen(files)` opens a project without the folder picker, for automated checks.
 
 The look follows Mobbin's: white, soft grey panels with round corners, pill buttons, headlines
 in two tones (the point in ink, the rest in grey) and plain copy. Pink is the accent, not the

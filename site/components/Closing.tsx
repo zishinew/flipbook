@@ -13,6 +13,7 @@ const LINKS = [
   ["How it works", "#how"],
   ["Scenes", "#scenes"],
   ["Looks", "#looks"],
+  ["Web app", "/app"],
   ["GitHub", REPO],
 ];
 
@@ -63,7 +64,7 @@ export function Closing() {
               <MarkPage size={22} />
               <span className="text-[19px] font-semibold tracking-[-0.02em]">flipbook</span>
             </span>
-            <p className="mt-3 text-[14px] text-white/50">For Mac.</p>
+            <p className="mt-3 text-[14px] text-white/50">For Mac and the web.</p>
           </div>
           <nav className="flex flex-col gap-2.5 text-[14px] sm:items-end">
             {LINKS.map(([name, href]) => (

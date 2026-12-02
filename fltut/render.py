@@ -363,10 +363,10 @@ def peek_eye(plan: dict, scenes, starts, total: float, log=print):
 
 
 # A "quick" plan is the preview's play button: as fast as it can be made, not as good as it can look.
-# 15 fps, no motion blur (camview), one warm-up frame, 540p on the fastest encoder settings, and the
+# 30 fps, no motion blur (camview), one warm-up frame, 540p on the fastest encoder settings, and the
 # parts split evenly over the workers. The boil stays: it's the look, not the quality.
 QUICK_SIZE = (540, 960)
-QUICK_FPS = 15
+QUICK_FPS = 30
 
 
 def frame_rate(plan: dict) -> int:

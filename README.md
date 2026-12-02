@@ -35,7 +35,7 @@ the same editor as the Mac app: **Look & settings** and **Part of the song** at 
 intro and the scenes in the order they play (the ones left out folded under them). Each scene has four tabs,
 Picture, Sound, In & out and Extras (decorations, reactions, overlays; not the footage clips); the intro has
 Words, Voice, Into the drop and Extras. Press play under the preview and the scene (or the hook into the drop)
-is made as a quick 540p, 15 fps clip that plays right there with sound. Listen plays the whole soundtrack.
+is made as a quick 540p, 30 fps clip that plays right there with sound. Listen plays the whole soundtrack.
 The plan is kept in the browser, and saves and opens as JSON (Look & settings ▸ Plan file). **Make my video**
 makes the MP4 right there; nothing is uploaded.
 It's this same renderer, run by Pyodide in the page (`fltut/web.py`; the page side is
@@ -104,7 +104,7 @@ decoding the audio and video and encoding the MP4. On a Mac, the app:
    - **Preview** (the column on the right; ⌥⌘P hides it): the scene you're editing as it will look in the
      video, redrawn a moment after each change. Drag the line under it to move through the scene (bar and
      beat; the intro counts seconds up to the drop). **▶** plays it right there with sound: it makes a
-     quick video of the scene, as fast as it can be made (15 fps, 540p, a rougher boil, no motion blur,
+     quick video of the scene, as fast as it can be made (30 fps, 540p, a rougher boil, no motion blur,
      the fastest encoder: a couple of seconds for eight bars; the intro stops two bars after the drop), then plays it in the frame, with its own line
      to scrub and a mute button. Press it again while it's being made to stop. The clip is kept until you
      change the scene, so playing it again is instant; an edit puts the picture back. Behind the picture,

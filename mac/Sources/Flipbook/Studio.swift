@@ -679,7 +679,7 @@ final class Studio {
     }
 
     /// what the preview pane's play button makes: one scene alone, or the hook into the first scene,
-    /// as a quick preview: as fast as it can be made (15 fps, 540p, no motion blur; see QUICK_FPS
+    /// as a quick preview: as fast as it can be made (30 fps, 540p, no motion blur; see QUICK_FPS
     /// in render.py). nil if there's nothing to play
     func previewPlan(_ target: String) -> (plan: Dict, name: String)? {
         var d = planDict()
@@ -698,7 +698,7 @@ final class Studio {
         one.removeValue(forKey: "skip")
         one.removeValue(forKey: "seamless")
         d["scenes"] = .array([.object(one)])
-        d["fps"] = .number(15)
+        d["fps"] = .number(30)
         d["quick"] = .bool(true)
         d.removeValue(forKey: "video")
         return (d, name)

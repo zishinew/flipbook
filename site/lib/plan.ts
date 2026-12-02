@@ -43,14 +43,14 @@ export function toPlan(draft: Draft): Plan {
 
 /** the plan of a quick clip for the preview to play (as the Mac app's previewPlan): one scene on its
  *  own, or ("intro") the hook into the first scene in the video. Quick: as fast as it can be made
- *  (15 fps, 540p, no motion blur; see QUICK_FPS in render.py). */
+ *  (30 fps, 540p, no motion blur; see QUICK_FPS in render.py). */
 export function clipPlan(draft: Draft, target: string): Plan | null {
   const item = target === "intro" ? (draft.scenes.find((s) => !s.d.skip) ?? draft.scenes[0]) : draft.scenes.find((s) => s.id === target);
   if (!item) return null;
   const scene: Dict = { ...pick(item.d, (k) => !INTRO_KEYS.has(k)), ...(target === "intro" ? draft.intro : {}) };
   delete scene.skip;
   delete scene.seamless;
-  const top: Dict = { ...draft.top, fps: 15, quick: true };
+  const top: Dict = { ...draft.top, fps: 30, quick: true };
   return { ...top, scenes: [scene] } as Plan;
 }
 

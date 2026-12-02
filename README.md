@@ -30,10 +30,11 @@ the arrangement, or per-channel audio, so it can't build these scenes. This tool
 ## Use it
 
 **In a browser** (Windows or Mac, in Chrome or Edge): open the site's `/app` page and drop your project
-folder, or FL's *File ▸ Export ▸ Project data files* zip. It suggests the scenes from the drop and makes the
-MP4 right there; nothing is uploaded. It's this same renderer, run by Pyodide in the page (`fltut/web.py`;
-the page side is `site/lib/web-render.ts` and `site/public/flipbook-worker.js`), with the browser decoding
-the audio and encoding the video. Editing the plan is in the Mac app:
+folder, or FL's *File ▸ Export ▸ Project data files* zip. It suggests the scenes from the drop; pick another
+part of the song, change the hook and credits, or leave scenes out, then it makes the MP4 right there;
+nothing is uploaded. It's this same renderer, run by Pyodide in the page (`fltut/web.py`; the page side is
+`site/lib/web-render.ts` and `site/public/flipbook-worker.js`), with the browser decoding the audio and
+encoding the video. Everything else about the plan is edited in the Mac app:
 
 1. **Optional, for real synth sounds:** in FL, *File ▸ Export ▸ Wave file*, tick **Split mixer tracks**, and leave
    it saving next to the `.flp` (FL's default) or in a `stems` folder there. It's found automatically. Without stems, samples, drums and

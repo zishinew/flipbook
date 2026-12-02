@@ -27,16 +27,27 @@ export type Project = {
   files: ProjectFile[];
 };
 
+export type Scene = { title: string; on: boolean };
+
+/** The plan, as the page shows it. Bars count from 0; a section is [first bar, end bar). */
 export type Summary = {
   name: string;
   tempo: number;
   bars: number;
+  busy: number[]; // tracks playing, per bar
   section: [number, number];
-  scenes: number;
+  suggested: [number, number];
+  scenes: Scene[];
+  hook: string;
+  credits: string;
+  voices: string[]; // what the voice lines say
   stems: number;
   samples: number;
   missing: string[];
 };
+
+/** What the page changes: the hook, the credits, and which scenes are in. */
+export type Edits = { hook: string; credits: string; on: boolean[] };
 
 export type Stage = "loading" | "reading" | "decoding" | "building" | "drawing" | "joining" | "done";
 
@@ -113,6 +124,17 @@ export function findProject(files: ProjectFile[]): Project | null {
   const name = pick.path.slice(pick.path.lastIndexOf("/") + 1).replace(/\.flp$/i, "");
   // only the .flp being opened: other projects' files would just sit in memory
   return { name, flp: pick.path, files: files.filter((f) => f === pick || !/\.flp$/i.test(f.path)) };
+}
+
+/** The voice line that says this hook, as fltut/web.py voice_for finds it: the line itself, one
+ *  ending the same way, or the longest one the hook starts with ("how to make beats like slayr"). */
+export function voiceFor(hook: string, voices: string[]): string | null {
+  const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const h = norm(hook);
+  if (!h) return null;
+  const exact = voices.find((v) => v === h) ?? voices.find((v) => v.endsWith(h) || h.endsWith(v));
+  if (exact) return exact;
+  return voices.filter((v) => h.startsWith(v + " ")).sort((x, y) => y.length - x.length)[0] ?? null;
 }
 
 // ------------------------------------------------------------------------------------------ support
@@ -220,7 +242,8 @@ let bundle: Promise<ArrayBuffer> | null = null;
 const fltutZip = () => (bundle ??= fetch("/fltut.zip", { cache: "no-cache" }).then((r) => r.arrayBuffer()));
 
 // ------------------------------------------------------------------------------------------ audio
-type Plan = Record<string, unknown> & { scenes: unknown[]; missing_samples?: string[]; web: Record<string, unknown> };
+type PlanScene = { kind: string; title: string; audio?: unknown; subtitle?: string; intro_text?: string; skip?: boolean };
+type Plan = Record<string, unknown> & { scenes: PlanScene[]; missing_samples?: string[]; web: Record<string, unknown> };
 type Needs = { song: string[]; whole: string[]; windows: [number, number][] };
 
 /** The browser's decoding of one file: float32 stereo at 48 kHz, only `windows` of it laid end to
@@ -295,19 +318,28 @@ export class Session {
     await this.boot(py);
     this.check();
     onProgress({ stage: "reading" });
-    const { plan, needs } = await py.call<{ plan: Plan; needs: Needs }>("plan", {
+    return this.replan({});
+  }
+
+  /** plan again: the scenes from `section` (the drop without one), keeping the hook and credits */
+  async replan(args: { section?: [number, number]; hook?: string; credits?: string }): Promise<Summary> {
+    const { plan, needs } = await this.workers[0].call<{ plan: Plan; needs: Needs }>("plan", {
       project: this.project.flp,
       fps: FPS,
+      ...args,
     });
+    this.check();
     this.plan = plan;
     this.needs = needs;
-    const web = plan.web as { name: string; tempo: number; bars: number; section: [number, number] };
+    const web = plan.web as Pick<Summary, "name" | "tempo" | "bars" | "busy" | "section" | "suggested" | "voices">;
+    const intro = plan.scenes.find((s) => s.intro_text !== undefined);
+    const credited = plan.scenes.find((s) => s.kind === "playlist" && s.audio === "mix");
     return {
+      ...web,
       name: web.name || this.project.name,
-      tempo: web.tempo,
-      bars: web.bars,
-      section: web.section,
-      scenes: plan.scenes.filter((s) => !(s as { skip?: boolean }).skip).length,
+      scenes: plan.scenes.map((s) => ({ title: s.title.replace(/\s*\n\s*/g, " "), on: !s.skip })),
+      hook: intro?.intro_text ?? "",
+      credits: credited?.subtitle ?? "",
       stems: needs.song.length,
       samples: needs.whole.filter((p) => p.startsWith(ROOT)).length,
       missing: plan.missing_samples ?? [],
@@ -324,11 +356,19 @@ export class Session {
     this.workers = [];
   }
 
-  /** make the video: an MP4 (H.264 + AAC), 1080×1920 at 60 fps */
-  async render(onProgress: (p: Progress) => void): Promise<Blob> {
-    const plan = this.plan!;
-    const needs = this.needs!;
+  /** make the video with the page's edits: an MP4 (H.264 + AAC), 1080×1920 at 60 fps */
+  async render(edits: Edits, onProgress: (p: Progress) => void): Promise<Blob> {
     const builder = this.workers[0];
+    onProgress({ stage: "decoding" });
+    const { plan, needs } = await builder.call<{ plan: Plan; needs: Needs }>("edit", {
+      plan: this.plan,
+      hook: edits.hook,
+      credits: edits.credits,
+      skip: edits.on.map((on) => !on),
+    });
+    this.check();
+    this.plan = plan;
+    this.needs = needs;
     const bytesOf = new Map(this.project.files.map((f) => [f.path, f.file]));
     const config = await videoConfig();
 

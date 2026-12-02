@@ -314,14 +314,53 @@ def install() -> None:
 
 
 # ---------------------------------------------------------------------------- planning
-def plan_project(project: str, hook: str = "how to make beats like", fps: int = 60) -> dict:
-    """the plan the Mac app would suggest: the scenes from the drop"""
+HOOK = "how to make beats like"
+
+
+def voice_for(hook: str) -> str | None:
+    """the voice line that says the hook: audio.find_voice, or the longest line the hook starts with
+    ("how to make beats like slayr": the voice says the line, the name is on screen)"""
+    v = A.find_voice(hook)
+    if v or not hook:
+        return v
+    h = A._vnorm(hook)
+    lines = [(k, p) for k, p in A.voice_lines().items() if h.startswith(k + " ")]
+    return max(lines, key=lambda kp: len(kp[0]))[1] if lines else None
+
+
+def plan_project(project: str, hook: str = HOOK, fps: int = 60, section=None, credits: str = "") -> dict:
+    """the plan the Mac app would suggest: the scenes from `section` ([first bar, end bar), from 0),
+    or from the drop without one"""
     proj = flp.load(project)
-    section = planmod.suggest_section(proj)
-    pl = planmod.make_plan(proj, hook=hook, fps=fps, section=section if section[1] > section[0] else None)
+    suggested = planmod.suggest_section(proj)
+    sec = (int(section[0]), int(section[1])) if section else suggested
+    pl = planmod.make_plan(proj, hook=hook, credits=credits, fps=fps, section=sec if sec[1] > sec[0] else None)
+    edit(pl, hook=hook)
     pl["web"] = {"name": proj.name, "tempo": proj.tempo, "bars": round(float(proj.song_bars), 2),
-                 "section": [float(x) for x in section]}
+                 "section": [int(x) for x in pl.get("section", sec)],
+                 "suggested": [int(x) for x in suggested],
+                 "busy": [len(a) for a in planmod._active_matrix(proj)],     # tracks playing, per bar
+                 "voices": sorted(A.voice_lines())}
     return pl
+
+
+def edit(plan: dict, hook: str | None = None, credits: str | None = None, skip: list | None = None) -> dict:
+    """the page's edits: the hook (and the voice line that says it), the credits under the beat
+    preview and the final beat, and the scenes left out"""
+    for i, s in enumerate(plan["scenes"]):
+        if hook is not None and s.get("intro_text") is not None:
+            if s["intro_text"] != hook:
+                s.pop("intro_word_times", None)         # they were for the old words
+            s["intro_text"] = hook
+            s["intro_voice"] = voice_for(hook)
+        if credits is not None and s["kind"] == "playlist" and s.get("audio") == "mix":
+            s["subtitle"] = credits
+        if skip is not None and i < len(skip):
+            if skip[i]:
+                s["skip"] = True
+            else:
+                s.pop("skip", None)
+    return plan
 
 
 def needs(plan: dict) -> dict:

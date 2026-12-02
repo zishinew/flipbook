@@ -8,6 +8,8 @@ import {
   fromFileList,
   fromZip,
   unsupported,
+  voiceFor,
+  type Edits,
   type Progress,
   type Project,
   type ProjectFile,
@@ -17,7 +19,7 @@ import {
 type State =
   | { kind: "idle" }
   | { kind: "opening"; project: Project; progress: Progress }
-  | { kind: "ready"; project: Project; summary: Summary }
+  | { kind: "ready"; project: Project; summary: Summary; edits: Edits; planning: boolean }
   | { kind: "rendering"; project: Project; summary: Summary; progress: Progress }
   | { kind: "done"; project: Project; summary: Summary; url: string; size: number; seconds: number }
   | { kind: "error"; message: string };
@@ -42,6 +44,7 @@ export function WebApp() {
   const [blocked, setBlocked] = useState<string | null>(null);
   const [over, setOver] = useState(false);
   const session = useRef<Session | null>(null);
+  const planned = useRef(0);
   const folder = useRef<HTMLInputElement>(null);
   const zip = useRef<HTMLInputElement>(null);
 
@@ -71,7 +74,7 @@ export function WebApp() {
     setState({ kind: "opening", project, progress: { stage: "loading" } });
     try {
       const summary = await s.open((progress) => setState({ kind: "opening", project, progress }));
-      if (session.current === s) setState({ kind: "ready", project, summary });
+      if (session.current === s) setState({ kind: "ready", project, summary, edits: editsOf(summary), planning: false });
     } catch (e) {
       if (session.current === s) fail(e);
     }
@@ -84,14 +87,37 @@ export function WebApp() {
     setState({ kind: "error", message: friendly(msg) });
   }
 
-  async function render() {
+  function edit(edits: Edits) {
+    setState((st) => (st.kind === "ready" ? { ...st, edits } : st));
+  }
+
+  // a new section plans the scenes again (in the worker); the hook and credits stay as typed
+  async function section(sec: [number, number]) {
     if (state.kind !== "ready") return;
-    const { project, summary } = state;
+    const s = session.current!;
+    const id = ++planned.current;
+    setState((st) => (st.kind === "ready" ? { ...st, planning: true, summary: { ...st.summary, section: sec } } : st));
+    try {
+      const summary = await s.replan({ section: sec, hook: state.edits.hook, credits: state.edits.credits });
+      if (planned.current !== id || session.current !== s) return;
+      setState((st) =>
+        st.kind === "ready"
+          ? { ...st, summary, planning: false, edits: { ...st.edits, on: summary.scenes.map((x) => x.on) } }
+          : st,
+      );
+    } catch (e) {
+      if (session.current === s) fail(e);
+    }
+  }
+
+  async function render() {
+    if (state.kind !== "ready" || state.planning) return;
+    const { project, summary, edits } = state;
     const s = session.current!;
     const t = performance.now();
     setState({ kind: "rendering", project, summary, progress: { stage: "decoding" } });
     try {
-      const blob = await s.render((progress) => setState({ kind: "rendering", project, summary, progress }));
+      const blob = await s.render(edits, (progress) => setState({ kind: "rendering", project, summary, progress }));
       setState({
         kind: "done",
         project,
@@ -171,7 +197,7 @@ export function WebApp() {
               </Note>
             </Center>
           ) : state.kind === "ready" ? (
-            <Ready summary={state.summary} onRender={render} onBack={reset} />
+            <Ready state={state} onEdit={edit} onSection={section} onRender={render} onBack={reset} />
           ) : state.kind === "rendering" ? (
             <Rendering summary={state.summary} progress={state.progress} onStop={reset} />
           ) : state.kind === "done" ? (
@@ -214,36 +240,253 @@ export function WebApp() {
   );
 }
 
-function Ready({ summary, onRender, onBack }: { summary: Summary; onRender: () => void; onBack: () => void }) {
-  const [a, b] = summary.section;
+const editsOf = (s: Summary): Edits => ({ hook: s.hook, credits: s.credits, on: s.scenes.map((x) => x.on) });
+
+/** The plan, lightly edited: which part of the song, the hook, the credits, the scenes that are in. */
+function Ready({
+  state,
+  onEdit,
+  onSection,
+  onRender,
+  onBack,
+}: {
+  state: Extract<State, { kind: "ready" }>;
+  onEdit: (e: Edits) => void;
+  onSection: (s: [number, number]) => void;
+  onRender: () => void;
+  onBack: () => void;
+}) {
+  const { summary, edits, planning } = state;
+  const count = edits.on.filter(Boolean).length;
+  const silent = edits.hook.trim() !== "" && !voiceFor(edits.hook, summary.voices);
+  const field =
+    "h-11 w-full rounded-full bg-field px-5 text-[15px] text-ink outline-none placeholder:text-faint focus:shadow-[inset_0_0_0_2px_var(--color-pink)]";
   return (
-    <Center>
-      <Title>{summary.name}</Title>
-      <div className="mt-4 flex flex-wrap justify-center gap-2">
-        <Chip>{Math.round(summary.tempo * 100) / 100} BPM</Chip>
-        {b > a && (
-          <Chip>
-            Bars {Math.round(a) + 1}–{Math.round(b)}
-          </Chip>
-        )}
-        <Chip>{summary.scenes} scenes</Chip>
-        {summary.stems > 0 && <Chip>{summary.stems} stems</Chip>}
+    <div className="flex flex-1 flex-col p-6 sm:p-10">
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-2">
+        <Title>{summary.name}</Title>
+        <div className="flex flex-wrap gap-2">
+          <Chip>{Math.round(summary.tempo * 100) / 100} BPM</Chip>
+          {summary.stems > 0 && <Chip>{summary.stems} stems</Chip>}
+        </div>
       </div>
-      {summary.missing.length > 0 && (
-        <Note>
-          Missing {summary.missing.length === 1 ? "a sample" : `${summary.missing.length} samples`}: left out.
-        </Note>
+      {(summary.missing.length > 0 || summary.stems === 0) && (
+        <p className="mt-2 text-[14px] text-muted">
+          {summary.stems === 0 && "No stems found: plugins play as a stand-in synth. "}
+          {summary.missing.length > 0 &&
+            `Missing ${summary.missing.length === 1 ? "a sample" : `${summary.missing.length} samples`}: left out.`}
+        </p>
       )}
-      {summary.stems === 0 && <Note>No stems found: plugins play as a stand-in synth.</Note>}
-      <div className="mt-8 flex flex-wrap justify-center gap-3">
-        <button className={dark} onClick={onRender}>
-          Make the video
+
+      <div className="mt-8 grid gap-8 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-10">
+        <div className="flex min-w-0 flex-col gap-7">
+          <Field
+            label="Section"
+            aside={
+              summary.section[0] !== summary.suggested[0] || summary.section[1] !== summary.suggested[1] ? (
+                <button className="text-[13px] font-medium text-pink hover:text-pink-deep" onClick={() => onSection(summary.suggested)}>
+                  Back to the drop
+                </button>
+              ) : (
+                "The scenes come from these bars."
+              )
+            }
+          >
+            <SectionBars busy={summary.busy} value={summary.section} onChange={onSection} />
+          </Field>
+          <Field label="Hook" aside={silent ? "No voice line says this. It plays silent." : undefined}>
+            <input
+              className={field}
+              value={edits.hook}
+              list="flipbook-voices"
+              placeholder="how to make beats like"
+              spellCheck={false}
+              onChange={(e) => onEdit({ ...edits, hook: e.target.value })}
+            />
+            <datalist id="flipbook-voices">
+              {summary.voices.map((v) => (
+                <option key={v} value={v} />
+              ))}
+            </datalist>
+          </Field>
+          <Field label="Credits">
+            <input
+              className={field}
+              value={edits.credits}
+              placeholder="@you"
+              spellCheck={false}
+              onChange={(e) => onEdit({ ...edits, credits: e.target.value })}
+            />
+          </Field>
+        </div>
+
+        <Field label="Scenes" aside={`${count} of ${edits.on.length}`}>
+          <ol className={`rounded-[20px] bg-field p-1.5 transition-opacity ${planning ? "opacity-50" : ""}`}>
+            {summary.scenes.map((s, i) => {
+              const on = edits.on[i];
+              const last = on && count === 1;
+              return (
+                <li key={`${i}-${s.title}`}>
+                  <button
+                    className={`group flex h-10 w-full items-center gap-3 rounded-[14px] px-3.5 text-left text-[14px] transition-colors hover:bg-white disabled:cursor-default disabled:hover:bg-transparent ${
+                      on ? "text-ink" : "text-faint"
+                    }`}
+                    disabled={planning || last}
+                    aria-pressed={on}
+                    title={on ? "Leave it out" : "Put it back"}
+                    onClick={() => onEdit({ ...edits, on: edits.on.map((x, k) => (k === i ? !x : x)) })}
+                  >
+                    <span className="flex-1 truncate">{s.title}</span>
+                    <Eye open={on} />
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        </Field>
+      </div>
+
+      <div className="mt-10 flex flex-wrap gap-3">
+        <button className={`${dark} disabled:opacity-40`} onClick={onRender} disabled={planning || count === 0}>
+          {planning ? "Planning…" : "Make the video"}
         </button>
         <button className={light} onClick={onBack}>
           Choose another
         </button>
       </div>
-    </Center>
+    </div>
+  );
+}
+
+const MIN_BARS = 4;
+
+/** The song, bar by bar (how many tracks play), with a pink window over the section. Drag the
+ *  window or its edges, or click somewhere to move it there; letting go plans again. */
+function SectionBars({ busy, value, onChange }: { busy: number[]; value: [number, number]; onChange: (s: [number, number]) => void }) {
+  const n = Math.max(1, busy.length);
+  const [win, setWin] = useState(value);
+  const [given, setGiven] = useState(value);
+  if (given !== value) {
+    setGiven(value);
+    setWin(value);
+  }
+  const area = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ mode: "move" | "a" | "b"; x0: number; w0: [number, number] } | null>(null);
+  const top = Math.max(1, ...busy);
+  const perPx = () => n / (area.current?.getBoundingClientRect().width || 1);
+
+  const start = (e: React.PointerEvent, mode: "move" | "a" | "b", jump = false) => {
+    e.stopPropagation();
+    let w0 = win;
+    if (jump && area.current) {
+      // a click outside the window: it jumps there, centred on the bar
+      const r = area.current.getBoundingClientRect();
+      const len = win[1] - win[0];
+      const at = Math.floor(((e.clientX - r.left) / r.width) * n);
+      const a = Math.min(Math.max(0, at - Math.floor(len / 2)), n - len);
+      w0 = [a, a + len];
+      setWin(w0);
+    }
+    area.current?.setPointerCapture(e.pointerId);
+    drag.current = { mode, x0: e.clientX, w0 };
+  };
+  const move = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d) return;
+    const db = Math.round((e.clientX - d.x0) * perPx());
+    let [a, b] = d.w0;
+    if (d.mode === "move") {
+      const len = b - a;
+      a = Math.min(Math.max(0, a + db), n - len);
+      b = a + len;
+    } else if (d.mode === "a") {
+      a = Math.min(Math.max(0, a + db), b - MIN_BARS);
+    } else {
+      b = Math.max(Math.min(n, b + db), a + MIN_BARS);
+    }
+    if (a !== win[0] || b !== win[1]) setWin([a, b]);
+  };
+  const up = () => {
+    if (!drag.current) return;
+    drag.current = null;
+    if (win[0] !== value[0] || win[1] !== value[1]) onChange(win);
+  };
+
+  const [a, b] = win;
+  return (
+    <div>
+      <div
+        ref={area}
+        className="relative h-20 cursor-pointer touch-none rounded-[16px] bg-field select-none"
+        onPointerDown={(e) => start(e, "move", true)}
+        onPointerMove={move}
+        onPointerUp={up}
+        onPointerCancel={up}
+      >
+        <div className="pointer-events-none absolute inset-x-0 top-7 bottom-2.5 flex items-end gap-px px-px">
+          {busy.map((v, i) => (
+            <span
+              key={i}
+              className={`min-w-0 flex-1 rounded-[1px] ${i >= a && i < b ? "bg-ink" : "bg-clip"}`}
+              style={{ height: `${v ? 12 + (88 * v) / top : 4}%` }}
+            />
+          ))}
+        </div>
+        <div
+          className="absolute inset-y-0 cursor-grab rounded-[10px] bg-pink/[0.07] shadow-[inset_0_0_0_2px_var(--color-pink)] active:cursor-grabbing"
+          style={{ left: `${(a / n) * 100}%`, width: `${((b - a) / n) * 100}%` }}
+          onPointerDown={(e) => start(e, "move")}
+          role="group"
+          aria-label={`Bars ${a + 1} to ${b}`}
+        >
+          <div className="pointer-events-none absolute inset-x-0 top-1.5 overflow-hidden text-center text-[11px] font-semibold whitespace-nowrap text-pink tabular-nums">
+            {b - a >= 6 ? `${a + 1}–${b}` : ""}
+          </div>
+          <Handle side="left" onPointerDown={(e) => start(e, "a")} />
+          <Handle side="right" onPointerDown={(e) => start(e, "b")} />
+        </div>
+      </div>
+      <div className="mt-2 flex justify-between px-1 text-[12px] text-faint tabular-nums">
+        <span>Bar 1</span>
+        <span className="text-muted">
+          Bars {a + 1}–{b} · {b - a} bars
+        </span>
+        <span>{n}</span>
+      </div>
+    </div>
+  );
+}
+
+function Handle({ side, onPointerDown }: { side: "left" | "right"; onPointerDown: (e: React.PointerEvent) => void }) {
+  return (
+    <div
+      onPointerDown={onPointerDown}
+      className={`absolute inset-y-0 z-10 w-4 cursor-ew-resize touch-none ${side === "left" ? "-left-2" : "-right-2"}`}
+    >
+      <div className="absolute top-1/2 left-1/2 h-7 w-[6px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-pink" />
+    </div>
+  );
+}
+
+function Field({ label, aside, children }: { label: string; aside?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <div className="mb-2.5 flex items-baseline justify-between gap-4 px-1">
+        <span className="text-[15px] font-semibold text-ink">{label}</span>
+        {aside && <span className="text-right text-[13px] text-muted">{aside}</span>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Eye({ open }: { open: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" className="size-[18px] shrink-0" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" />
+      <circle cx="12" cy="12" r="2.8" />
+      {!open && <path d="M4 4l16 16" />}
+    </svg>
   );
 }
 

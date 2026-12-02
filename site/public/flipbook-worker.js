@@ -19,7 +19,14 @@ from fltut import web
 
 def plan(args):
     a = json.loads(args)
-    p = web.plan_project(a["project"], a.get("hook") or "how to make beats like", int(a.get("fps") or 60))
+    hook = a.get("hook")
+    p = web.plan_project(a["project"], web.HOOK if hook is None else hook, int(a.get("fps") or 60),
+                         a.get("section"), a.get("credits") or "")
+    return json.dumps({"plan": p, "needs": web.needs(p)})
+
+def edit(args):
+    a = json.loads(args)
+    p = web.edit(a["plan"], a.get("hook"), a.get("credits"), a.get("skip"))
     return json.dumps({"plan": p, "needs": web.needs(p)})
 
 JOB = None
@@ -98,8 +105,14 @@ const handlers = {
     return {};
   },
 
-  plan({ project, hook, fps }) {
-    return { result: JSON.parse(api.get("plan")(JSON.stringify({ project, hook, fps }))) };
+  // the suggested plan, from `section` ([first bar, end bar)) when given, else from the drop
+  plan({ project, hook, credits, section, fps }) {
+    return { result: JSON.parse(api.get("plan")(JSON.stringify({ project, hook, credits, section, fps }))) };
+  },
+
+  // the page's edits on a plan: hook, credits, scenes left out
+  edit({ plan, hook, credits, skip }) {
+    return { result: JSON.parse(api.get("edit")(JSON.stringify({ plan, hook, credits, skip }))) };
   },
 
   build({ plan, memo }) {

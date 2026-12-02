@@ -1,13 +1,14 @@
 "use client";
-/* One scene: its title, part of the song, and the Sound / Picture / Transition tabs (as the Mac app's
+/* One scene: its title, part of the song, and four tabs, each named for what you're thinking about:
+   how it looks, what you hear, how it starts and ends, and what's added on top (as the Mac app's
    SceneEditor.swift). Every change goes through `settle`, so a piano roll follows its sounds. */
 import { useState } from "react";
 import type { Dict, Info } from "@/lib/web-render";
-import { channelName, flag, ints, kindName, num, scenePatterns, set, storePatterns, str } from "@/lib/plan";
+import { channelName, flag, ints, num, scenePatterns, set, storePatterns, str } from "@/lib/plan";
 import { ChannelPicker, SongMap, TrackPicker } from "./Pickers";
-import { Check, Field, NumberInput, Section, Segments, Select, Slider, Tabs, TextInput, textButton } from "./ui";
+import { Check, Field, Folded, Menu, NumberInput, Section, Segments, Select, Slider, Tabs, TextInput, textButton, useStored } from "./ui";
 
-export type SceneTab = "sound" | "picture" | "transition";
+export type SceneTab = "picture" | "sound" | "transition" | "extras";
 
 export function SceneEditor({
   d,
@@ -18,38 +19,55 @@ export function SceneEditor({
   tab,
   onTab,
   onChange,
+  onPlay,
+  onListen,
   onDuplicate,
   onDelete,
-  extraTabs = [],
-  renderExtra,
+  extras,
 }: {
   d: Dict;
   n: number;
   first: boolean;
   info: Info;
   top: Dict;
-  tab: string;
-  onTab: (t: string) => void;
+  tab: SceneTab;
+  onTab: (t: SceneTab) => void;
   onChange: (d: Dict) => void;
+  onPlay: () => void;
+  onListen: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
-  extraTabs?: [string, string][];
-  renderExtra?: (tab: string) => React.ReactNode;
+  /** its reactions and overlays */
+  extras: React.ReactNode;
 }) {
   const kind = str(d, "kind", "playlist");
   const setKey = (k: string, v: unknown) => onChange(set(d, k, v));
+  const count =
+    (Array.isArray(d.reactions) ? d.reactions.length : 0) +
+    (Array.isArray(d.overlays) ? d.overlays.length : 0) +
+    (kind === "playlist" && flag(d, "visualizer") ? 1 : 0) +
+    (kind === "playlist" && flag(d, "flower") ? 1 : 0);
 
   return (
     <div className="flex flex-col gap-9">
       <div>
         <div className="flex items-center gap-4">
-          <span className="text-[11px] font-semibold tracking-[0.12em] text-pink uppercase">
-            {n ? `Scene ${n}` : "Left out"} · {kindName[kind] ?? kind}
-          </span>
+          <span className={`text-[11px] font-semibold tracking-[0.12em] uppercase ${n ? "text-pink" : "text-muted"}`}>{n ? `Scene ${n}` : "Left out"}</span>
           <span className="flex-1" />
           <Check checked={!d.skip} onChange={(on) => setKey("skip", on ? undefined : true)}>
             In the video
           </Check>
+          <Menu
+            label="More for this scene"
+            items={[
+              ["Play in preview", onPlay, !n],
+              ["Listen from here", onListen, !n],
+              null,
+              ["Duplicate", onDuplicate],
+              null,
+              ["Delete scene", onDelete],
+            ]}
+          />
         </div>
         <textarea
           className="mt-3 w-full resize-none bg-transparent text-[30px] leading-[1.15] font-semibold tracking-[-0.02em] text-ink outline-none placeholder:text-faint"
@@ -64,29 +82,48 @@ export function SceneEditor({
           placeholder="Subtitle or credit, e.g. @yourname"
           onChange={(e) => setKey("subtitle", e.target.value)}
         />
-        <div className="mt-4 flex flex-wrap gap-5">
-          <button type="button" className={textButton} onClick={onDuplicate}>
-            Duplicate
-          </button>
-          <button type="button" className={textButton} onClick={onDelete}>
-            Delete
-          </button>
-        </div>
       </div>
 
       <SongSection d={d} info={info} onChange={onChange} />
 
       <div className="flex flex-col gap-7">
-        <Tabs
+        <Tabs<SceneTab>
           value={tab}
           onChange={onTab}
-          tabs={[["sound", "Sound"], ["picture", "Picture"], ["transition", "Transition"], ...extraTabs]}
+          tabs={[
+            ["picture", "Picture"],
+            ["sound", "Sound"],
+            ["transition", "In & out"],
+            ["extras", count ? `Extras  ${count}` : "Extras"],
+          ]}
         />
-        <div className="flex flex-col gap-6">
-          {tab === "sound" && <SoundSection d={d} info={info} kind={kind} top={top} onChange={onChange} />}
+        <div key={tab} className="tab-in flex flex-col gap-6">
           {tab === "picture" && <PictureSection d={d} info={info} kind={kind} onChange={onChange} />}
+          {tab === "sound" && <SoundSection d={d} info={info} kind={kind} top={top} onChange={onChange} />}
           {tab === "transition" && <TransitionSection d={d} info={info} first={first} top={top} onChange={onChange} />}
-          {renderExtra?.(tab)}
+          {tab === "extras" && (
+            <div className="flex flex-col gap-10">
+              {kind === "playlist" && (
+                <Section title="Decorations">
+                  <Field label="Waveform box" help="A box under the playlist with the sound's waveform, moving with it.">
+                    <div className="flex h-10 items-center">
+                      <Check checked={flag(d, "visualizer")} onChange={(v) => onChange(set(d, "visualizer", v || undefined))}>
+                        On
+                      </Check>
+                    </div>
+                  </Field>
+                  <Field label="Sakura flower" help="A flower spinning next to the title.">
+                    <div className="flex h-10 items-center">
+                      <Check checked={flag(d, "flower")} onChange={(v) => onChange(set(d, "flower", v || undefined))}>
+                        On
+                      </Check>
+                    </div>
+                  </Field>
+                </Section>
+              )}
+              {extras}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -269,34 +306,38 @@ function Playlist({ d, info, onChange }: { d: Dict; info: Info; onChange: (d: Di
           <TrackPicker value={ints(d, "tracks") ?? []} onChange={(v) => onChange(set(d, "tracks", v))} info={info} />
         </div>
       )}
-      <Field label="Extras">
-        <div className="flex h-10 flex-wrap items-center gap-6">
-          <Check checked={flag(d, "visualizer")} onChange={(v) => onChange(set(d, "visualizer", v))}>
-            Waveform box
-          </Check>
-          <Check checked={flag(d, "flower")} onChange={(v) => onChange(set(d, "flower", v))}>
-            Sakura flower
-          </Check>
-        </div>
-      </Field>
+      <FineTune d={d} onChange={onChange} />
+    </>
+  );
+}
+
+/** where the playhead sits, how many bars fit, the room under the title: rarely touched */
+function FineTune({ d, onChange }: { d: Dict; onChange?: (d: Dict) => void }) {
+  const [open, setOpen] = useStored("fineTune", false);
+  const playhead = num(d, "playhead", 0.33);
+  const visible = num(d, "visible_bars", 3);
+  const gap = num(d, "title_gap", 26);
+  const change = onChange ?? (() => {});
+  return (
+    <Folded title="Fine-tune" open={open} onOpen={setOpen} changed={playhead !== 0.33 || visible !== 3 || gap !== 26}>
       <Field label="Playhead at">
         <Slider
-          value={num(d, "playhead", 0.33)}
+          value={playhead}
           min={0}
           max={0.6}
           step={0.01}
           def={0.33}
           format={(v) => (v < 0.08 ? "far left" : v < 0.25 ? "left" : v < 0.42 ? "a third in" : "middle")}
-          onChange={(v) => onChange(set(d, "playhead", v))}
+          onChange={(v) => change(set(d, "playhead", v))}
         />
       </Field>
       <Field label="Bars on screen">
-        <NumberInput value={num(d, "visible_bars", 3)} min={1} max={16} step={0.5} unit="bars" onChange={(v) => onChange(set(d, "visible_bars", v === 3 ? undefined : v))} />
+        <NumberInput value={visible} min={1} max={16} step={0.5} unit="bars" onChange={(v) => change(set(d, "visible_bars", v === 3 ? undefined : v))} />
       </Field>
-      <Field label="Space under title">
-        <Slider value={num(d, "title_gap", 26)} min={0} max={160} step={2} def={26} unit="px" onChange={(v) => onChange(set(d, "title_gap", v))} />
+      <Field label="Room under title">
+        <Slider value={gap} min={0} max={160} step={2} def={26} unit="px" onChange={(v) => change(set(d, "title_gap", v))} />
       </Field>
-    </>
+    </Folded>
   );
 }
 

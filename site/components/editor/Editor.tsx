@@ -1,21 +1,24 @@
 "use client";
-/* More options: every setting, behind the simple screen (Simple.tsx). The video's parts on the left
-   (the song, the intro, the scenes, settings), the one you're on to the right, as the Mac app lays it
-   out. The plan is kept here as a Draft (lib/plan.ts). */
+/* The editor, laid out as the Mac app: the project and its two big buttons on top; on the left the
+   look, the part of the song, and the video itself (the intro, then the scenes in the order they
+   play, the ones left out folded away); the one you're on in the middle; the preview on the right,
+   with a play button. The plan is kept here as a Draft (lib/plan.ts). */
 import { useRef, useState } from "react";
 import type { Dict, Info, OverlayBox } from "@/lib/web-render";
-import { duplicate, estimateSeconds, kindName, newScene, sceneTitle, settle, str, type Draft } from "@/lib/plan";
+import { channelName, duplicate, estimateSeconds, ints, kindName, newScene, num, sceneTitle, settle, str, type Draft } from "@/lib/plan";
 import { IntroEditor } from "./IntroEditor";
-import { ListenBar, PreviewPane, loadingNote, useListen, type Handles } from "./Preview";
+import { ListenBar, PreviewPane, loadingNote, useListen, type Handles, type PreviewControls } from "./Preview";
 import { OverlaysSection, overlayItems, storeOverlays } from "./Overlays";
 import { ReactionsSection } from "./Reactions";
 import { stop, useLoading } from "./studio";
-import { SceneEditor } from "./SceneEditor";
-import { SettingsEditor } from "./SettingsEditor";
+import { SceneEditor, type SceneTab } from "./SceneEditor";
+import { DEFAULT_ACCENT, SettingsEditor } from "./SettingsEditor";
 import { SectionPane } from "./SectionPane";
-import { Eye, dark, light } from "./ui";
+import { Eye, Section, Spinner, dark, light, useStored } from "./ui";
 
 export type Pane = "song" | "intro" | "settings" | string; // or a scene's id
+
+const SCENE_TABS: SceneTab[] = ["picture", "sound", "transition", "extras"];
 
 export function Editor({
   info,
@@ -26,7 +29,9 @@ export function Editor({
   planning,
   onReplan,
   onRender,
-  onSimple,
+  onNew,
+  restored,
+  onStartOver,
   onSavePlan,
   onOpenPlan,
 }: {
@@ -38,8 +43,11 @@ export function Editor({
   planning: boolean;
   onReplan: (section: [number, number]) => void;
   onRender: () => void;
-  /** back to the simple screen */
-  onSimple: () => void;
+  /** close this project, to open another */
+  onNew: () => void;
+  /** the plan is the one kept from your last visit */
+  restored: boolean;
+  onStartOver: () => void;
   onSavePlan: () => void;
   /** an error to show, or null */
   onOpenPlan: (f: File) => Promise<string | null>;
@@ -48,19 +56,26 @@ export function Editor({
   const [planNote, setPlanNote] = useState<string | null>(null);
   const loading = useLoading();
   const { listen, mixing, error: listenError, edited, start: listenFrom, close: closeListen } = useListen(draft);
+  const preview = useRef<PreviewControls>(null);
   // the preview: where you scrubbed to and the overlay picked, per scene ("intro" or its id)
   const [chosen, setChosen] = useState<Record<string, number>>({});
   const [picked, setPicked] = useState<Record<string, number | null>>({});
   const boxes = useRef<Record<string, OverlayBox[]>>({});
-  const [tab, setTab] = useState("sound");
+  const [storedTab, setTab] = useStored<string>("sceneTab", "picture");
+  const tab = (SCENE_TABS.includes(storedTab as SceneTab) ? storedTab : "picture") as SceneTab;
   const [adding, setAdding] = useState(false);
   const [dragging, setDragging] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
+  const [showLeftOut, setShowLeftOut] = useStored("showLeftOut", false);
   const included = draft.scenes.filter((s) => !s.d.skip).length;
+  const leftOut = draft.scenes.length - included;
   const secs = estimateSeconds(draft, info);
   const sceneIndex = draft.scenes.findIndex((s) => s.id === pane);
   const scene = sceneIndex >= 0 ? draft.scenes[sceneIndex] : null;
   const firstIn = draft.scenes.findIndex((s) => !s.d.skip);
+  // the fold opens by itself when the scene you're on is left out
+  const leftOutOpen = showLeftOut || !!scene?.d.skip;
+  const videoNumber = (i: number) => (draft.scenes[i].d.skip ? 0 : draft.scenes.slice(0, i + 1).filter((x) => !x.d.skip).length);
 
   const setScene = (id: string, d: Dict) =>
     onDraft({ ...draft, scenes: draft.scenes.map((s) => (s.id === id ? { ...s, d: settle(s.d, d, info) } : s)) });
@@ -71,8 +86,11 @@ export function Editor({
     onPane(item.id);
     setAdding(false);
   };
-  // Listen: the soundtrack, from the scene you're on
-  const listenNow = () => void listenFrom(pane);
+  // Listen: the soundtrack, from the scene you're on (the preview's clip stops)
+  const listenNow = (from: string = pane) => {
+    preview.current?.pause();
+    void listenFrom(from);
+  };
 
   // an overlay picked in its list or on the preview: the preview goes to a moment it's up, if it isn't
   const pick = (target: string, items: Dict[]) => (i: number | null) => {
@@ -109,22 +127,103 @@ export function Editor({
     onDraft({ ...draft, scenes: sc });
   };
 
+  // a scene's row: dragged to reorder, the eye leaves it out or puts it back
+  const row = (i: number, last: boolean) => {
+    const s = draft.scenes[i];
+    const on = !s.d.skip;
+    return (
+      <li
+        key={s.id}
+        draggable
+        onDragStart={(e) => {
+          setDragging(i);
+          e.dataTransfer.effectAllowed = "move";
+        }}
+        onDragOver={(e) => {
+          if (dragging === null) return;
+          e.preventDefault();
+          const r = e.currentTarget.getBoundingClientRect();
+          setOver(e.clientY < r.top + r.height / 2 ? i : i + 1);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          if (dragging !== null && over !== null) move(dragging, over);
+          setDragging(null);
+          setOver(null);
+        }}
+        onDragEnd={() => {
+          setDragging(null);
+          setOver(null);
+        }}
+        className={`relative ${dragging === i ? "opacity-40" : ""}`}
+      >
+        {over === i && dragging !== null && <span className="absolute -top-px right-2 left-2 h-0.5 rounded-full bg-pink" />}
+        {over === i + 1 && dragging !== null && last && <span className="absolute right-2 -bottom-px left-2 h-0.5 rounded-full bg-pink" />}
+        <div
+          className={`group flex min-h-12 cursor-pointer items-center gap-2.5 rounded-[12px] px-3 py-1.5 transition-colors ${pane === s.id ? "bg-field" : "hover:bg-field/60"}`}
+          onClick={() => onPane(s.id)}
+        >
+          <span className="w-4 shrink-0 text-right text-[11px] font-semibold text-pink tabular-nums">{on ? videoNumber(i) : ""}</span>
+          <KindIcon kind={str(s.d, "kind", "playlist")} className={on ? "text-muted" : "text-faint"} />
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className={`truncate text-[14px] ${on ? "font-medium text-ink" : "text-faint"}`}>{sceneTitle(s.d)}</span>
+            <span className={`truncate text-[11.5px] tabular-nums ${on ? "text-muted" : "text-faint"}`}>{caption(s.d, info)}</span>
+          </span>
+          <button
+            type="button"
+            title={on ? "Leave it out of the video" : "Put it back in the video"}
+            aria-pressed={on}
+            className={`shrink-0 ${on ? "text-muted opacity-0 group-hover:opacity-100 focus:opacity-100" : "text-faint"} hover:text-ink`}
+            onClick={(e) => {
+              e.stopPropagation();
+              setScene(s.id, { ...s.d, skip: on ? true : undefined });
+            }}
+          >
+            <Eye open={on} className="size-[17px]" />
+          </button>
+        </div>
+      </li>
+    );
+  };
+  const inVideo = draft.scenes.map((s, i) => [s, i] as const).filter(([s]) => !s.d.skip);
+  const outOfVideo = draft.scenes.map((s, i) => [s, i] as const).filter(([s]) => s.d.skip);
+  const dragEvents = {
+    onDragLeave: (e: React.DragEvent) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(null);
+    },
+  };
+
   return (
     <div className="flex flex-1 flex-col">
-      <header className="flex flex-wrap items-center gap-x-5 gap-y-3 border-b border-hair px-5 py-4 sm:px-7">
-        <button type="button" className={light} onClick={onSimple}>
-          <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M10 3 5 8l5 5" />
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-hair px-5 py-4 sm:px-7">
+        <button
+          type="button"
+          className="grid size-10 shrink-0 place-items-center rounded-full bg-black/[0.06] text-ink hover:bg-black/[0.1]"
+          onClick={onNew}
+          title="Close this project and open another"
+          aria-label="Open another project"
+        >
+          <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M2 4.5c0-.6.4-1 1-1h3l1.5 1.5H13c.6 0 1 .4 1 1V12c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1Z" />
           </svg>
-          Back
         </button>
-        <h2 className="text-[22px] font-semibold tracking-[-0.02em] text-ink">More options</h2>
-        <span className="text-[14px] text-muted tabular-nums">
-          {included} {included === 1 ? "scene" : "scenes"} · about {clock(secs)}
-        </span>
+        <div className="min-w-0">
+          <h2 className="truncate text-[19px] font-semibold tracking-[-0.02em] text-ink">{info.name}</h2>
+          <p className="text-[13px] text-muted tabular-nums">
+            {included} {included === 1 ? "scene" : "scenes"} · about {clock(secs)}
+            {restored && (
+              <>
+                {" · "}your last edits are back.{" "}
+                <button type="button" className="font-medium text-pink hover:text-pink-deep" onClick={onStartOver}>
+                  Start fresh
+                </button>
+              </>
+            )}
+          </p>
+        </div>
         <span className="flex-1" />
         {listenError && <span className="text-[13px] text-pink-deep">{listenError}</span>}
-        <button className={light} onClick={listenNow} disabled={mixing || planning || included === 0} title="The soundtrack, from the scene you're on">
+        <button className={light} onClick={() => listenNow()} disabled={mixing || planning || included === 0} title="The whole soundtrack, from the scene you're on">
           {mixing ? (loading ? loadingNote(loading) : "Mixing…") : "Listen"}
         </button>
         <button
@@ -135,109 +234,93 @@ export function Editor({
             onRender();
           }}
           disabled={planning || included === 0}
+          title={included === 0 ? "Put at least one scene in the video" : undefined}
         >
           {planning ? "Planning…" : "Make my video"}
         </button>
       </header>
-      {listen && (
-        <ListenBar
-          listen={listen}
-          draft={draft}
-          edited={edited}
-          onAgain={listenNow}
-          onClose={closeListen}
-          onScene={onPane}
-        />
-      )}
+      {listen && <ListenBar listen={listen} draft={draft} edited={edited} onAgain={() => listenNow()} onClose={closeListen} onScene={onPane} />}
 
-      <div className={`grid flex-1 lg:grid-cols-[260px_minmax(0,1fr)] ${pane === "song" ? "" : "xl:grid-cols-[260px_minmax(0,1fr)_300px]"}`}>
-        <nav className="flex flex-col gap-1 border-b border-hair p-3 lg:col-start-1 lg:row-start-1 lg:border-r lg:border-b-0">
-          <NavItem active={pane === "song"} onClick={() => onPane("song")} label="Part of the song" note={sectionNote(draft)} />
-          <NavItem active={pane === "intro"} onClick={() => onPane("intro")} label="Intro" note={str(draft.intro, "intro_text") || "no hook"} />
+      <div className={`grid flex-1 lg:grid-cols-[272px_minmax(0,1fr)] ${pane === "song" ? "" : "xl:grid-cols-[272px_minmax(0,1fr)_300px]"}`}>
+        <nav className="flex flex-col gap-0.5 border-b border-hair p-3 lg:col-start-1 lg:row-start-1 lg:border-r lg:border-b-0">
+          <ToolRow active={pane === "settings"} onClick={() => onPane("settings")} title="Look & settings" icon={<Swatch color={str(draft.top, "accent", DEFAULT_ACCENT)} />} />
+          <ToolRow
+            active={pane === "song"}
+            onClick={() => onPane("song")}
+            title="Part of the song"
+            detail={planning ? undefined : sectionNote(draft)}
+            icon={
+              planning ? (
+                <Spinner className="size-4 border-2" />
+              ) : (
+                <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M6 12.5V3.5l7-1.5v9" />
+                  <circle cx="4.3" cy="12.5" r="1.8" />
+                  <circle cx="11.3" cy="11" r="1.8" />
+                </svg>
+              )
+            }
+          />
 
-          <div className="mt-4 mb-1 flex items-center justify-between px-3">
-            <span className="text-[11px] font-semibold tracking-[0.12em] text-muted uppercase">Scenes</span>
+          <div className="mt-5 mb-1 flex items-center gap-2 px-3">
+            <span className="text-[11px] font-semibold tracking-[0.12em] text-muted uppercase">Video</span>
+            <span className="text-[11px] text-faint tabular-nums">{clock(secs)}</span>
+            <span className="flex-1" />
             <button type="button" className="text-[13px] font-medium text-pink hover:text-pink-deep" onClick={() => setAdding(!adding)}>
-              {adding ? "Cancel" : "+ Add"}
+              {adding ? "Cancel" : "+ Add scene"}
             </button>
           </div>
           {adding && (
             <div className="mb-2 flex flex-wrap gap-1.5 px-2">
               {Object.entries(kindName).map(([k, label]) => (
-                <button key={k} type="button" className="h-8 rounded-full bg-field px-3 text-[13px] font-medium text-ink hover:bg-black/[0.08]" onClick={() => add(k)}>
+                <button key={k} type="button" className="flex h-8 items-center gap-1.5 rounded-full bg-field px-3 text-[13px] font-medium text-ink hover:bg-black/[0.08]" onClick={() => add(k)}>
+                  <KindIcon kind={k} className="text-muted" />
                   {label}
                 </button>
               ))}
             </div>
           )}
-          <ol
-            className={planning ? "opacity-50" : ""}
-            onDragLeave={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(null);
-            }}
+          <button
+            type="button"
+            onClick={() => onPane("intro")}
+            className={`flex min-h-12 w-full items-center gap-2.5 rounded-[12px] px-3 py-1.5 text-left transition-colors ${pane === "intro" ? "bg-field" : "hover:bg-field/60"}`}
           >
-            {draft.scenes.map((s, i) => {
-              const on = !s.d.skip;
-              const n = draft.scenes.slice(0, i + 1).filter((x) => !x.d.skip).length;
-              return (
-                <li
-                  key={s.id}
-                  draggable
-                  onDragStart={(e) => {
-                    setDragging(i);
-                    e.dataTransfer.effectAllowed = "move";
-                  }}
-                  onDragOver={(e) => {
-                    if (dragging === null) return;
-                    e.preventDefault();
-                    const r = e.currentTarget.getBoundingClientRect();
-                    setOver(e.clientY < r.top + r.height / 2 ? i : i + 1);
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    if (dragging !== null && over !== null) move(dragging, over);
-                    setDragging(null);
-                    setOver(null);
-                  }}
-                  onDragEnd={() => {
-                    setDragging(null);
-                    setOver(null);
-                  }}
-                  className={`relative ${dragging === i ? "opacity-40" : ""}`}
-                >
-                  {over === i && dragging !== null && <span className="absolute -top-px right-2 left-2 h-0.5 rounded-full bg-pink" />}
-                  {over === i + 1 && dragging !== null && i === draft.scenes.length - 1 && (
-                    <span className="absolute right-2 -bottom-px left-2 h-0.5 rounded-full bg-pink" />
-                  )}
-                  <div
-                    className={`group flex h-11 cursor-pointer items-center gap-3 rounded-[12px] px-3 transition-colors ${
-                      pane === s.id ? "bg-field" : "hover:bg-field/60"
-                    }`}
-                    onClick={() => onPane(s.id)}
-                  >
-                    <span className="w-4 shrink-0 text-right text-[11px] text-pink tabular-nums">{on ? n : ""}</span>
-                    <span className={`min-w-0 flex-1 truncate text-[14px] ${on ? "text-ink" : "text-faint"}`}>{sceneTitle(s.d)}</span>
-                    <button
-                      type="button"
-                      title={on ? "Leave it out" : "Put it back"}
-                      aria-pressed={on}
-                      className={`shrink-0 ${on ? "text-muted opacity-0 group-hover:opacity-100 focus:opacity-100" : "text-faint"} hover:text-ink`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setScene(s.id, { ...s.d, skip: on ? true : undefined });
-                      }}
-                    >
-                      <Eye open={on} className="size-[17px]" />
-                    </button>
-                  </div>
-                </li>
-              );
-            })}
+            <span className="w-4 shrink-0" />
+            <svg viewBox="0 0 16 16" className="size-4 shrink-0 text-muted" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="5.5" y="1.5" width="5" height="8.5" rx="2.5" />
+              <path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2" />
+            </svg>
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="text-[14px] font-medium text-ink">Intro</span>
+              <span className="truncate text-[11.5px] text-muted">{str(draft.intro, "intro_text") || "no hook"}</span>
+            </span>
+          </button>
+          <ol className={planning ? "opacity-50" : ""} {...dragEvents}>
+            {inVideo.map(([, i], k) => row(i, k === inVideo.length - 1))}
           </ol>
+          {included === 0 && <p className="px-3 py-2 text-[13px] text-faint">Nothing in the video yet. Put a scene back with its eye.</p>}
 
-          <div className="mt-4">
-            <NavItem active={pane === "settings"} onClick={() => onPane("settings")} label="Look & feel" note="colour, mascot, gaps" />
-          </div>
+          {leftOut > 0 && (
+            <div className="mt-3">
+              <button
+                type="button"
+                className="flex h-8 items-center gap-2 px-3 text-[11px] font-semibold tracking-[0.12em] text-muted uppercase hover:text-ink"
+                onClick={() => setShowLeftOut(!leftOutOpen)}
+                aria-expanded={leftOutOpen}
+              >
+                <svg viewBox="0 0 12 12" className={`size-2.5 transition-transform ${leftOutOpen ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M4.5 2.5 8 6l-3.5 3.5" />
+                </svg>
+                Left out
+                <span className="text-faint tabular-nums">{leftOut}</span>
+              </button>
+              {leftOutOpen && (
+                <ol className={planning ? "opacity-50" : ""} {...dragEvents}>
+                  {outOfVideo.map(([, i], k) => row(i, k === outOfVideo.length - 1))}
+                </ol>
+              )}
+            </div>
+          )}
         </nav>
 
         <main className="min-w-0 p-5 sm:p-9 lg:col-start-2 lg:row-span-2 lg:row-start-1 xl:row-span-1">
@@ -249,9 +332,9 @@ export function Editor({
               info={info}
               top={draft.top}
               onChange={(intro) => onDraft({ ...draft, intro })}
-              extraTabs={[["overlays", "Overlays"]]}
-              renderExtra={(t) =>
-                t === "overlays" && (
+              extrasCount={overlayItems(draft.intro, "intro_overlays").length}
+              extras={
+                <Section title="Overlays">
                   <OverlaysSection
                     d={draft.intro}
                     dKey="intro_overlays"
@@ -261,15 +344,14 @@ export function Editor({
                     onPick={pick("intro", overlayItems(draft.intro, "intro_overlays"))}
                     onChange={(intro) => onDraft({ ...draft, intro })}
                   />
-                )
+                </Section>
               }
             />
           ) : pane === "settings" ? (
             <div className="flex flex-col gap-10">
               <SettingsEditor top={draft.top} info={info} onChange={(top) => onDraft({ ...draft, top })} />
-              <section className="flex flex-col gap-3">
-                <h3 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Plan file</h3>
-                <p className="text-[13px] text-faint">Your edits are kept in this browser. Save them as a file to open on another computer or in the Mac app.</p>
+              <Section title="Plan file">
+                <p className="-mt-2 text-[13px] text-faint">Your edits are kept in this browser. Save them as a file to open on another computer or in the Mac app.</p>
                 <div className="flex flex-wrap gap-3">
                   <button type="button" className={light} onClick={onSavePlan}>
                     Save plan
@@ -290,37 +372,38 @@ export function Editor({
                   />
                 </div>
                 {planNote && <p className="text-[13px] text-pink-deep">{planNote}</p>}
-              </section>
+              </Section>
             </div>
           ) : scene ? (
             <SceneEditor
               key={scene.id}
               d={scene.d}
-              n={scene.d.skip ? 0 : draft.scenes.slice(0, sceneIndex + 1).filter((x) => !x.d.skip).length}
+              n={videoNumber(sceneIndex)}
               first={sceneIndex === firstIn}
               info={info}
               top={draft.top}
               tab={tab}
               onTab={setTab}
               onChange={(d) => setScene(scene.id, d)}
-              extraTabs={[
-                ["overlays", "Overlays"],
-                ["reactions", "Reactions"],
-              ]}
-              renderExtra={(t) =>
-                t === "overlays" ? (
-                  <OverlaysSection
-                    d={scene.d}
-                    dKey="overlays"
-                    hook={false}
-                    info={info}
-                    picked={picked[scene.id] ?? null}
-                    onPick={pick(scene.id, overlayItems(scene.d, "overlays"))}
-                    onChange={(d) => setScene(scene.id, d)}
-                  />
-                ) : t === "reactions" ? (
-                  <ReactionsSection d={scene.d} info={info} onChange={(d) => setScene(scene.id, d)} />
-                ) : null
+              onPlay={() => preview.current?.play()}
+              onListen={() => listenNow(scene.id)}
+              extras={
+                <>
+                  <Section title="Reactions">
+                    <ReactionsSection d={scene.d} info={info} onChange={(d) => setScene(scene.id, d)} />
+                  </Section>
+                  <Section title="Overlays">
+                    <OverlaysSection
+                      d={scene.d}
+                      dKey="overlays"
+                      hook={false}
+                      info={info}
+                      picked={picked[scene.id] ?? null}
+                      onPick={pick(scene.id, overlayItems(scene.d, "overlays"))}
+                      onChange={(d) => setScene(scene.id, d)}
+                    />
+                  </Section>
+                </>
               }
               onDuplicate={() => {
                 const c = duplicate(scene);
@@ -342,6 +425,7 @@ export function Editor({
         >
           <div className="mx-auto max-w-[300px] lg:sticky lg:top-24">
             <PreviewPane
+              ref={preview}
               draft={draft}
               pane={pane}
               chosen={chosen}
@@ -350,6 +434,7 @@ export function Editor({
               onShot={(target, b) => {
                 boxes.current[target] = b;
               }}
+              onPlaying={closeListen}
             />
           </div>
         </aside>
@@ -358,19 +443,55 @@ export function Editor({
   );
 }
 
-function NavItem({ active, onClick, label, note }: { active: boolean; onClick: () => void; label: string; note?: string }) {
+function ToolRow({ active, onClick, title, detail, icon }: { active: boolean; onClick: () => void; title: string; detail?: string; icon: React.ReactNode }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`flex min-h-11 w-full flex-col items-start justify-center rounded-[12px] px-3 py-1.5 text-left transition-colors ${
-        active ? "bg-field" : "hover:bg-field/60"
-      }`}
+      className={`flex h-11 w-full items-center gap-2.5 rounded-[12px] px-3 text-left transition-colors ${active ? "bg-field" : "hover:bg-field/60"}`}
     >
-      <span className="text-[14px] font-semibold text-ink">{label}</span>
-      {note && <span className="w-full truncate text-[12px] text-muted">{note}</span>}
+      <span className="grid w-4 shrink-0 place-items-center text-muted">{icon}</span>
+      <span className="flex-1 truncate text-[14px] font-medium text-ink">{title}</span>
+      {detail && <span className="shrink-0 text-[12px] text-muted tabular-nums">{detail}</span>}
     </button>
   );
+}
+
+function Swatch({ color }: { color: string }) {
+  return <span className="size-3.5 rounded-full shadow-[inset_0_0_0_1px_rgba(0,0,0,0.1)]" style={{ background: color }} />;
+}
+
+/** what a scene shows: a playlist, a piano roll, a sample's waveform */
+function KindIcon({ kind, className = "" }: { kind: string; className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" className={`size-4 shrink-0 ${className}`} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-label={kindName[kind]}>
+      {kind === "pianoroll" ? (
+        <>
+          <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+          <path d="M6 2.5v11M10 2.5v11M2 9h12" />
+        </>
+      ) : kind === "waveform" ? (
+        <path d="M1.5 8h1.5M4.5 5v6M7 2.5v11M9.5 4.5v7M12 6.5v3M14.5 8h0" />
+      ) : (
+        <path d="M2 4h3M7 4h7M2 8h6M10 8h4M2 12h2M6 12h8" />
+      )}
+    </svg>
+  );
+}
+
+/** under a scene's title: what you hear, how long, and anything set off the usual */
+function caption(d: Dict, info: Info) {
+  const bars = Math.round(num(d, "bars", 4));
+  const parts: string[] = [];
+  const heard = ints(d, "audio");
+  if (d.audio === "sample") parts.push(str(d, "label") || "The sample");
+  else if (heard) parts.push(heard.length === 1 ? channelName(info, heard[0]) : `${heard.length} sounds`);
+  else parts.push("Full mix");
+  parts.push(bars === 1 ? "1 bar" : `${bars} bars`);
+  const g = num(d, "gain_db", 0);
+  if (g) parts.push(`${g > 0 ? "+" : ""}${g.toFixed(1)} dB`);
+  if (d.seamless === true) parts.push("flows on");
+  return parts.join(" · ");
 }
 
 export function sectionOf(draft: Draft, info: Info): [number, number] {

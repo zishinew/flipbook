@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Editor, type Pane } from "@/components/editor/Editor";
-import { Simple } from "@/components/editor/Simple";
 import { LoadingContext, StudioContext, type Studio } from "@/components/editor/studio";
 import { dark, Spinner } from "@/components/editor/ui";
 import { fromPlan, toPlan, type Draft } from "@/lib/plan";
@@ -22,8 +21,7 @@ import {
   type ProjectFile,
 } from "@/lib/web-render";
 
-/** full: "More options" is open, instead of the simple screen */
-type Editing = { project: Project; info: Info; draft: Draft; pane: Pane; planning: boolean; restored?: boolean; full?: boolean };
+type Editing = { project: Project; info: Info; draft: Draft; pane: Pane; planning: boolean; restored?: boolean };
 
 /** a plan kept in this browser, with what it was made for */
 type Kept = { plan: Plan; channels: number; tracks: number; at: number };
@@ -80,7 +78,7 @@ export function WebApp() {
     await kept.del(`plan:${state.project.name}`);
     await session.current?.forgetUploads();
     const draft = fromPlan(suggested.current);
-    edit((e) => ({ ...e, draft, pane: "intro", restored: false, full: false }));
+    edit((e) => ({ ...e, draft, pane: "intro", restored: false }));
   }
 
   // a plan as a file: to keep, or to open again (a Mac app plan too: its own files are left out)
@@ -118,9 +116,10 @@ export function WebApp() {
   // a dev-only door for automated checks (a native folder picker can't be driven)
   useEffect(() => {
     if (process.env.NODE_ENV === "production") return;
-    const w = window as unknown as { flipbookOpen?: (f: ProjectFile[]) => void; flipbookState?: () => State };
+    const w = window as unknown as { flipbookOpen?: (f: ProjectFile[]) => void; flipbookState?: () => State; flipbookSession?: () => Session | null };
     w.flipbookOpen = (f) => void open(f);
     w.flipbookState = () => state;
+    w.flipbookSession = () => session.current;
   });
 
   const open = useCallback(async (files: ProjectFile[]) => {
@@ -179,7 +178,7 @@ export function WebApp() {
 
   async function render() {
     if (state.kind !== "editing" || state.planning) return;
-    const back: Editing = { project: state.project, info: state.info, draft: state.draft, pane: state.pane, planning: false, full: state.full };
+    const back: Editing = { project: state.project, info: state.info, draft: state.draft, pane: state.pane, planning: false };
     const s = session.current!;
     const t = performance.now();
     setState({ kind: "rendering", back, progress: { stage: "decoding" } });
@@ -194,7 +193,7 @@ export function WebApp() {
   function backToEditing() {
     if (state.kind !== "done") return;
     URL.revokeObjectURL(state.url);
-    setState({ kind: "editing", ...state.back, full: false });
+    setState({ kind: "editing", ...state.back });
   }
 
   function reset() {
@@ -225,6 +224,8 @@ export function WebApp() {
       },
       setMascot: (file) => session.current!.setMascot(file),
       section: (a, b) => session.current!.section(plan(), a, b, setLoading),
+      clip: (p, seconds, onProgress) => session.current!.clip(p, seconds, onProgress),
+      cancelClip: () => session.current?.cancelClip(),
     };
   }, []);
 
@@ -235,7 +236,7 @@ export function WebApp() {
     void open(await fromDrop(e.dataTransfer));
   }
 
-  const wide = state.kind === "editing" && state.full;
+  const wide = state.kind === "editing";
   const step = state.kind === "idle" || state.kind === "error" || state.kind === "opening" ? 1 : state.kind === "editing" ? 2 : 3;
   return (
     <div className={`mx-auto ${wide ? "max-w-[1480px]" : "max-w-[1080px]"}`}>
@@ -287,34 +288,21 @@ export function WebApp() {
           ) : state.kind === "editing" ? (
             <StudioContext.Provider value={studio}>
               <LoadingContext.Provider value={loading}>
-                {state.full ? (
-                  <Editor
-                    info={state.info}
-                    draft={state.draft}
-                    onDraft={(draft) => edit((e) => ({ ...e, draft }))}
-                    pane={state.pane}
-                    onPane={(pane) => edit((e) => ({ ...e, pane }))}
-                    planning={state.planning}
-                    onReplan={replan}
-                    onRender={render}
-                    onSimple={() => edit((e) => ({ ...e, full: false }))}
-                    onSavePlan={savePlan}
-                    onOpenPlan={openPlan}
-                  />
-                ) : (
-                  <Simple
-                    info={state.info}
-                    draft={state.draft}
-                    onDraft={(draft) => edit((e) => ({ ...e, draft }))}
-                    planning={state.planning}
-                    onReplan={replan}
-                    onRender={render}
-                    onMore={() => edit((e) => ({ ...e, full: true }))}
-                    onNew={reset}
-                    restored={!!state.restored}
-                    onStartOver={startOver}
-                  />
-                )}
+                <Editor
+                  info={state.info}
+                  draft={state.draft}
+                  onDraft={(draft) => edit((e) => ({ ...e, draft }))}
+                  pane={state.pane}
+                  onPane={(pane) => edit((e) => ({ ...e, pane }))}
+                  planning={state.planning}
+                  onReplan={replan}
+                  onRender={render}
+                  onNew={reset}
+                  restored={!!state.restored}
+                  onStartOver={startOver}
+                  onSavePlan={savePlan}
+                  onOpenPlan={openPlan}
+                />
               </LoadingContext.Provider>
             </StudioContext.Provider>
           ) : state.kind === "rendering" ? (

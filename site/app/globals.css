@@ -89,6 +89,10 @@ body {
   animation: rise 0.9s var(--ease-out-soft) both;
   animation-delay: var(--delay, 0ms);
 }
+/* a tab's settings fading in as you switch to it */
+.tab-in {
+  animation: rise 0.22s var(--ease-out-soft) both;
+}
 
 /* if scripts never run, the opening still gets out of the way */
 @keyframes intro-out {
@@ -370,7 +374,8 @@ body {
     transform: none;
     transition: none;
   }
-  .rise {
+  .rise,
+  .tab-in {
     animation: none;
   }
   .reel-spin,

@@ -25,6 +25,11 @@ const DEFAULTS: Band[] = [
 ];
 const OLD_KEYS = ["voice_low_cut", "voice_high_cut", "voice_low_db", "voice_mid_db", "voice_mid_hz", "voice_high_db"];
 
+/** the EQ was moved off flat */
+export function eqChanged(d: Dict) {
+  return Array.isArray(d.voice_eq) || OLD_KEYS.some((k) => d[k] !== undefined);
+}
+
 function bands(d: Dict): Band[] {
   if (Array.isArray(d.voice_eq)) {
     const bs = (d.voice_eq as Dict[]).map((o) => {
@@ -143,10 +148,9 @@ export function VoiceEQ({ d, onChange, spectrum }: { d: Dict; onChange: (d: Dict
     return [((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H];
   };
   const b = bs[sel];
-  const flat = !Array.isArray(d.voice_eq) && !OLD_KEYS.some((k) => d[k] !== undefined);
+  const flat = !eqChanged(d);
   return (
     <Section
-      title="EQ"
       aside={
         !flat && (
           <button type="button" className={textButton} onClick={() => onChange(write(d, DEFAULTS))}>

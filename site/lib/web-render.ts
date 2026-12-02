@@ -144,17 +144,22 @@ export function unsupported(): string | null {
 
 const CODECS = ["avc1.64002a", "avc1.4d002a", "avc1.42002a"]; // High, Main, Baseline at level 4.2
 
-/** An H.264 setup this browser can encode 1080×1920 at 60 fps with. Software first: every worker
- *  then makes the same stream headers, so their parts join into one file. */
-async function videoConfig(): Promise<VideoEncoderConfig> {
+/** the video's size, frame rate and bitrate: the finished video, or a quick clip for the preview */
+type Shape = { width: number; height: number; fps: number; bitrate: number };
+const FULL: Shape = { width: W, height: H, fps: FPS, bitrate: 16_000_000 };
+const QUICK: Shape = { width: 720, height: 1280, fps: 30, bitrate: 5_000_000 };
+
+/** An H.264 setup this browser can encode `shape` with. Software first: every worker then makes the
+ *  same stream headers, so their parts join into one file. */
+async function videoConfig(shape: Shape): Promise<VideoEncoderConfig> {
   for (const hardwareAcceleration of ["prefer-software", "no-preference"] as const) {
     for (const codec of CODECS) {
       const config: VideoEncoderConfig = {
         codec,
-        width: W,
-        height: H,
-        framerate: FPS,
-        bitrate: 16_000_000,
+        width: shape.width,
+        height: shape.height,
+        framerate: shape.fps,
+        bitrate: shape.bitrate,
         bitrateMode: "variable",
         latencyMode: "quality",
         hardwareAcceleration,
@@ -557,6 +562,12 @@ export class Session {
 
   /** the browser decodes `needs` into worker `py` (the song's files only inside its windows);
    *  returns the whole files (samples, voice line) as given, for other workers */
+  /** every whole file decoded so far (samples, voice lines), for helpers drawing a quick clip */
+  private wholeFiles = new Map<string, Decoded>();
+  private wholes(): Decoded[] {
+    return [...this.wholeFiles.values()];
+  }
+
   private async feed(py: Py, needs: Needs, onEach?: (done: number, total: number) => void): Promise<Decoded[]> {
     const bytesOf = new Map(this.project.files.map((f) => [f.path, f.file]));
     const whole: Decoded[] = [];
@@ -570,11 +581,13 @@ export class Session {
       const pcm = await decode(bytes, song ? needs.windows : null);
       if (pcm) {
         if (!song) whole.push({ path, data: pcm.buffer.slice(0) as ArrayBuffer, raw: false });
+        if (!song) this.wholeFiles.set(path, whole[whole.length - 1]);
         await py.call("decoded", { items: [{ path, data: pcm.buffer }] }, [pcm.buffer]);
       } else if (src || up) {
         // the browser can't (AIFF in Chrome): fltut reads the file itself
         const raw = up ? up.slice(0) : await src!.arrayBuffer();
         if (!song) whole.push({ path, data: raw.slice(0), raw: true });
+        if (!song) this.wholeFiles.set(path, whole[whole.length - 1]);
         await py.call("files", { files: [{ path, data: raw, mtime: 0 }] }, [raw]);
       }
       onEach?.(++done, jobs.length);
@@ -683,28 +696,10 @@ export class Session {
     onProgress({ stage: "decoding" });
     const needs = await builder.call<Needs>("needs", { plan });
     this.check();
-    const config = await videoConfig();
 
     // every other worker starts loading now, while the audio is decoded and the scenes built
-    const extra = workerCount() - 1;
-    let doneFrames = 0;
-    const chunks = new Map<number, ChunkMsg[]>();
-    const onChunk = (c: ChunkMsg) => {
-      const list = chunks.get(c.part) ?? [];
-      list.push(c);
-      chunks.set(c.part, list);
-    };
-    let nframes = 0;
-    let tDraw = performance.now();
-    const onFrames = (n: number) => {
-      doneFrames += n;
-      const rate = doneFrames / ((performance.now() - tDraw) / 1000);
-      onProgress({ stage: "drawing", done: doneFrames, total: nframes, eta: rate > 0 ? (nframes - doneFrames) / rate : undefined });
-    };
-    builder.on = { chunk: onChunk, progress: onFrames };
-    const helpers = Array.from({ length: extra }, () => this.spawn({ chunk: onChunk, progress: onFrames }));
-    const booted = helpers.map((h) => this.boot(h).then(() => h));
-    booted.forEach((p) => p.catch(() => {}));
+    const on: Events = {};
+    const helpers = this.helpers(on);
 
     // 1. the audio, decoded by the browser
     onProgress({ stage: "decoding", done: 0, total: needs.song.length + needs.whole.length });
@@ -714,17 +709,95 @@ export class Session {
     // 2. the scenes, and the video's sound, built once
     this.check();
     onProgress({ stage: "building" });
-    const built = await builder.call<{
-      nframes: number;
-      fps: number;
-      total: number;
-      memo: ArrayBuffer;
-      track: ArrayBuffer;
-    }>("build", { plan });
-    nframes = built.nframes;
-    const fps = built.fps;
+    const built = await builder.call<Built>("build", { plan });
 
-    // 3. the MP4: the soundtrack goes in now, the picture as its parts come in, in order
+    const blob = await this.film(plan, built, built.nframes, whole, on, helpers, FULL, onProgress);
+    await builder.call("free");
+    onProgress({ stage: "done" });
+    return blob;
+  }
+
+  private clipping: { cancelled: boolean } | null = null;
+
+  /** a quick clip for the preview to play: one scene, or the hook into the drop (`plan` has just
+   *  that), 720p at 30 fps, made from the audio the preview has decoded already. `seconds`, if
+   *  given, cuts it short. */
+  clip(plan: Plan, seconds: number | null, onProgress: (p: Progress) => void): Promise<Blob> {
+    const me = { cancelled: false };
+    this.clipping = me;
+    return this.lock(async () => {
+      if (me.cancelled) throw new Error("stopped");
+      await this.prepare(plan, (p) => p && onProgress(p));
+      if (me.cancelled) throw new Error("stopped");
+      const builder = this.workers[0];
+      const on: Events = {};
+      const helpers = this.helpers(on);
+      try {
+        onProgress({ stage: "building" });
+        const built = await builder.call<Built>("build", { plan, keep: true });
+        const nframes = seconds ? Math.min(built.nframes, Math.ceil(seconds * built.fps)) : built.nframes;
+        return await this.film(plan, built, nframes, this.wholes(), on, helpers, QUICK, onProgress, me);
+      } finally {
+        for (const w of this.workers.slice(1)) w.kill();
+        this.workers = [builder];
+        await builder.call("drop").catch(() => {});
+        if (this.clipping === me) this.clipping = null;
+      }
+    });
+  }
+
+  /** stop making the clip: no more parts are handed out (the one being drawn finishes) */
+  cancelClip() {
+    if (!this.clipping) return;
+    this.clipping.cancelled = true;
+    for (const w of this.workers.slice(1)) w.kill();
+  }
+
+  /** the other workers, loading while the first gets the scenes ready */
+  private helpers(on: Events): Promise<Py>[] {
+    const booted = Array.from({ length: workerCount() - 1 }, () => {
+      const h = this.spawn(on);
+      return this.boot(h).then(() => h);
+    });
+    booted.forEach((p) => p.catch(() => {}));
+    return booted;
+  }
+
+  /** the picture, drawn in parts by every worker, and the sound: an MP4 */
+  private async film(
+    plan: Plan,
+    built: Built,
+    nframes: number,
+    whole: Decoded[],
+    on: Events,
+    booted: Promise<Py>[],
+    shape: Shape,
+    onProgress: (p: Progress) => void,
+    clip?: { cancelled: boolean },
+  ): Promise<Blob> {
+    const builder = this.workers[0];
+    const config = await videoConfig(shape);
+    const fps = built.fps;
+    const going = () => {
+      this.check();
+      if (clip?.cancelled) throw new Error("stopped");
+    };
+    let doneFrames = 0;
+    const chunks = new Map<number, ChunkMsg[]>();
+    let tDraw = performance.now();
+    on.chunk = (c: ChunkMsg) => {
+      const list = chunks.get(c.part) ?? [];
+      list.push(c);
+      chunks.set(c.part, list);
+    };
+    on.progress = (n: number) => {
+      doneFrames += n;
+      const rate = doneFrames / ((performance.now() - tDraw) / 1000);
+      onProgress({ stage: "drawing", done: doneFrames, total: nframes, eta: rate > 0 ? (nframes - doneFrames) / rate : undefined });
+    };
+    builder.on = on;
+
+    // the MP4: the soundtrack goes in now, the picture as its parts come in, in order
     const { AudioSample, AudioSampleSource, BufferTarget, EncodedPacket, EncodedVideoPacketSource, Mp4OutputFormat, Output, canEncodeAudio } =
       await mediabunny();
     const output = new Output({ format: new Mp4OutputFormat({ fastStart: "in-memory" }), target: new BufferTarget() });
@@ -735,8 +808,9 @@ export class Session {
     output.addAudioTrack(audio);
     await output.start();
     const track = new Float32Array(built.track);
-    for (let s = 0; s < track.length / 2; s += SR) {
-      const n = Math.min(SR, track.length / 2 - s);
+    const samples = Math.min(track.length / 2, Math.round((nframes / fps) * SR));
+    for (let s = 0; s < samples; s += SR) {
+      const n = Math.min(SR, samples - s);
       const sample = new AudioSample({
         data: track.subarray(2 * s, 2 * (s + n)),
         format: "f32",
@@ -749,12 +823,14 @@ export class Session {
     }
     audio.close();
 
-    // 4. the picture: parts of ~2 s, dealt to whichever worker is free
+    // the picture: parts of ~2 s, dealt to whichever worker is free
     const nparts = Math.max(1, Math.round(nframes / (fps * PART_SECONDS)));
     const bounds = Array.from({ length: nparts + 1 }, (_, i) => Math.round((i * nframes) / nparts));
     let nextPart = 0;
     let nextJoin = 0;
     const finished = new Set<number>();
+    let allDrawn = () => {};
+    const drawn = new Promise<void>((res) => (allDrawn = res));
     let first: VideoDecoderConfig | null = null;
     let firstDesc = "";
     let joining = Promise.resolve();
@@ -785,20 +861,25 @@ export class Session {
           nextJoin++;
         }
       }));
+    const done = (k: number) => {
+      finished.add(k);
+      join();
+      if (finished.size === nparts) allDrawn();
+    };
 
     const draw = async (py: Py) => {
       await py.call("encoder", { config });
       while (nextPart < nparts) {
-        this.check();
+        going();
         const k = nextPart++;
         await py.call("part", { part: k, f0: bounds[k], f1: bounds[k + 1], fps });
-        finished.add(k);
-        join();
+        done(k);
       }
     };
 
     tDraw = performance.now();
     onProgress({ stage: "drawing", done: 0, total: nframes });
+    let over = false;
     const runs: Promise<void>[] = [draw(builder)];
     const memo = built.memo;
     for (const b of booted) {
@@ -817,24 +898,27 @@ export class Session {
           })
           .catch((e) => {
             // a helper that couldn't start (out of memory, say) just leaves its parts to the others
-            if (this.stopped) throw e;
+            if (over) return;
+            if (this.stopped || clip?.cancelled) throw e;
             console.warn("flipbook: a worker dropped out:", e);
           }),
       );
     }
-    await Promise.all(runs);
+    // every part drawn (helpers still starting up aren't waited for), or every worker done
+    await Promise.race([Promise.all(runs), drawn]);
+    over = true;
     if (nextJoin < nparts) {
       // parts a dropped worker had taken: draw them on the builder
       for (let k = 0; k < nparts; k++) {
         if (finished.has(k)) continue;
+        going();
         chunks.delete(k);
         await builder.call("part", { part: k, f0: bounds[k], f1: bounds[k + 1], fps });
-        finished.add(k);
-        join();
+        done(k);
       }
     }
     await join();
-    this.check();
+    going();
 
     onProgress({ stage: "joining" });
     video.close();
@@ -842,11 +926,11 @@ export class Session {
     // the helpers go; the first worker stays, for the next render
     for (const w of this.workers.slice(1)) w.kill();
     this.workers = [builder];
-    await builder.call("free");
-    onProgress({ stage: "done" });
     return new Blob([(output.target as MB.BufferTarget).buffer!], { type: "video/mp4" });
   }
 }
+
+type Built = { nframes: number; fps: number; total: number; memo: ArrayBuffer; track: ArrayBuffer };
 
 function hex(b: ArrayBuffer): string {
   return Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, "0")).join("");

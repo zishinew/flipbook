@@ -1,11 +1,12 @@
 "use client";
 /* The live preview (as Preview.swift): a still of the scene being edited, redrawn as you edit, with
-   a line under it to move through the scene. And Listen: the soundtrack, from the scene you're on. */
-import { useEffect, useRef, useState } from "react";
+   a line under it to move through the scene. Press play and it's made as a quick video (720p, 30 fps)
+   that plays right there, sound and all. And Listen: the soundtrack, from the scene you're on. */
+import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { Dict, OverlayBox, Progress, Still, StillRequest } from "@/lib/web-render";
-import { flag, num, sceneTitle, str, toPlan, type Draft } from "@/lib/plan";
+import { clipPlan, flag, num, sceneTitle, str, toPlan, type Draft } from "@/lib/plan";
 import { presetOf } from "./Overlays";
-import { Range, Spinner, textButton } from "./ui";
+import { Range, Spinner, textButton, useStored } from "./ui";
 import { stop, useLoading, useStudio } from "./studio";
 
 type Ask = { target: string; req: Omit<StillRequest, "at"> };
@@ -41,14 +42,20 @@ export function loadingNote(p: Progress | null) {
 /** the overlays of what the preview shows, to pick and drag about on it */
 export type Handles = { items: Dict[]; picked: number | null; onPick: (i: number | null) => void; onMove: (i: number, o: Dict) => void };
 
+/** what the editor can ask of the preview: play what it shows, pause it */
+export type PreviewControls = { play: () => void; pause: () => void };
+
 export function PreviewPane({
+  ref,
   draft,
   pane,
   chosen,
   onChosen,
   handles,
   onShot,
+  onPlaying,
 }: {
+  ref?: React.Ref<PreviewControls>;
   draft: Draft;
   pane: string;
   /** where you scrubbed to, per scene ("intro" or its id); none: a moment where everything's in */
@@ -56,6 +63,8 @@ export function PreviewPane({
   onChosen: (c: Record<string, number>) => void;
   handles?: Handles;
   onShot?: (target: string, boxes: OverlayBox[]) => void;
+  /** the clip started playing (Listen stops) */
+  onPlaying?: () => void;
 }) {
   const studio = useStudio();
   const loading = useLoading();
@@ -148,30 +157,107 @@ export function PreviewPane({
     return `Bar ${Math.floor(num(scene.d, "start_bar", 0) + beats / 4) + 1}, beat ${Math.floor(beats % 4) + 1}`;
   };
 
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-baseline justify-between gap-3">
-        <span className="text-[11px] font-semibold tracking-[0.12em] text-muted uppercase">Preview</span>
-        <span className="truncate text-[12px] text-faint">{loading ? loadingNote(loading) : busy ? "Drawing…" : ""}</span>
-      </div>
-      <div className="relative aspect-[9/16] w-full overflow-hidden rounded-[16px] bg-white shadow-[0_0_0_1px_var(--color-hair)]">
-        {shot ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={shot.still.url}
-            alt={scene ? sceneTitle(scene.d) : "The hook"}
-            className={`size-full object-contain transition-opacity duration-200 ${current ? "" : "opacity-45"}`}
-          />
-        ) : (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 px-6 text-center text-[13px] text-faint">
-            {!err && <Spinner className="size-5" />}
-            {err ? "" : loading ? loadingNote(loading) : "Drawing…"}
-          </div>
-        )}
-        {current && handles && <OverlayHandles handles={handles} boxes={shot.still.overlays} />}
-        {busy && <span className="absolute top-0 left-0 h-[3px] w-1/3 animate-[busy_1.1s_ease-in-out_infinite] rounded-full bg-pink" />}
-      </div>
-      {current && end > 0 && !err && target && (
+  // ---- the clip: what's shown, made as a quick video, playing in the frame
+  const ask2 = target ? clipPlan(draft, target) : null;
+  const clipKey = ask2 ? JSON.stringify(ask2) : "";
+  const [clip, setClip] = useState<{ target: string; key: string; url: string } | null>(null);
+  const [making, setMaking] = useState<{ target: string; frac: number | null } | null>(null);
+  const [clipError, setClipError] = useState<{ target: string; message: string } | null>(null);
+  const [showing, setShowing] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [clipTime, setClipTime] = useState(0);
+  const [clipDur, setClipDur] = useState(0);
+  const [muted, setMuted] = useStored("previewMuted", false);
+  const vid = useRef<HTMLVideoElement>(null);
+  const job = useRef(0);
+  const autoplay = useRef(false);
+  const targetNow = useRef(target);
+  useEffect(() => {
+    targetNow.current = target;
+  });
+  const has = !!clip && clip.target === target && clip.key === clipKey;
+  const clipShown = showing && has;
+  const makingHere = making && making.target === target ? making : null;
+  const clipErr = clipError && clipError.target === target && !has ? clipError.message : null;
+  // an edit, or another scene: the picture comes back (the clip is kept while the plan says the same)
+  useEffect(() => {
+    if (!clipShown) vid.current?.pause();
+  }, [clipShown]);
+  useEffect(
+    () => () => {
+      job.current++;
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!playing) return;
+    let raf = 0;
+    const tick = () => {
+      if (vid.current) setClipTime(vid.current.currentTime);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [playing]);
+  useEffect(
+    () => () => {
+      if (clip) URL.revokeObjectURL(clip.url);
+    },
+    [clip],
+  );
+
+  const start = () => {
+    const v = vid.current;
+    if (!v) return;
+    stop();
+    onPlaying?.();
+    if (v.duration && v.currentTime >= v.duration - 0.05) v.currentTime = 0;
+    void v.play().catch(() => {});
+  };
+  const play = async () => {
+    if (!target || !ask2) return;
+    if (has) {
+      setShowing(true);
+      start();
+      return;
+    }
+    const id = ++job.current;
+    const t = target;
+    const k = clipKey;
+    // the intro: from the hook to a couple of bars past the drop
+    const seconds = t === "intro" && current && shot.still.end > 0 ? shot.still.end + 2 * shot.still.bar_sec : null;
+    setMaking({ target: t, frac: null });
+    setClipError(null);
+    try {
+      const blob = await studio.clip(ask2, seconds, (p) => {
+        if (job.current === id && p.stage === "drawing" && p.total) setMaking({ target: t, frac: (p.done ?? 0) / p.total });
+      });
+      if (job.current !== id) return;
+      setClip({ target: t, key: k, url: URL.createObjectURL(blob) });
+      setMaking(null);
+      setClipTime(0);
+      setClipDur(0);
+      if (targetNow.current === t) {
+        autoplay.current = true;
+        setShowing(true);
+      }
+    } catch (e) {
+      if (job.current !== id) return;
+      setMaking(null);
+      const message = e instanceof Error ? e.message : String(e);
+      if (message !== "stopped") setClipError({ target: t, message });
+    }
+  };
+  const cancel = () => {
+    job.current++;
+    setMaking(null);
+    studio.cancelClip();
+  };
+  const pause = () => vid.current?.pause();
+  useImperativeHandle(ref, () => ({ play: () => void play(), pause }));
+  const toggle = () => (makingHere ? cancel() : clipShown && playing ? pause() : void play());
+  // the still's own line: move through the scene
+  const scrubber = target && (
         <div>
           <Range value={Math.min(t, end)} min={0} max={Math.max(0.01, end)} step={0.01} onChange={(v) => setChosen({ ...chosen, [target]: v })} />
           <div className="mt-2 flex items-center gap-3 text-[12px] tabular-nums">
@@ -190,9 +276,178 @@ export function PreviewPane({
             <span className="text-faint">{target === "intro" ? `drops at ${end.toFixed(1)} s` : `${end.toFixed(1)} s`}</span>
           </div>
         </div>
+  );
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-[11px] font-semibold tracking-[0.12em] text-muted uppercase">Preview</span>
+        <span className="truncate text-[12px] text-faint">{loading ? loadingNote(loading) : busy && !makingHere ? "Drawing…" : ""}</span>
+      </div>
+      <div className="relative aspect-[9/16] w-full overflow-hidden rounded-[16px] bg-white shadow-[0_0_0_1px_var(--color-hair)]">
+        {shot ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={shot.still.url}
+            alt={scene ? sceneTitle(scene.d) : "The hook"}
+            className={`size-full object-contain transition-opacity duration-200 ${current ? "" : "opacity-45"}`}
+          />
+        ) : (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 px-6 text-center text-[13px] text-faint">
+            {!err && <Spinner className="size-5" />}
+            {err ? "" : loading ? loadingNote(loading) : "Drawing…"}
+          </div>
+        )}
+        {current && handles && !clipShown && <OverlayHandles handles={handles} boxes={shot.still.overlays} />}
+        {clip && (
+          <video
+            ref={vid}
+            src={clip.url}
+            playsInline
+            muted={muted}
+            preload="auto"
+            className={`absolute inset-0 size-full cursor-pointer bg-white object-contain transition-opacity duration-200 ${clipShown ? "" : "pointer-events-none opacity-0"}`}
+            onClick={() => (playing ? pause() : start())}
+            onLoadedMetadata={(e) => setClipDur(e.currentTarget.duration || 0)}
+            onCanPlay={() => {
+              if (!autoplay.current) return;
+              autoplay.current = false;
+              start();
+            }}
+            onPlay={() => setPlaying(true)}
+            onPause={(e) => {
+              setPlaying(false);
+              setClipTime(e.currentTarget.currentTime);
+            }}
+            onEnded={() => setPlaying(false)}
+          />
+        )}
+        {busy && !clipShown && !makingHere && (
+          <span className="absolute top-0 left-0 h-[3px] w-1/3 animate-[busy_1.1s_ease-in-out_infinite] rounded-full bg-pink" />
+        )}
+      </div>
+      {target && (
+        <div className="flex items-start gap-3">
+          <PlayButton
+            making={makingHere ? (makingHere.frac ?? 0) : null}
+            playing={clipShown && playing}
+            label={target === "intro" ? "Play the intro into the drop, with sound" : "Play this scene, with sound"}
+            onClick={toggle}
+          />
+          <div className="min-w-0 flex-1 pt-1">
+            {makingHere ? (
+              <Making frac={makingHere.frac} />
+            ) : clipShown ? (
+              <div>
+                <Range
+                  value={Math.min(clipTime, clipDur || 0.01)}
+                  min={0}
+                  max={Math.max(0.01, clipDur)}
+                  step={0.01}
+                  onChange={(v) => {
+                    if (vid.current) vid.current.currentTime = v;
+                    setClipTime(v);
+                  }}
+                />
+                <div className="mt-2 flex items-center gap-3 text-[12px] tabular-nums">
+                  <span className="font-medium text-ink">{clock(clipTime)}</span>
+                  <span className="flex-1" />
+                  <button type="button" className={textButton} onClick={() => setShowing(false)} title="Back to the picture, to edit">
+                    Picture
+                  </button>
+                  <MuteButton muted={muted} onChange={setMuted} />
+                  <span className="text-faint">{clock(clipDur)}</span>
+                </div>
+              </div>
+            ) : current && end > 0 && !err ? (
+              scrubber
+            ) : (
+              <p className="pt-1 text-[13px] text-faint">{target === "intro" ? "Play the intro into the drop" : "Play this scene"}</p>
+            )}
+          </div>
+        </div>
       )}
+      {clipErr && <p className="text-[13px] leading-[1.45] text-pink-deep">{clipErr}</p>}
       {err && <p className="text-[13px] leading-[1.45] text-pink-deep">{err}</p>}
     </div>
+  );
+
+}
+
+/** the pink play button under the preview: play, pause, or (while the clip is being made) its
+ *  progress in a ring, which stops it when pressed */
+function PlayButton({ making, playing, label, onClick }: { making: number | null; playing: boolean; label: string; onClick: () => void }) {
+  const r = 12;
+  const c = 2 * Math.PI * r;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={making !== null ? "Stop making the preview" : playing ? "Pause" : label}
+      aria-label={making !== null ? "Stop" : playing ? "Pause" : "Play"}
+      className="relative grid size-9 shrink-0 place-items-center rounded-full bg-pink text-white transition-colors hover:bg-pink-deep"
+    >
+      {making !== null ? (
+        <>
+          <svg viewBox="0 0 30 30" className="absolute inset-0 size-full -rotate-90">
+            <circle cx="15" cy="15" r={r} fill="none" stroke="rgba(255,255,255,0.35)" strokeWidth="2" />
+            <circle
+              cx="15"
+              cy="15"
+              r={r}
+              fill="none"
+              stroke="white"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeDasharray={c}
+              strokeDashoffset={c * (1 - Math.max(0.04, making))}
+              className="transition-[stroke-dashoffset] duration-300"
+            />
+          </svg>
+          <span className="size-2 bg-white" />
+        </>
+      ) : playing ? (
+        <svg viewBox="0 0 16 16" className="size-3.5" fill="currentColor">
+          <rect x="3" y="2" width="3.5" height="12" rx="1" />
+          <rect x="9.5" y="2" width="3.5" height="12" rx="1" />
+        </svg>
+      ) : (
+        <svg viewBox="0 0 16 16" className="ml-0.5 size-3.5" fill="currentColor">
+          <path d="M4 2.5v11a.8.8 0 0 0 1.2.7l9-5.5a.8.8 0 0 0 0-1.4l-9-5.5A.8.8 0 0 0 4 2.5Z" />
+        </svg>
+      )}
+    </button>
+  );
+}
+
+function Making({ frac }: { frac: number | null }) {
+  return (
+    <div>
+      <div className="h-1.5 overflow-hidden rounded-full bg-black/[0.07]">
+        <div
+          className={`h-full rounded-full bg-pink transition-[width] duration-300 ${frac === null ? "w-1/4 animate-pulse" : ""}`}
+          style={frac === null ? undefined : { width: `${Math.max(4, frac * 100)}%` }}
+        />
+      </div>
+      <p className="mt-2 text-[12px] text-muted tabular-nums">{frac === null ? "Getting ready…" : `Making the preview… ${Math.round(frac * 100)}%`}</p>
+    </div>
+  );
+}
+
+function MuteButton({ muted, onChange }: { muted: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onChange(!muted)}
+      title={muted ? "Sound on" : "Sound off"}
+      aria-label={muted ? "Unmute" : "Mute"}
+      className="grid size-6 place-items-center rounded-full text-muted hover:text-ink"
+    >
+      <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M2.5 6v4h2.5l3.5 3V3L5 6Z" fill="currentColor" />
+        {muted ? <path d="M11 6l3.5 4M14.5 6 11 10" /> : <path d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.5a6.3 6.3 0 0 1 0 9" />}
+      </svg>
+    </button>
   );
 }
 

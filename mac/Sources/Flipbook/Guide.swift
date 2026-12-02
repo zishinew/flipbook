@@ -77,12 +77,12 @@ private struct GuideStep {
                   art: .start),
         GuideStep(eyebrow: "IN FLIPBOOK \u{00B7} 2 OF 3", short: "Write the hook",
                   title: "Write the hook.",
-                  body: "The video opens on a line spoken over a white screen, like \u{201C}how to make beats like\u{2026}\u{201D}. Type it in **Opening line**: the recording that says it is picked for you. **More options** has its voice, effects and the key word\u{2019}s picture.",
+                  body: "The video opens on a line spoken over a white screen, like \u{201C}how to make beats like\u{2026}\u{201D}. Click **Intro** in the list and type it: the recording that says it is picked for you. Its tabs have the voice, its effects and the key word\u{2019}s picture.",
                   note: "Voice lines live in fltut/voices, or choose any audio file with Other file\u{2026}",
                   art: .hook),
         GuideStep(eyebrow: "IN FLIPBOOK \u{00B7} 3 OF 3", short: "Make the video",
                   title: "Check it, then make the video.",
-                  body: "Untick any scene you don\u{2019}t want and click one to see it in the preview. **Hear it** (\u{2318}L) to check the sound, then **Make my video** (\u{2318}R) and choose where the MP4 goes. Every other setting is under **More options**.",
+                  body: "Click a scene to see it in the preview, and press play under it to watch it with sound (\u{21E7}\u{2318}P). The eye leaves a scene out. **Listen** (\u{2318}L) plays the whole soundtrack, then **Make my video** (\u{2318}R) and choose where the MP4 goes.",
                   art: .render),
     ]
 }

@@ -1,6 +1,6 @@
 "use client";
 /* The editor's controls, in the site's look: white, soft grey fields, pills, pink for what's on. */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export const pill =
   "inline-flex h-11 items-center gap-2 rounded-full px-5 text-[15px] font-semibold tracking-[0.01em] transition-colors";
@@ -24,7 +24,7 @@ export function Field({ label, help, children }: { label: string; help?: React.R
 export function Section({ title, aside, children }: { title?: string; aside?: React.ReactNode; children: React.ReactNode }) {
   return (
     <section className="flex flex-col gap-5">
-      {title && (
+      {(title || aside) && (
         <div className="flex items-baseline justify-between gap-4">
           <h3 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">{title}</h3>
           {aside && <div className="text-[13px] text-muted">{aside}</div>}
@@ -277,4 +277,101 @@ export function Eye({ open, className = "size-[18px]" }: { open: boolean; classN
 
 export function Spinner({ className = "size-7" }: { className?: string }) {
   return <span className={`block animate-spin rounded-full border-[2.5px] border-black/10 border-t-ink ${className}`} />;
+}
+
+/** a value kept in this browser between visits (a tab, a fold left open) */
+export function useStored<T>(key: string, def: T): [T, (v: T) => void] {
+  const [v, setV] = useState<T>(def);
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(`flipbook.${key}`);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- read once, after hydration
+      if (raw !== null) setV(JSON.parse(raw) as T);
+    } catch {
+      /* none kept */
+    }
+  }, [key]);
+  const store = (x: T) => {
+    setV(x);
+    try {
+      localStorage.setItem(`flipbook.${key}`, JSON.stringify(x));
+    } catch {
+      /* private mode */
+    }
+  };
+  return [v, store];
+}
+
+/** settings few people need, folded away: a pink dot says one of them was changed */
+export function Folded({ title, open, onOpen, changed = false, children }: { title: string; open: boolean; onOpen: (v: boolean) => void; changed?: boolean; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-5">
+      <button type="button" className="flex h-8 items-center gap-2 self-start text-[14px] font-semibold text-muted hover:text-ink" onClick={() => onOpen(!open)} aria-expanded={open}>
+        <svg viewBox="0 0 12 12" className={`size-3 transition-transform ${open ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4.5 2.5 8 6l-3.5 3.5" />
+        </svg>
+        {title}
+        {changed && !open && <span className="size-1.5 rounded-full bg-pink" title="Changed" />}
+      </button>
+      {open && <div className="flex flex-col gap-6">{children}</div>}
+    </div>
+  );
+}
+
+/** a ⋯ button with a short list of actions under it */
+export function Menu({ items, label = "More" }: { items: ([string, () => void, boolean?] | null)[]; label?: string }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: PointerEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !root.current?.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", close);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", close);
+    };
+  }, [open]);
+  return (
+    <div ref={root} className="relative">
+      <button
+        type="button"
+        aria-label={label}
+        title={label}
+        aria-expanded={open}
+        className="grid size-8 place-items-center rounded-full text-muted hover:bg-field hover:text-ink"
+        onClick={() => setOpen(!open)}
+      >
+        <svg viewBox="0 0 16 16" className="size-4" fill="currentColor">
+          <circle cx="3" cy="8" r="1.4" />
+          <circle cx="8" cy="8" r="1.4" />
+          <circle cx="13" cy="8" r="1.4" />
+        </svg>
+      </button>
+      {open && (
+        <div className="absolute top-9 right-0 z-30 flex min-w-[190px] flex-col rounded-[14px] bg-white p-1.5 shadow-[0_8px_30px_rgba(0,0,0,0.12),0_0_0_1px_rgba(0,0,0,0.05)]">
+          {items.map((it, i) =>
+            it === null ? (
+              <span key={i} className="mx-2 my-1 h-px bg-hair" />
+            ) : (
+              <button
+                key={it[0]}
+                type="button"
+                disabled={it[2]}
+                className={`h-9 rounded-[9px] px-3 text-left text-[14px] hover:bg-field disabled:opacity-40 ${it[0].startsWith("Delete") ? "text-pink-deep" : "text-ink"}`}
+                onClick={() => {
+                  setOpen(false);
+                  it[1]();
+                }}
+              >
+                {it[0]}
+              </button>
+            ),
+          )}
+        </div>
+      )}
+    </div>
+  );
 }

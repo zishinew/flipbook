@@ -11,6 +11,7 @@ let py = null;
 let api = null;     // the Python side, below
 let encoder = null;
 let encodeError = null;
+let scaler = null;  // a quick clip's frames are drawn smaller on this before they're encoded
 let currentPart = -1;
 
 const PY = `
@@ -32,7 +33,7 @@ def needs(plan_json):
 
 JOB = None
 
-def build(plan_json, memo_path):
+def build(plan_json, memo_path, keep=False):
     global JOB
     JOB = None
     p = json.loads(plan_json)
@@ -41,8 +42,9 @@ def build(plan_json, memo_path):
         with open(memo_path, "rb") as f:
             memo = f.read()
         os.remove(memo_path)
-    else:
+    elif not keep:
         web.needs(p)                            # which stretches of the song were decoded
+    # keep: a quick clip, from the audio the preview has decoded already
     JOB = web.Job(p, memo)
     out = {"nframes": JOB.nframes, "fps": JOB.fps, "total": JOB.total,
            "warnings": JOB.warnings, "seconds": round(JOB.build_seconds, 1)}
@@ -58,6 +60,10 @@ def free():
     global JOB
     JOB = None
     web.reset()
+
+def drop():
+    global JOB
+    JOB = None
 
 def prepare(plan_json):
     return json.dumps(web.prepare(json.loads(plan_json)))
@@ -224,16 +230,24 @@ const handlers = {
     return { result: JSON.parse(api.get("voice_file")(JSON.stringify(plan))) };
   },
 
-  build({ plan, memo }) {
+  build({ plan, memo, keep }) {
     if (memo) write("/tmp/memo_in.bin", new Uint8Array(memo));
-    const info = JSON.parse(api.get("build")(JSON.stringify(plan), memo ? "/tmp/memo_in.bin" : ""));
+    const info = JSON.parse(api.get("build")(JSON.stringify(plan), memo ? "/tmp/memo_in.bin" : "", !!keep));
     if (memo) return { result: info };
     const m = take("/tmp/memo.bin");
     const t = take("/tmp/track.f32");
     return { result: { ...info, memo: m.buffer, track: t.buffer }, transfer: [m.buffer, t.buffer] };
   },
 
+  drop() {
+    api.get("drop")();
+    return {};
+  },
+
   async encoder({ config }) {
+    if (encoder && encoder.state !== "closed") encoder.close();
+    encodeError = null;
+    scaler = config.width !== W ? new OffscreenCanvas(config.width, config.height) : null;
     encoder = new VideoEncoder({
       output: (chunk, meta) => {
         const data = new Uint8Array(chunk.byteLength);
@@ -274,13 +288,13 @@ const handlers = {
       const arr = frameFn(f);
       const buf = arr.getBuffer("u8");
       try {
-        const vf = new VideoFrame(buf.data, {
-          format: "RGBX",
-          codedWidth: W,
-          codedHeight: H,
-          timestamp: Math.round(f * step),
-          duration: Math.round(step),
-        });
+        const timing = { timestamp: Math.round(f * step), duration: Math.round(step) };
+        let vf = new VideoFrame(buf.data, { format: "RGBX", codedWidth: W, codedHeight: H, ...timing });
+        if (scaler) {
+          scaler.getContext("2d", { alpha: false }).drawImage(vf, 0, 0, scaler.width, scaler.height);
+          vf.close();
+          vf = new VideoFrame(scaler, timing);
+        }
         encoder.encode(vf, { keyFrame: f === f0 });
         vf.close();
       } finally {

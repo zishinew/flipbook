@@ -4,8 +4,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { Dict, Info } from "@/lib/web-render";
 import { num, set, str } from "@/lib/plan";
-import { VoiceEQ } from "./VoiceEQ";
-import { Check, Field, NumberInput, Section, Segments, Select, Slider, Tabs, textButton } from "./ui";
+import { VoiceEQ, eqChanged } from "./VoiceEQ";
+import { Check, Field, Folded, NumberInput, Section, Segments, Select, Slider, Tabs, textButton, useStored } from "./ui";
 import { usePlayButton, useStudio, type Studio } from "./studio";
 
 const wordKey = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
@@ -41,18 +41,21 @@ export function hookEdit(intro: Dict, v: string, info: Info, opened: { text: str
   return d;
 }
 
-type Tab = "words" | "voice" | "look" | "drop";
+/** the words (and how the key word looks), the voice saying them, the way into the drop, what's on top */
+type Tab = "words" | "voice" | "drop" | "extras";
 
-export function IntroEditor({ intro, info, top, onChange, extraTabs = [], renderExtra }: {
+export function IntroEditor({ intro, info, top, onChange, extras, extrasCount }: {
   intro: Dict;
   info: Info;
   top: Dict;
   onChange: (d: Dict) => void;
-  extraTabs?: [string, string][];
-  renderExtra?: (tab: string) => React.ReactNode;
+  /** its overlays */
+  extras: React.ReactNode;
+  extrasCount: number;
 }) {
   const files = useStudio();
-  const [tab, setTab] = useState<Tab | string>("words");
+  const [stored, setTab] = useStored<string>("introTab", "words");
+  const tab = (["words", "voice", "drop", "extras"].includes(stored) ? stored : "words") as Tab;
   const [opened] = useState(() => ({ text: str(intro, "intro_text"), times: intro.intro_word_times }));
   const voiceSecs = useVoiceSeconds(str(intro, "intro_voice"), files);
 
@@ -73,13 +76,26 @@ export function IntroEditor({ intro, info, top, onChange, extraTabs = [], render
         <p className="text-[14px] text-muted">Spoken over a white screen before the first scene. The beat fades in under it and drops on the first scene.</p>
       </div>
       <div className="flex flex-col gap-7">
-        <Tabs value={tab} onChange={setTab} tabs={[["words", "Words"], ["voice", "Voice"], ["look", "Key word & picture"], ["drop", "Into the drop"], ...extraTabs]} />
-        <div className="flex flex-col gap-8">
-          {tab === "words" && <Words d={intro} onChange={onChange} voiceSecs={voiceSecs} />}
+        <Tabs<Tab>
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            ["words", "Words"],
+            ["voice", "Voice"],
+            ["drop", "Into the drop"],
+            ["extras", extrasCount ? `Extras  ${extrasCount}` : "Extras"],
+          ]}
+        />
+        <div key={tab} className="tab-in flex flex-col gap-10">
+          {tab === "words" && (
+            <>
+              <Words d={intro} onChange={onChange} voiceSecs={voiceSecs} />
+              <Look d={intro} top={top} onChange={onChange} />
+            </>
+          )}
           {tab === "voice" && <Voice d={intro} info={info} onChange={onChange} />}
-          {tab === "look" && <Look d={intro} top={top} onChange={onChange} />}
           {tab === "drop" && <Drop d={intro} info={info} voiceSecs={voiceSecs} onChange={onChange} />}
-          {renderExtra?.(tab)}
+          {tab === "extras" && extras}
         </div>
       </div>
     </div>
@@ -210,6 +226,7 @@ function Voice({ d, info, onChange }: { d: Dict; info: Info; onChange: (d: Dict)
   const files = useStudio();
   const path = str(d, "intro_voice");
   const spectrum = useSpectrum(d, files);
+  const [showEQ, setShowEQ] = useStored("showVoiceEQ", false);
   const fileInput = useRef<HTMLInputElement>(null);
   const [uploaded, setUploaded] = useState<[string, string][]>([]);
   const who = (p: string) => {
@@ -315,7 +332,9 @@ function Voice({ d, info, onChange }: { d: Dict; info: Info; onChange: (d: Dict)
         )}
       </Section>
 
-      <VoiceEQ d={d} onChange={onChange} spectrum={spectrum} />
+      <Folded title="EQ" open={showEQ} onOpen={setShowEQ} changed={eqChanged(d)}>
+        <VoiceEQ d={d} onChange={onChange} spectrum={spectrum} />
+      </Folded>
     </>
   );
 }
@@ -368,8 +387,9 @@ function Look({ d, top, onChange }: { d: Dict; top: Dict; onChange: (d: Dict) =>
   const rgb = Array.isArray(d.hook_color) ? (d.hook_color as number[]) : null;
   const hex = rgb ? `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}` : tint(accent, str(top, "look"));
   return (
-    <Section>
-      <Field label="Key word font" help={font ? undefined : "The video's own type. Add a .ttf or .otf for your own."}>
+    <>
+    <Section title="Key word">
+      <Field label="Font" help={font ? undefined : "The video's own type. Add a .ttf or .otf for your own."}>
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-[14px] text-ink">{font ? font.slice(font.lastIndexOf("/") + 1) : "Default"}</span>
           <button type="button" className={textButton} onClick={() => fontInput.current?.click()}>
@@ -393,7 +413,7 @@ function Look({ d, top, onChange }: { d: Dict; top: Dict; onChange: (d: Dict) =>
           />
         </div>
       </Field>
-      <Field label="Key word colour">
+      <Field label="Colour">
         <div className="flex h-10 items-center gap-4">
           <label className="relative size-8 cursor-pointer overflow-hidden rounded-full shadow-[inset_0_0_0_1px_rgba(0,0,0,0.1)]" style={{ background: hex }}>
             <input
@@ -413,6 +433,8 @@ function Look({ d, top, onChange }: { d: Dict; top: Dict; onChange: (d: Dict) =>
           )}
         </div>
       </Field>
+    </Section>
+    <Section title="Picture">
       <Field label="Picture" help={img ? undefined : "A transparent PNG that pops in on a word of the hook."}>
         <div className="flex flex-wrap items-center gap-4">
           {/* eslint-disable-next-line @next/next/no-img-element -- a local file's blob URL */}
@@ -444,7 +466,7 @@ function Look({ d, top, onChange }: { d: Dict; top: Dict; onChange: (d: Dict) =>
         </div>
       </Field>
       {img && (
-        <Field label="Picture size">
+        <Field label="Size">
           <Slider
             value={num(img, "size", 260)}
             min={80}
@@ -457,6 +479,7 @@ function Look({ d, top, onChange }: { d: Dict; top: Dict; onChange: (d: Dict) =>
         </Field>
       )}
     </Section>
+    </>
   );
 }
 

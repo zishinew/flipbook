@@ -41,6 +41,19 @@ export function toPlan(draft: Draft): Plan {
   return { ...draft.top, scenes: sc } as Plan;
 }
 
+/** the plan of a quick clip for the preview to play (as the Mac app's previewPlan): one scene on its
+ *  own, or ("intro") the hook into the first scene in the video. 30 fps, and quick: 720p, no motion
+ *  blur. */
+export function clipPlan(draft: Draft, target: string): Plan | null {
+  const item = target === "intro" ? (draft.scenes.find((s) => !s.d.skip) ?? draft.scenes[0]) : draft.scenes.find((s) => s.id === target);
+  if (!item) return null;
+  const scene: Dict = { ...pick(item.d, (k) => !INTRO_KEYS.has(k)), ...(target === "intro" ? draft.intro : {}) };
+  delete scene.skip;
+  delete scene.seamless;
+  const top: Dict = { ...draft.top, fps: 30, quick: true };
+  return { ...top, scenes: [scene] } as Plan;
+}
+
 // ------------------------------------------------------------------------------------------ reading
 export const num = (d: Dict, k: string, def: number): number => (typeof d[k] === "number" ? (d[k] as number) : def);
 export const str = (d: Dict, k: string, def = ""): string => (typeof d[k] === "string" ? (d[k] as string) : def);

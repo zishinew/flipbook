@@ -30,12 +30,14 @@ the arrangement, or per-channel audio, so it can't build these scenes. This tool
 ## Use it
 
 **In a browser** (Windows or Mac, in Chrome or Edge): open the site's `/app` page and drop your project
-folder, or FL's *File ▸ Export ▸ Project data files* zip. It opens on the video it planned from the drop: a
-preview, **Make my video**, and the few things people change (the opening line, which scenes are in, the
-colour, the part of the song). **More options** has every setting, much as in the Mac app: scenes, sounds,
-pictures, transitions, the hook and its voice, overlays (not the footage clips), reactions, your own
-mascot, the look, with Listen. The plan is kept in the browser, and saves and opens as JSON (More options ▸
-Look & feel). Then it makes the MP4 right there; nothing is uploaded.
+folder, or FL's *File ▸ Export ▸ Project data files* zip. It opens on the video it planned from the drop, in
+the same editor as the Mac app: **Look & settings** and **Part of the song** at the top of the list, then the
+intro and the scenes in the order they play (the ones left out folded under them). Each scene has four tabs,
+Picture, Sound, In & out and Extras (decorations, reactions, overlays; not the footage clips); the intro has
+Words, Voice, Into the drop and Extras. Press play under the preview and the scene (or the hook into the drop)
+is made as a quick 720p, 30 fps clip that plays right there with sound. Listen plays the whole soundtrack.
+The plan is kept in the browser, and saves and opens as JSON (Look & settings ▸ Plan file). **Make my video**
+makes the MP4 right there; nothing is uploaded.
 It's this same renderer, run by Pyodide in the page (`fltut/web.py`; the page side is
 `site/lib/web-render.ts`, `site/public/flipbook-worker.js` and `site/components/editor/`), with the browser
 decoding the audio and video and encoding the MP4. On a Mac, the app:

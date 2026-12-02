@@ -100,8 +100,9 @@ struct SectionPicker: View {
     private func play() { player.play(from: start * spb, to: end * spb) }
 }
 
-/// FL's playlist, the whole song: tracks named down the side, clips over a bar ruler, the chosen bars
-/// in a pink window (the clips in it pink) and, while it plays, the playhead
+/// FL's playlist, the whole song: tracks named down the side, clips over a bar ruler (each drawn the
+/// way FL previews it: a pattern's notes as little dashes, an audio clip's waveform), the chosen bars
+/// in a pink window with the clips in it pink, and, while it plays, the playhead
 struct SectionMap: View {
     let info: ProjectInfo
     @Binding var start: Double
@@ -112,88 +113,165 @@ struct SectionMap: View {
     @State private var mode: Mode?
     private enum Mode { case move(grab: Double), left, right }
 
-    private let ruler: CGFloat = 20
-    private let labelW: CGFloat = 170
+    private let ruler: CGFloat = 24
+    private let labelW: CGFloat = 178
     private var total: Double { max(1, ceil(info.song_bars)) }
 
     var body: some View {
         GeometryReader { g in
             let n = CGFloat(max(1, info.tracks.count))
-            let rowH = max(4, min(20, floor((g.size.height - ruler - 6) / n) - 1))
-            let w = max(10, g.size.width - labelW - 14)
-            HStack(alignment: .top, spacing: 14) {
-                VStack(alignment: .trailing, spacing: 1) {
+            let rowH = max(4, min(22, floor((g.size.height - ruler - 6) / n) - 1))
+            let w = max(10, g.size.width - labelW - 18)
+            HStack(alignment: .top, spacing: 18) {
+                VStack(alignment: .leading, spacing: 1) {
                     ForEach(info.tracks) { t in
-                        Text(info.trackLabel(t))
-                            .font(Theme.font(min(11.5, max(8, rowH - 4)))).foregroundStyle(Theme.muted)
+                        let on = t.clips.contains { $0.end > start && $0.start < end }
+                        Text(Self.tidy(info.trackLabel(t)))
+                            .font(Theme.font(min(12, max(8, rowH - 6)), on ? .medium : .regular))
+                            .foregroundStyle(on ? Theme.ink : Theme.faint)
                             .lineLimit(1).truncationMode(.tail)
-                            .frame(height: rowH)
-                            .opacity(rowH >= 9 ? 1 : 0)
+                            .frame(maxWidth: .infinity, minHeight: rowH, maxHeight: rowH, alignment: .leading)
+                        .opacity(rowH >= 9 ? 1 : 0)
                     }
                 }
-                .frame(width: labelW, alignment: .trailing)
+                .frame(width: labelW, alignment: .leading)
                 .padding(.top, ruler + 3)
+                .animation(Motion.fade, value: start)
+                .animation(Motion.fade, value: end)
                 map(width: w, rowH: rowH)
                     .frame(width: w, height: ruler + 3 + n * (rowH + 1) + 2)
             }
         }
     }
 
+    /// a track's name without the sample pack tags and credits FL's browser leaves on it
+    /// ("PERC - BLICKBEEP [MUSGO]" is "PERC - BLICKBEEP", "KICK - CRUSHED @shadx2" is "KICK - CRUSHED")
+    static func tidy(_ s: String) -> String {
+        var t = s.replacingOccurrences(of: #"\s*\[[^\]]*\]?"#, with: "", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"\s*@\S*"#, with: "", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"[\s\-+,.…]+$"#, with: "", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+        t = t.trimmingCharacters(in: .whitespaces)
+        return t.isEmpty ? s : t
+    }
+
+    /// a small deterministic hash, for drawing the same pattern the same way every time
+    private static func hash(_ a: Int, _ b: Int) -> Int {
+        var h = UInt64(bitPattern: Int64(a &* 73_856_093 ^ b &* 19_349_663))
+        h ^= h >> 13; h = h &* 0x5bd1e995; h ^= h >> 15
+        return Int(h & 0x7fff_ffff)
+    }
+
+    /// what's drawn inside a clip: a pattern's notes, or an audio clip's waveform
+    private func inside(_ c: ClipInfo, row: Int, in r: CGRect, barW: CGFloat) -> Path {
+        var p = Path()
+        let top = r.minY + 3, h = r.height - 6
+        guard h >= 4, r.width >= 4 else { return p }
+        if c.pattern < 0 {
+            // audio: a waveform, the bars of it every 2 points
+            var x = r.minX + 2
+            var i = Int(c.start * 8)
+            while x < r.maxX - 2 {
+                let a = 0.25 + 0.75 * Double(Self.hash(row &* 31 &+ 7, i) % 100) / 100
+                let bh = max(1, h * a)
+                p.addRect(CGRect(x: x, y: r.midY - bh / 2, width: 1, height: bh))
+                x += 2; i += 1
+            }
+        } else {
+            // a pattern: a note on most sixteenths, on a few rows, the same every time it's played
+            let lanes = max(2, min(5, Int(h / 3)))
+            let laneH = h / CGFloat(lanes)
+            let step = barW / 4
+            guard step >= 2 else { return p }
+            var j = 0
+            var x = r.minX + 1
+            while x < r.maxX - 1 {
+                let k = Self.hash(c.pattern &+ 1, j % 16)
+                if k % 5 != 0 {
+                    let lane = k / 5 % lanes
+                    let len = step * CGFloat(1 + (k / 7 % 3 == 0 ? 1 : 0)) - 1.5
+                    let rect = CGRect(x: x, y: top + CGFloat(lane) * laneH + (laneH - 1.6) / 2,
+                                      width: max(1, min(len, r.maxX - 1 - x)), height: 1.6)
+                    p.addRect(rect)
+                }
+                x += step; j += 1
+            }
+        }
+        return p
+    }
+
     private func map(width w: CGFloat, rowH: CGFloat) -> some View {
         let x = { (b: Double) -> CGFloat in CGFloat(b / total) * w }
         let barAt = { (px: CGFloat) -> Double in Double(px / w) * total }
         return Canvas { ctx, size in
-            // the ruler, FL's bar numbers, and a faint line every 4 bars
+            let barW = x(1) - x(0)
+            let body = CGRect(x: 0, y: ruler, width: size.width, height: size.height - ruler)
+            // lanes, a faint stripe on every other one
+            for r in info.tracks.indices where r % 2 == 1 {
+                let y = ruler + 3 + CGFloat(r) * (rowH + 1)
+                ctx.fill(Path(CGRect(x: 0, y: y - 0.5, width: size.width, height: rowH + 1)), with: .color(Color(white: 0.982)))
+            }
+            // the chosen bars, washed pink under the clips
+            ctx.fill(Path(CGRect(x: x(start), y: body.minY, width: x(end) - x(start), height: body.height)),
+                     with: .color(Theme.pink.opacity(0.07)))
+            // the ruler: FL's bar numbers, and a faint line every 4 bars
             let every: Double = x(4) - x(0) > 30 ? 4 : (x(8) - x(0) > 30 ? 8 : 16)
             var b = 0.0
             while b < total {
-                ctx.fill(Path(CGRect(x: x(b), y: ruler - 6, width: 1, height: 6)), with: .color(Theme.faint))
-                ctx.draw(Text("\(Int(b) + 1)").font(Theme.font(10)).foregroundColor(Theme.muted),
-                         at: CGPoint(x: x(b) + 3, y: 2), anchor: .topLeading)
+                ctx.fill(Path(CGRect(x: x(b), y: ruler - 7, width: 1, height: 7)), with: .color(Color(white: 0.82)))
+                ctx.draw(Text("\(Int(b) + 1)").font(Theme.font(10)).foregroundColor(Theme.faint),
+                         at: CGPoint(x: x(b) + 4, y: 4), anchor: .topLeading)
                 b += every
             }
+            ctx.fill(Path(CGRect(x: 0, y: ruler, width: size.width, height: 1)), with: .color(Theme.hair))
             var g = 4.0
             while g < total {
-                ctx.fill(Path(CGRect(x: x(g), y: ruler, width: 1, height: size.height - ruler)), with: .color(Color(white: 0.95)))
+                ctx.fill(Path(CGRect(x: x(g), y: ruler + 1, width: 1, height: size.height - ruler)), with: .color(Color(white: 0.945)))
                 g += 4
             }
-            // the clips: grey, and pink where they're in the chosen bars
+            // the clips: grey with what's in them, pink where they're in the chosen bars
             for (r, t) in info.tracks.enumerated() {
-                let y = ruler + 3 + CGFloat(r) * (rowH + 1)
+                let y = ruler + 3 + CGFloat(r) * (rowH + 1) + 1
                 for c in t.clips {
-                    let rect = CGRect(x: x(c.start), y: y, width: max(1, x(c.end) - x(c.start) - 1), height: rowH)
-                    ctx.fill(Path(rect), with: .color(Theme.clip))
+                    let rect = CGRect(x: x(c.start) + 0.5, y: y, width: max(1, x(c.end) - x(c.start) - 1.5), height: rowH - 2)
+                    let shape = Path(roundedRect: rect, cornerRadius: min(2, rect.height / 4))
+                    let marks = inside(c, row: r, in: rect, barW: barW)
+                    ctx.fill(shape, with: .color(Color(white: 0.86)))
+                    ctx.fill(marks, with: .color(Color(white: 0.64)))
                     let a = max(c.start, start), e = min(c.end, end)
                     if e > a {
-                        ctx.fill(Path(CGRect(x: x(a), y: y, width: max(1, min(x(e), rect.maxX) - x(a)), height: rowH)),
-                                 with: .color(Theme.pink.opacity(0.88)))
-                    }
-                    if rowH >= 13, rect.width > 34, !c.name.isEmpty {
-                        let inside = c.start >= start && c.start < end
                         ctx.drawLayer { l in
-                            l.clip(to: Path(rect.insetBy(dx: 3, dy: 0)))
-                            l.draw(Text(c.name).font(Theme.font(9.5, .medium))
-                                    .foregroundColor(inside ? .white : Color(white: 0.3)),
-                                   at: CGPoint(x: rect.minX + 4, y: rect.midY), anchor: .leading)
+                            l.clip(to: Path(CGRect(x: x(a), y: rect.minY, width: max(1, x(e) - x(a)), height: rect.height)))
+                            l.fill(shape, with: .color(Theme.pink))
+                            l.fill(marks, with: .color(.white.opacity(0.9)))
                         }
                     }
                 }
             }
         }
         .overlay(alignment: .topLeading) {
-            // the chosen bars: the rest faded back, pink edges with handles
+            // the chosen bars: the rest faded back, pink edges with grips, and the bars on the ruler
             GeometryReader { g in
                 let s0 = x(start), s1 = x(end), h = g.size.height - ruler
                 ZStack(alignment: .topLeading) {
-                    Rectangle().fill(.white.opacity(0.55)).frame(width: max(0, s0), height: h)
-                    Rectangle().fill(.white.opacity(0.55)).frame(width: max(0, w - s1), height: h).offset(x: s1)
-                    Rectangle().fill(Theme.pinkWash).frame(width: max(0, s1 - s0), height: h).offset(x: s0)
-                    Rectangle().fill(Theme.pinkDeep).frame(width: 2, height: h).offset(x: s0)
-                    Rectangle().fill(Theme.pinkDeep).frame(width: 2, height: h).offset(x: s1 - 2)
-                    Rectangle().fill(Theme.pinkDeep).frame(width: 6, height: 22).offset(x: s0 - 2, y: h / 2 - 11)
-                    Rectangle().fill(Theme.pinkDeep).frame(width: 6, height: 22).offset(x: s1 - 4, y: h / 2 - 11)
+                    Rectangle().fill(.white.opacity(0.5)).frame(width: max(0, s0), height: h).offset(y: ruler)
+                    Rectangle().fill(.white.opacity(0.5)).frame(width: max(0, w - s1), height: h).offset(x: s1, y: ruler)
+                    Rectangle().fill(Theme.pinkDeep).frame(width: 2, height: h).offset(x: s0 - 1, y: ruler)
+                    Rectangle().fill(Theme.pinkDeep).frame(width: 2, height: h).offset(x: s1 - 1, y: ruler)
+                    grip.offset(x: s0 - 5, y: ruler + h / 2 - 16)
+                    grip.offset(x: s1 - 5, y: ruler + h / 2 - 16)
+                    // the chosen bars, named on the ruler
+                    ZStack {
+                        Rectangle().fill(Theme.pinkDeep)
+                        if s1 - s0 > 44 {
+                            Text("\(Int(start) + 1)\u{2013}\(Int(end))")
+                                .font(Theme.font(10.5, .semibold)).foregroundStyle(.white).monospacedDigit()
+                                .lineLimit(1)
+                        }
+                    }
+                    .frame(width: max(2, s1 - s0 + 1), height: ruler - 4)
+                    .offset(x: s0 - 1, y: 0)
                 }
-                .offset(y: ruler)
                 .animation(mode == nil ? Motion.snappy : nil, value: start)
                 .animation(mode == nil ? Motion.snappy : nil, value: end)
             }
@@ -259,6 +337,19 @@ struct SectionMap: View {
                 NSCursor.arrow.set()
             }
         }
+    }
+
+    /// a handle on an edge of the window: a pink tab with two grip lines
+    private var grip: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 2).fill(Theme.pinkDeep)
+            HStack(spacing: 2) {
+                Rectangle().fill(.white.opacity(0.85)).frame(width: 1, height: 12)
+                Rectangle().fill(.white.opacity(0.85)).frame(width: 1, height: 12)
+            }
+        }
+        .frame(width: 10, height: 32)
+        .shadow(color: .black.opacity(0.15), radius: 2, y: 1)
     }
 }
 

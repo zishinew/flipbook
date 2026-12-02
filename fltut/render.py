@@ -361,14 +361,22 @@ def peek_eye(plan: dict, scenes, starts, total: float, log=print):
     return eye
 
 
+QUICK_SIZE = (720, 1280)    # a quick preview's frame: 720p, a third the pixels to encode and play
+
+
 def _x264(plan: dict, fps: int, out: str, audio: str | None = None, threads: int | None = None) -> list[str]:
-    """ffmpeg reading raw frames on stdin and writing H.264 (with the soundtrack when given)"""
+    """ffmpeg reading raw frames on stdin and writing H.264 (with the soundtrack when given). A
+    "quick" plan (the app's play-in-preview) comes out at 720p, on the fastest settings"""
     cmd = [A.ffmpeg_bin(), "-y", "-v", "error",
            "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{views.W}x{views.H}", "-r", str(fps), "-i", "-"]
     if audio:
         cmd += ["-i", audio]
-    cmd += ["-c:v", "libx264", "-preset", plan.get("x264_preset", "medium"), "-crf", str(plan.get("crf", 16)),
-            "-pix_fmt", "yuv420p"]
+    if plan.get("quick"):
+        cmd += ["-vf", f"scale={QUICK_SIZE[0]}:{QUICK_SIZE[1]}:flags=bilinear",
+                "-c:v", "libx264", "-preset", "ultrafast", "-tune", "fastdecode", "-crf", "24", "-pix_fmt", "yuv420p"]
+    else:
+        cmd += ["-c:v", "libx264", "-preset", plan.get("x264_preset", "medium"), "-crf", str(plan.get("crf", 16)),
+                "-pix_fmt", "yuv420p"]
     if threads:
         cmd += ["-threads", str(threads)]
     if audio:
@@ -395,7 +403,8 @@ def _workers(plan: dict, nframes: int, fps: int) -> int:
     from . import FORK_SAFE
     w = plan.get("workers")
     w = int(w) if w is not None else max(1, min(8, (os.cpu_count() or 2) - 2))
-    if w <= 1 or nframes < fps * 6 or not FORK_SAFE:
+    short = fps * (2 if plan.get("quick") else 6)       # (a quick preview splits sooner: it's waited for)
+    if w <= 1 or nframes < short or not FORK_SAFE:
         return 1
     return w
 

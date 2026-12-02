@@ -60,55 +60,59 @@ decoding the audio and video and encoding the MP4. On a Mac, the app:
    right-click for Show in Finder / Play the Video. A plan that moved asks you to find it. *File ▸ Open
    Recent* has the same list. **Projects** in the top bar (or ⇧⌘W) closes the plan and goes back there,
    asking to save first if it changed.
-3. It opens on the simple screen: the preview, **Make my video** (⌘R), **Hear it** (⌘L), the opening line
-   (the voice line that says the most of it is picked for you), the scenes (tick to keep one, click to see
-   it, type to rename it), the colour, and **the part of the song**: *Change…* shows the whole playlist with a
-   pink window over the bars (drag it or its edges, play it with space), and plans the scenes again from the
-   bars you pick, keeping the opening line and colour. **More options** (top right) opens the full editor;
-   **Back** returns. In More options:
-   - **Sidebar** (left): the project at the top (click it for settings), then the intro and the scenes;
-     the one you're on turns white with a pink edge. ↑ ↓ move through them, Delete removes a scene.
-     Drag to reorder, **Add scene** at the bottom for a playlist, piano roll or sample scene, right-click to
-     duplicate, delete, preview or listen from there. Hover a scene for its eye to leave it out of the
-     video (a scene left out stays dimmed with a crossed-out eye). Hover any setting for what it does.
-     Drag the hairlines between the columns to resize them.
-   - **Top bar:** Back to the simple screen, Listen (⌘L), Preview video of the selected scene (⇧⌘P), the
-     preview column (⌥⌘P) and Make my video (⌘R).
+3. It opens the editor on the video it planned. A new project plans from the drop it finds without asking;
+   **Part of the song** (top of the sidebar) shows the whole playlist with a pink window over the bars
+   (drag it or its edges, play it with space) and plans the scenes again from the bars you pick, keeping
+   the intro and the look.
+   - **Sidebar** (left): the project, **Look & settings**, **Part of the song**, then the video: the
+     intro and the scenes in it, numbered, each with what you hear and how long (an icon says playlist,
+     piano roll or sample). Scenes left out fold away under **Left out** at the bottom. The one you're on
+     turns white with a pink edge. ↑ ↓ move through them, Delete removes a scene. Drag to reorder,
+     **Add scene** at the bottom for a playlist, piano roll or sample scene, right-click to duplicate,
+     delete, play or listen from there. Hover a scene for its eye to leave it out (or put it back). Hover
+     any setting for what it does. Drag the hairlines between the columns to resize them.
+   - **Top bar:** Projects, Listen (⌘L), the preview column (⌥⌘P) and **Make my video** (⌘R).
    - **Each scene:** title and credit, the part of the song (drag the pink window over a mini FL playlist,
-     drag its edge for the length), then tabs. **Sound:** **volume** (dB on top of the automatic level match: by perceived loudness (LUFS), the full beat at
-     -19 and a single sound, an instrument, the drums or a sample, 2.5 LU under it); what it plays
-     (full mix, or tick the exact sounds, grouped drums / melodies / loops / FX). Each sound has a **▶** that plays
-     it on its own from where it first comes in (the first one takes a few seconds to prepare, then they're instant;
-     with mixer-track stems, a sound sharing an insert with others plays with them). Sounds that don't play in the
-     scene's bars are greyed, with the bar they first play at on hover; ticking one moves the bars to where it
-     first plays (the start of its 4-bar phrase). `fltut sounds <flp> [--stems DIR]` makes the same previews and
-     prints them as JSON. **Picture:** what it shows (playlist,
-     piano roll pattern or sample waveform; flat or camera look, tracks shown, waveform box, sakura, playhead,
-     zoom); a piano roll follows the sounds you tick: each sound brings the pattern it plays in those bars,
-     unticking it takes that pattern away, and moving the bars swaps in the pattern that plays there
-     (**Show another pattern** stacks a second one under the first; in JSON, `"patterns": [5, 6]`). **Transition:** build / drop / cut, silence, fade, carrying straight on from the scene before,
-     drop FX and build-up FX. **Reactions:** memes with their sound. **Overlays:** GIFs, videos and drawn loops over the
-     scene (see Overlays below). And the whole scene as JSON for anything else (the scene's ⋯ menu).
-   - **Intro:** the hook, then tabs: **Words**, a table of its words (when each appears, the key word, the word the picture pops
-     in on); **Voice**, the line (with play), its volume, effects and EQ; **Key word & picture**, its font and
-     colour, the picture and its size; **Into the drop**, how many beats the beat fades in for before the drop;
-     **Overlays**, the same as a scene's, over the hook (until the drop unless you give it a length).
-   - **Settings:** the .flp, stems folder, where the video renders to, the video's look (its colour: six to
-     pick from or any colour, and its style: Filled, Outline, Tint or Mono), 30/60 fps, final or draft quality,
-     boil, and the silence and fades between scenes.
-   - **Preview** (the column on the right; the top bar's panel button or ⌥⌘P hides it): a still of the scene
-     you're editing, as it will look in the video, redrawn a moment after each change. Drag the line
-     under it to move through the scene (bar and beat; the intro counts seconds up to the drop); the
-     arrow goes back to the moment it picks itself, with everything in. The intro and settings show the
-     hook. The first picture takes a few seconds while the project's audio loads, then edits come back in
-     a fraction of a second. Showing the preview widens the window to make room for it. Behind it,
-     `fltut stills` stays running and answers JSON requests on stdin (see `fltut/preview.py`).
+     drag its edge for the length), then four tabs. **Picture:** what it shows (playlist, piano roll
+     pattern or sample waveform; flat or camera look, tracks shown); the playhead, bars on screen and room
+     under the title fold under *Fine-tune* (a pink dot when one is changed). A piano roll follows the
+     sounds you tick: each sound brings the pattern it plays in those bars, unticking it takes that pattern
+     away, and moving the bars swaps in the pattern that plays there (**Show another pattern** stacks a
+     second one under the first; in JSON, `"patterns": [5, 6]`). **Sound:** what it plays (full mix, or
+     tick the exact sounds, grouped drums / melodies / loops / FX) and its **volume** (dB on top of the
+     automatic level match: by perceived loudness (LUFS), the full beat at -19 and a single sound, an
+     instrument, the drums or a sample, 2.5 LU under it). Each sound has a **▶** that plays it on its own
+     from where it first comes in (the first one takes a few seconds to prepare, then they're instant;
+     with mixer-track stems, a sound sharing an insert with others plays with them). Sounds that don't
+     play in the scene's bars are greyed, with the bar they first play at on hover; ticking one moves the
+     bars to where it first plays (the start of its 4-bar phrase). `fltut sounds <flp> [--stems DIR]`
+     makes the same previews and prints them as JSON. **In & out:** build / drop / cut, silence, fade,
+     carrying straight on from the scene before, drop FX and build-up FX. **Extras:** the playlist's
+     waveform box and sakura, reactions (memes with their sound) and overlays (GIFs, videos and drawn
+     loops over the scene; see Overlays below). The whole scene as JSON is in the scene's ⋯ menu.
+   - **Intro:** the hook, then tabs: **Words**, a table of its words (when each appears, the key word, the
+     word the picture pops in on), then the key word's font and colour and the picture and its size;
+     **Voice**, the line (with play), its volume and effects, and the EQ folded under them; **Into the
+     drop**, how many beats the beat fades in for before the drop; **Extras**, overlays over the hook
+     (until the drop unless you give it a length).
+   - **Look & settings:** anything wrong first (missing samples), then the look (colour: six to pick from
+     or any colour; style: Filled, Outline, Tint or Mono; hand-drawn wobble; the mascot), the sound (master
+     chain, the silence between scenes, fades folded), the video file (where it saves, 30/60 fps, final or
+     draft), and the project's files (.flp, stems folder).
+   - **Preview** (the column on the right; ⌥⌘P hides it): the scene you're editing as it will look in the
+     video, redrawn a moment after each change. Drag the line under it to move through the scene (bar and
+     beat; the intro counts seconds up to the drop). **▶** plays it right there with sound: it makes a
+     quick video of the scene (30 fps, 720p, no motion blur, the fastest encoder: about ten seconds for
+     eight bars; the intro stops two bars after the drop), then plays it in the frame, with its own line
+     to scrub and a mute button. Press it again while it's being made to stop. The clip is kept until you
+     change the scene, so playing it again is instant; an edit puts the picture back. Behind the picture,
+     `fltut stills` stays running and answers JSON requests on stdin (see `fltut/preview.py`); a plan with
+     `"quick": true` renders the same way from the command line.
 4. **Listen** (⌘L) mixes the whole soundtrack in a few seconds and plays it from the selected scene, with
-   the scenes laid out under it to click through. **Preview scene** (⇧⌘P) renders just the selected scene
-   quickly (30 fps). **Make my video** (⌘R) saves the plan and renders the full video with a progress bar.
-   The first time, it asks where to save the MP4; the plan remembers it, so later renders go to the same
-   file. **Make Video As…** (⇧⌘R, or right-click Make my video in More options) picks another place, and so does
-   *Saves to* in Settings. ⌘S saves the plan.
+   the scenes laid out under it to click through. **Make my video** (⌘R) saves the plan and renders the
+   full video with a progress bar. The first time, it asks where to save the MP4; the plan remembers it,
+   so later renders go to the same file. **Make Video As…** (⇧⌘R, or right-click Make my video) picks
+   another place, and so does *Saves to* in Look & settings. ⌘S saves the plan.
 
 The old Tk window is still there as `python3 -m fltut gui` if the Mac app can't be built.
 

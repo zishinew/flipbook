@@ -200,7 +200,7 @@ class CameraPlaylistView(PlaylistView):
             return q[:2] / q[2]
 
         move = float(np.abs(proj(ha) - proj(hb)).max())
-        n = 1 if move < 3 else min(9, int(math.ceil(move / 3)))
+        n = 1 if move < 3 or self.ctx.plan.get("quick") else min(9, int(math.ceil(move / 3)))   # (no blur in a quick preview)
         acc = None
         for i in range(n):
             ts = ct if n == 1 else ct - dt + 2 * dt * i / (n - 1)

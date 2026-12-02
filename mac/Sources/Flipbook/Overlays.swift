@@ -425,8 +425,8 @@ struct OverlayThumb: View {
 struct OverlayHandles: View {
     @Environment(Studio.self) private var studio
     let target: String
-    @AppStorage("sceneTab") private var sceneTab: SceneTab = .sound
-    @AppStorage("introTab") private var introTab: IntroTab = .words
+    @AppStorage("sceneTab.v2") private var sceneTab: SceneTab = .picture
+    @AppStorage("introTab.v2") private var introTab: IntroTab = .words
     @State private var drag: Grab?
     @State private var hover = false
     private let stills = Stills.shared
@@ -549,7 +549,7 @@ struct OverlayHandles: View {
     private func pick(_ i: Int) {
         withAnimation(Motion.snappy) {
             stills.picked[target] = i
-            if target == "intro" { introTab = .overlays } else { sceneTab = .overlays }
+            if target == "intro" { introTab = .extras } else { sceneTab = .extras }
         }
     }
 

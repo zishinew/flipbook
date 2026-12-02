@@ -69,17 +69,14 @@ struct FlipbookApp: App {
             }
             CommandGroup(replacing: .help) {
                 Button("Flipbook Guide") { GuideModel.shared.showGuide() }
-                Button("Tour the Editor") {
-                    if studio.hasPlan { studio.simple = false }
-                    GuideModel.shared.startTour()
-                }
-                .disabled(!studio.hasPlan || studio.opening != nil)
+                Button("Tour the Editor") { GuideModel.shared.startTour() }
+                    .disabled(!studio.hasPlan || studio.opening != nil)
             }
             CommandMenu("Video") {
                 Button("Listen") { studio.listenNow() }.keyboardShortcut("l").disabled(!studio.hasPlan || studio.busy)
-                Button("Preview Scene") { if let id = studio.selectedSceneID { studio.previewScene(id) } }
+                Button("Play in Preview") { studio.playInPane(studio.stillTarget) }
                     .keyboardShortcut("p", modifiers: [.command, .shift])
-                    .disabled(studio.selectedSceneID == nil || studio.busy)
+                    .disabled(!studio.hasPlan || studio.busy)
                 Button(showPreview ? "Hide Preview" : "Show Preview") { withAnimation(Motion.snappy) { showPreview.toggle() } }
                     .keyboardShortcut("p", modifiers: [.command, .option]).disabled(!studio.hasPlan)
                 Button("Make Video") { renderVideo(studio) }.keyboardShortcut("r").disabled(!studio.hasPlan || studio.busy)

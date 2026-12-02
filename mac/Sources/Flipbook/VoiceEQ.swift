@@ -429,7 +429,7 @@ struct VoiceEQSection: View {
             d.wrappedValue = x
         })
         let flat = bands.wrappedValue == VoiceEQ.defaults
-        EditorSection(title: "EQ", trailing: AnyView(
+        EditorSection(title: "", trailing: AnyView(
             HStack(spacing: 14) {
                 Menu("Presets") {
                     ForEach(VoiceEQ.presets, id: \.0) { p in

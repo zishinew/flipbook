@@ -49,6 +49,13 @@ struct Workspace: View {
                 .transition(.opacity)
             }
         }
+        // Part of the song: the picker over the editor, then the scenes planned again
+        .sheet(isPresented: Binding(get: { studio.repicking != nil }, set: { if !$0 { studio.chooseSection(nil) } })) {
+            if let info = studio.repicking {
+                SectionPicker(info: info, name: info.name, section: studio.section)
+                    .frame(minWidth: 860, idealWidth: 1040, minHeight: 560, idealHeight: 660)
+            }
+        }
         // the first time a project opens, once it has settled in: the tour
         .task(id: studio.opening == nil) {
             guard studio.opening == nil else { return }
@@ -66,14 +73,14 @@ struct TopBar: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            Button { withAnimation(Motion.snappy) { studio.simple = true } } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold))
-                    Text("Back")
+            Button { studio.closeProject() } label: {
+                HStack(spacing: 7) {
+                    FlipbookMark(size: 13)
+                    Text("Projects")
                 }
             }
             .buttonStyle(BarButtonStyle())
-            .help("Back to the simple screen")
+            .help("Back to your projects (\u{21E7}\u{2318}W)")
             Text("/").font(Theme.font(13)).foregroundStyle(Color(white: 0.8))
                 .padding(.trailing, 6)
             HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -90,18 +97,12 @@ struct TopBar: View {
                     .buttonStyle(BarButtonStyle())
                     .disabled(studio.busy)
                     .help("Hear the whole soundtrack from the selected scene (⌘L)")
-                Button { if let id = studio.selectedSceneID { studio.previewScene(id) } } label: {
-                    Label("Preview video", systemImage: "play.rectangle")
-                }
-                .buttonStyle(BarButtonStyle())
-                .disabled(studio.busy || studio.selectedSceneID == nil)
-                .help("A quick, lower quality video of the selected scene (⇧⌘P)")
                 Button { withAnimation(Motion.snappy) { showPreview.toggle() } } label: {
                     Label(showPreview ? "Hide preview" : "Show preview", systemImage: "sidebar.right")
                         .labelStyle(.iconOnly)
                 }
                 .buttonStyle(BarButtonStyle(on: showPreview))
-                .help(showPreview ? "Hide the picture of the scene (⌥⌘P)" : "Show a picture of the scene that redraws as you edit (⌥⌘P)")
+                .help(showPreview ? "Hide the preview (⌥⌘P)" : "Show the preview: the scene as it looks, to play with sound (⌥⌘P)")
                 Button("Make my video") { renderVideo(studio) }
                     .buttonStyle(PinkButtonStyle(compact: true))
                     .disabled(studio.busy)

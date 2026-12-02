@@ -2,12 +2,14 @@ import SwiftUI
 
 let kindNames = ["playlist": "Playlist", "pianoroll": "Piano roll", "waveform": "Sample"]
 
-enum SceneTab: String { case sound, picture, transition, reactions, overlays }
+/// a scene's settings in four tabs, each named for what you're thinking about: how it looks, what
+/// you hear, how it starts and ends, and what's added on top
+enum SceneTab: String { case picture, sound, transition, extras }
 
 struct SceneEditor: View {
     @Environment(Studio.self) private var studio
     let id: UUID
-    @AppStorage("sceneTab") private var tab: SceneTab = .sound      // stays put as you go from scene to scene
+    @AppStorage("sceneTab.v2") private var tab: SceneTab = .picture      // stays put as you go from scene to scene
     @State private var editingJSON = false
 
     var body: some View {
@@ -15,24 +17,22 @@ struct SceneEditor: View {
         let s = d.wrappedValue
         let kind = s.str("kind") ?? "playlist"
         let n = (studio.index(of: id) ?? 0) + 1
-        let reactions = s["reactions"]?.array?.count ?? 0
-        let overlays = s["overlays"]?.array?.count ?? 0
+        let extras = (s["reactions"]?.array?.count ?? 0) + (s["overlays"]?.array?.count ?? 0)
+            + (kind == "playlist" && s.flag("visualizer") == true ? 1 : 0) + (kind == "playlist" && s.flag("flower") == true ? 1 : 0)
         VStack(alignment: .leading, spacing: 30) {
-            header(d, kind: kind, n: n)
+            header(d, kind: kind)
             if let info = studio.info {
                 SongSection(d: d, info: info, kind: kind)
                 VStack(alignment: .leading, spacing: 26) {
-                    TabStrip(selection: $tab, tabs: [(.sound, "Sound"), (.picture, "Picture"), (.transition, "Transition"),
-                                                     (.reactions, reactions > 0 ? "Reactions  \(reactions)" : "Reactions"),
-                                                     (.overlays, overlays > 0 ? "Overlays  \(overlays)" : "Overlays")])
+                    TabStrip(selection: $tab, tabs: [(.picture, "Picture"), (.sound, "Sound"), (.transition, "In & out"),
+                                                     (.extras, extras > 0 ? "Extras  \(extras)" : "Extras")])
                     ZStack(alignment: .topLeading) {       // (the tabs fade over each other, not stack)
-                        VStack(alignment: .leading, spacing: 26) {    // (a tab with several sections lays them out)
+                        VStack(alignment: .leading, spacing: 30) {    // (a tab with several sections lays them out)
                             switch tab {
-                            case .sound: SoundSection(d: d, info: info, kind: kind, plan: studio.topBinding)
                             case .picture: PictureSection(d: d, info: info, kind: kind)
+                            case .sound: SoundSection(d: d, info: info, kind: kind, plan: studio.topBinding)
                             case .transition: TransitionSection(d: d, info: info, first: n == 1, plan: studio.topBinding)
-                            case .reactions: ReactionsSection(d: d, info: info)
-                            case .overlays: OverlaysSection(d: d, key: "overlays", target: id.uuidString)
+                            case .extras: ExtrasSection(d: d, info: info, kind: kind, id: id)
                             }
                         }
                         .id(tab)
@@ -56,17 +56,18 @@ struct SceneEditor: View {
         }
     }
 
-    private func header(_ d: Binding<Dict>, kind: String, n: Int) -> some View {
+    private func header(_ d: Binding<Dict>, kind: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 16) {
-                Text("SCENE \(n) · \((kindNames[kind] ?? kind).uppercased())")
-                    .font(Theme.font(11, .semibold)).tracking(1.2).foregroundStyle(Theme.pink)
+                Text(studio.videoNumber(id).map { "SCENE \($0)" } ?? "LEFT OUT")
+                    .font(Theme.font(11, .semibold)).tracking(1.2)
+                    .foregroundStyle(studio.included(id) ? Theme.pink : Theme.muted)
                 Spacer()
                 Toggle("In the video", isOn: Binding(get: { studio.included(id) }, set: { v in withAnimation(Motion.fade) { studio.setIncluded(id, v) } }))
                     .toggleStyle(.square).font(Theme.font(12)).foregroundStyle(Theme.muted)
                     .help("Untick to leave this scene out of the video (it stays in the plan)")
                 Menu {
-                    Button("Preview This Scene") { studio.previewScene(id) }.disabled(studio.busy)
+                    Button("Play in Preview") { studio.playInPane(id.uuidString) }.disabled(studio.busy)
                     Button("Listen From Here") { studio.listenNow(from: id) }.disabled(studio.busy)
                     Divider()
                     Button("Duplicate") { studio.duplicate(id) }
@@ -245,11 +246,11 @@ struct SoundSection: View {
         let s = d.wrappedValue
         let source: Source = s.str("audio") == "mix" || s["audio"] == nil ? .mix : (s.str("audio") == "sample" ? .sample : .sounds)
         EditorSection(title: "") {
-            Field(label: "Volume", help: "On top of the automatic level matching. Listen to check it against the other scenes.") {
-                ValueSlider(value: d.number("gain_db", 0, dropDefault: true), range: -18...12, step: 0.5, defaultValue: 0, unit: "dB")
-            }
             Field(label: "Plays") {
                 Segments(selection: Binding<Source>(get: { source }, set: { setSource($0) }), options: [(Source.mix, "Full mix"), (Source.sounds, "Chosen sounds")] + (kind == "waveform" ? [(Source.sample, "Raw sample")] : []))
+            }
+            Field(label: "Volume", help: "On top of the automatic level matching. Listen to check it against the other scenes.") {
+                ValueSlider(value: d.number("gain_db", 0, dropDefault: true), range: -18...12, step: 0.5, defaultValue: 0, unit: "dB")
             }
             if source != .mix {
                 Field(label: "Master chain") {
@@ -299,6 +300,7 @@ struct PictureSection: View {
     let d: Binding<Dict>
     let info: ProjectInfo
     let kind: String
+    @AppStorage("fineTune") private var fineTune = false
 
     var body: some View {
         EditorSection(title: "") {
@@ -350,23 +352,21 @@ struct PictureSection: View {
             }
             .padding(.leading, Theme.labelWidth + 16)
         }
-        Field(label: "Extras") {
-            HStack(spacing: 20) {
-                Toggle("Waveform box", isOn: d.flag("visualizer", false)).toggleStyle(.square)
-                Toggle("Sakura flower", isOn: d.flag("flower", false)).toggleStyle(.square)
-            }.font(Theme.font(13))
-        }
-        Field(label: "Playhead at") {
-            ValueSlider(value: d.number("playhead", 0.33, dropDefault: true), range: 0...0.6, defaultValue: 0.33) { v in
-                v < 0.08 ? "far left" : v < 0.25 ? "left" : v < 0.42 ? "a third in" : "middle"
+        let tuned = (s.num("playhead") ?? 0.33) != 0.33 || (s.num("visible_bars") ?? 3) != 3 || (s.num("title_gap") ?? 26) != 26
+        Folded(title: "Fine-tune", open: $fineTune, changed: tuned) {
+            Field(label: "Playhead at") {
+                ValueSlider(value: d.number("playhead", 0.33, dropDefault: true), range: 0...0.6, defaultValue: 0.33) { v in
+                    v < 0.08 ? "far left" : v < 0.25 ? "left" : v < 0.42 ? "a third in" : "middle"
+                }
+            }
+            Field(label: "Bars on screen") {
+                NumberField(value: d.number("visible_bars", 3, dropDefault: true), range: 1...16, step: 0.5, unit: "bars")
+            }
+            Field(label: "Room under title") {
+                ValueSlider(value: d.number("title_gap", 26, dropDefault: true), range: 0...160, step: 2, defaultValue: 26, unit: "px")
             }
         }
-        Field(label: "Bars on screen") {
-            NumberField(value: d.number("visible_bars", 3, dropDefault: true), range: 1...16, step: 0.5, unit: "bars")
-        }
-        Field(label: "Room under title") {
-            ValueSlider(value: d.number("title_gap", 26, dropDefault: true), range: 0...160, step: 2, defaultValue: 26, unit: "px")
-        }
+        .padding(.top, 4)
     }
 
     @ViewBuilder private var pianoRoll: some View {
@@ -480,6 +480,31 @@ struct PictureSection: View {
         if s.str("label") == nil || s.str("label") == old?.name { s["label"] = .string(c.name) }
         if s["audio"]?.array != nil { s["audio"] = .ints([i]) }
         d.wrappedValue = s
+    }
+}
+
+// MARK: extras
+
+/// what's added on top of a scene: the playlist's two decorations, reactions and overlays
+struct ExtrasSection: View {
+    let d: Binding<Dict>
+    let info: ProjectInfo
+    let kind: String
+    let id: UUID
+
+    var body: some View {
+        if kind == "playlist" {
+            EditorSection(title: "Decorations") {
+                Field(label: "Waveform box", help: "A box under the playlist with the sound's waveform, moving with it.") {
+                    Toggle("On", isOn: d.flag("visualizer", false)).toggleStyle(.square).font(Theme.font(13))
+                }
+                Field(label: "Sakura flower", help: "A flower spinning next to the title.") {
+                    Toggle("On", isOn: d.flag("flower", false)).toggleStyle(.square).font(Theme.font(13))
+                }
+            }
+        }
+        EditorSection(title: "Reactions") { ReactionsSection(d: d, info: info) }
+        EditorSection(title: "Overlays") { OverlaysSection(d: d, key: "overlays", target: id.uuidString) }
     }
 }
 

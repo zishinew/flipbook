@@ -4,41 +4,32 @@ import UniformTypeIdentifiers
 
 let flpType = UTType(filenameExtension: "flp") ?? .data
 
+/// the whole video's settings: the look first (what most people change), then the sound, the file
+/// it makes, and where the project's files are
 struct SettingsEditor: View {
     @Environment(Studio.self) private var studio
+    @AppStorage("showFades") private var showFades = false
 
     var body: some View {
         let t = studio.topBinding
         let s = t.wrappedValue
         VStack(alignment: .leading, spacing: 34) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("PROJECT").font(Theme.font(11, .semibold)).tracking(1.4).foregroundStyle(Theme.pink)
-                Text(studio.info?.name ?? "Project settings").font(Theme.font(30, .medium))
+                Text("LOOK & SETTINGS").font(Theme.font(11, .semibold)).tracking(1.2).foregroundStyle(Theme.pink)
+                Text(studio.info?.name ?? "Project").font(Theme.font(30, .medium))
                 if let i = studio.info {
-                    Text("\(Int(i.tempo)) BPM · \(Int(i.song_bars)) bars · \(i.channels.count) sounds · \(i.tracks.count) tracks")
+                    Text("\(Int(i.tempo.rounded())) BPM · \(Int(i.song_bars.rounded(.up))) bars · \(i.channels.count) sounds · \(i.tracks.count) tracks")
                         .font(Theme.font(14)).foregroundStyle(Theme.muted)
                 }
-            }
-            EditorSection(title: "Files") {
-                Field(label: "FL project") {
-                    PathRow(path: s.str("project"), empty: "None") { chooseProject(studio) }
-                }
-                Field(label: "Stems folder", help: "FL's File > Export > Wave, with \u{201C}Split mixer tracks\u{201D}. Left empty, it's found next to the project.") {
-                    PathRow(path: s.str("stems"), empty: "Found automatically", clear: s.str("stems") == nil ? nil : {
-                        t.wrappedValue.removeValue(forKey: "stems")
-                        Task { await studio.inspect() }
-                    }) { chooseStems(studio) }
-                }
-                Field(label: "Saves to", help: "Where Make my video saves the MP4. You choose it the first time; change it here, with Video \u{25B8} Make Video As\u{2026} (\u{21E7}\u{2318}R), or by right-clicking Make my video.") {
-                    PathRow(path: studio.chosenVideoURL?.path, empty: "Asked the first time you render") { chooseVideo(studio) }
-                }
+                // what's wrong comes first, not at the bottom
                 if let m = studio.info?.missing_samples, !m.isEmpty {
-                    Field(label: "Missing samples", note: "Their sounds are silent. Export stems or put the samples back.") {
-                        Text(m.joined(separator: ", ")).font(Theme.font(13)).foregroundStyle(Theme.pinkDeep)
-                    }
+                    Text("Missing samples, silent in the video: \(m.joined(separator: ", ")). Export stems or put the samples back.")
+                        .font(Theme.font(12.5)).foregroundStyle(Theme.pinkDeep)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if let e = studio.infoError {
-                    Field(label: "Problem") { Text(e).font(Theme.font(12)).foregroundStyle(Theme.pinkDeep) }
+                    Text(e).font(Theme.font(12.5)).foregroundStyle(Theme.pinkDeep)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             EditorSection(title: "Look") {
@@ -49,33 +40,14 @@ struct SettingsEditor: View {
                         } else {
                             t.wrappedValue.removeValue(forKey: "accent")
                         }
-                    }))
+                    }), size: 22)
                 }
                 Field(label: "Style", help: VideoLook.help(s.str("look"))) {
                     Segments(selection: Binding(get: { VideoLook.normal(s.str("look")) }, set: { v in
                         if v == "filled" { t.wrappedValue.removeValue(forKey: "look") } else { t.wrappedValue["look"] = .string(v) }
                     }), options: VideoLook.looks)
                 }
-            }
-            EditorSection(title: "Video") {
-                Field(label: "Frame rate") {
-                    Segments(selection: t.number("fps", 60), options: [(30.0, "30 fps"), (60.0, "60 fps")])
-                }
-                Field(label: "Quality", help: "Draft encodes much faster, for checking.") {
-                    Segments(selection: Binding(get: { s.str("x264_preset") == "veryfast" ? "draft" : "final" }, set: { v in
-                        if v == "draft" {
-                            t.wrappedValue["x264_preset"] = .string("veryfast")
-                            t.wrappedValue["crf"] = .number(21)
-                        } else {
-                            t.wrappedValue.removeValue(forKey: "x264_preset")
-                            t.wrappedValue.removeValue(forKey: "crf")
-                        }
-                    }), options: [("final", "Final"), ("draft", "Draft")])
-                }
-                Field(label: "Master chain", help: "Sections that play only some sounds (the drums, one synth) go through a copy of your master's clipping, fitted from the exported master. Full-mix sections are your master already.") {
-                    Toggle("Run everything through my master chain", isOn: t.flag("master", true)).toggleStyle(.square).font(Theme.font(13))
-                }
-                Field(label: "Hand-drawn boil", help: "Every line wobbles a little, redrawn ten times a second.") {
+                Field(label: "Hand-drawn wobble", help: "Every line wobbles a little, redrawn ten times a second.") {
                     Toggle("On", isOn: t.flag("boil", true)).toggleStyle(.square).font(Theme.font(13))
                 }
                 Field(label: "Mascot", help: MascotStore.shared.file == nil
@@ -91,15 +63,50 @@ struct SettingsEditor: View {
                     }
                 }
             }
-            EditorSection(title: "Between scenes") {
-                Field(label: "Silence") {
+            EditorSection(title: "Sound") {
+                Field(label: "Master chain", help: "Scenes that play only some sounds (the drums, one synth) go through a copy of your master's clipping, fitted from the exported master. Full-mix scenes are your master already.") {
+                    Toggle("Run everything through my master chain", isOn: t.flag("master", true)).toggleStyle(.square).font(Theme.font(13))
+                }
+                Field(label: "Between scenes", help: "Silence between one scene and the next. A scene's own In & out tab can change it.") {
                     ValueSlider(value: t.number("gap", 0.4), range: 0...2, step: 0.05, defaultValue: 0.4, unit: "s")
                 }
-                Field(label: "Fade out") {
-                    ValueSlider(value: t.number("fade", 0.3), range: 0...2, step: 0.05, defaultValue: 0.3, unit: "s")
+                Folded(title: "Fades", open: $showFades, changed: (s.num("fade") ?? 0.3) != 0.3 || (s.num("fade_in") ?? 0.05) != 0.05) {
+                    Field(label: "Fade out") {
+                        ValueSlider(value: t.number("fade", 0.3), range: 0...2, step: 0.05, defaultValue: 0.3, unit: "s")
+                    }
+                    Field(label: "Fade in") {
+                        ValueSlider(value: t.number("fade_in", 0.05), range: 0...1, step: 0.01, defaultValue: 0.05, unit: "s")
+                    }
                 }
-                Field(label: "Fade in") {
-                    ValueSlider(value: t.number("fade_in", 0.05), range: 0...1, step: 0.01, defaultValue: 0.05, unit: "s")
+            }
+            EditorSection(title: "The video file") {
+                Field(label: "Saves to", help: "Where Make my video saves the MP4. You choose it the first time; change it here, with Video \u{25B8} Make Video As\u{2026} (\u{21E7}\u{2318}R), or by right-clicking Make my video.") {
+                    PathRow(path: studio.chosenVideoURL?.path, empty: "Asked the first time") { chooseVideo(studio) }
+                }
+                Field(label: "Frame rate") {
+                    Segments(selection: t.number("fps", 60), options: [(30.0, "30 fps"), (60.0, "60 fps")])
+                }
+                Field(label: "Quality", help: "Draft encodes much faster, for checking.") {
+                    Segments(selection: Binding(get: { s.str("x264_preset") == "veryfast" ? "draft" : "final" }, set: { v in
+                        if v == "draft" {
+                            t.wrappedValue["x264_preset"] = .string("veryfast")
+                            t.wrappedValue["crf"] = .number(21)
+                        } else {
+                            t.wrappedValue.removeValue(forKey: "x264_preset")
+                            t.wrappedValue.removeValue(forKey: "crf")
+                        }
+                    }), options: [("final", "Final"), ("draft", "Draft")])
+                }
+            }
+            EditorSection(title: "Project files") {
+                Field(label: "FL project") {
+                    PathRow(path: s.str("project"), empty: "None") { chooseProject(studio) }
+                }
+                Field(label: "Stems folder", help: "FL's File > Export > Wave, with \u{201C}Split mixer tracks\u{201D}. Left empty, it's found next to the project.") {
+                    PathRow(path: s.str("stems"), empty: "Found automatically", clear: s.str("stems") == nil ? nil : {
+                        t.wrappedValue.removeValue(forKey: "stems")
+                        Task { await studio.inspect() }
+                    }) { chooseStems(studio) }
                 }
             }
         }
@@ -255,12 +262,16 @@ struct PathRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text(path.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? empty)
+            Text(path.map { ($0 as NSString).lastPathComponent } ?? empty)
                 .font(Theme.font(13)).foregroundStyle(path == nil ? Theme.faint : Theme.ink)
                 .lineLimit(1).truncationMode(.middle)
                 .frame(maxWidth: 380, alignment: .leading)
-                .help(path ?? "")
+                .help(path.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "")
             Button("Choose…", action: choose).buttonStyle(FlatButtonStyle())
+            if let path, FileManager.default.fileExists(atPath: path) {
+                Button("Show") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+                    .buttonStyle(.quiet).help("Show in Finder")
+            }
             if let clear { Button("Clear", action: clear).buttonStyle(.quiet) }
         }
     }

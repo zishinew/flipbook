@@ -9,7 +9,7 @@ struct SectionPicker: View {
     @Environment(Studio.self) private var studio
     let info: ProjectInfo
     let name: String
-    /// changing the bars of a plan (over the simple screen), not starting one
+    /// changing the bars of a plan (Part of the song, over the editor), not starting one
     let changing: Bool
     @State private var start: Double
     @State private var end: Double

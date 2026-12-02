@@ -232,12 +232,12 @@ struct PreviewPane: View {
                 }
             }
             .animation(Motion.fade, value: stills.busy)
-            frame(current: current)
-            if let target, current, stills.end > 0, stills.error == nil {
-                scrubber(target)
+            frame(current: current, target: target)
+            if let target {
+                controls(target, current: current)
                     .transition(.opacity)
             }
-            if let e = stills.error, current {
+            if let e = stills.error, current, !clipShowing(target) {
                 Text(e).font(Theme.font(11)).foregroundStyle(Theme.pinkDeep)
                     .fixedSize(horizontal: false, vertical: true)
                     .transition(.reveal)
@@ -249,6 +249,9 @@ struct PreviewPane: View {
         .background(Theme.rail)
         .animation(Motion.fade, value: current)
         .animation(Motion.fade, value: stills.error)
+        // another scene, or an edit: the picture comes back (the clip is kept while it's still right)
+        .onChange(of: target) { PanePlayer.shared.halt() }
+        .onChange(of: req.map { JSON.object($0.payload) }) { if PanePlayer.shared.showing { PanePlayer.shared.halt() } }
         // waits a moment after each edit, so typing doesn't ask for a picture per key
         .task(id: req.map { [JSON.string($0.target), JSON.object($0.payload)] }) {
             guard let req else { return }
@@ -258,8 +261,14 @@ struct PreviewPane: View {
         }
     }
 
-    private func frame(current: Bool) -> some View {
-        ZStack {
+    private func clipShowing(_ target: String?) -> Bool {
+        let pp = PanePlayer.shared
+        return target != nil && pp.showing && pp.target == target
+    }
+
+    private func frame(current: Bool, target: String?) -> some View {
+        let clip = clipShowing(target)
+        return ZStack {
             Color.white
             if let img = stills.image {
                 Image(nsImage: img)
@@ -271,14 +280,54 @@ struct PreviewPane: View {
             } else if studio.info == nil {
                 Text("Waiting for the project…").font(Theme.font(12)).foregroundStyle(Theme.faint)
             }
+            if clip {
+                ClipView(player: PanePlayer.shared.player)
+                    .transition(.opacity)
+                    .onTapGesture { let pp = PanePlayer.shared; pp.playing ? pp.pause() : pp.play() }
+            }
         }
         .aspectRatio(1080.0 / 1920.0, contentMode: .fit)
         .frame(maxWidth: .infinity)
-        .opacity(current || stills.image == nil ? 1 : 0.45)
-        .overlay { if current, let t = stills.shown { OverlayHandles(target: t) } }
-        .overlay(alignment: .top) { BusyLine(on: stills.busy) }
+        .opacity(clip || current || stills.image == nil ? 1 : 0.45)
+        .overlay { if current, !clip, let t = stills.shown { OverlayHandles(target: t) } }
+        .overlay(alignment: .top) { BusyLine(on: (stills.busy && !clip) || (target.flatMap(studio.makingPreview) != nil)) }
         .animation(Motion.fade, value: stills.path)
-        .help("What this scene looks like in the video. It redraws as you edit; drag the line under it to move through the scene.")
+        .help(clip ? "Click to pause or play" : "What this looks like in the video. It redraws as you edit; press play to watch it with sound.")
+    }
+
+    /// play, then the line to move through it: the clip's while it's showing, else the picture's
+    private func controls(_ target: String, current: Bool) -> some View {
+        let pp = PanePlayer.shared
+        let clip = clipShowing(target)
+        let making = studio.makingPreview(target)
+        return HStack(alignment: .top, spacing: 12) {
+            PanePlayButton(target: target)
+            VStack(alignment: .leading, spacing: 6) {
+                if clip {
+                    FlatSlider(value: Binding(get: { pp.time }, set: { pp.seek($0) }), range: 0...max(0.01, pp.duration))
+                    HStack(spacing: 8) {
+                        Text(clock(pp.time)).font(Theme.font(11, .medium)).monospacedDigit().foregroundStyle(Theme.ink)
+                        Spacer()
+                        Text(clock(pp.duration)).font(Theme.font(11)).monospacedDigit().foregroundStyle(Theme.faint)
+                        PaneMuteButton().padding(.vertical, -4)
+                    }
+                } else if let making {
+                    ProgressView(value: making.progress ?? 0).progressViewStyle(.linear).tint(Theme.pink)
+                        .padding(.vertical, 2)
+                    Text(making.progress.map { "Making the preview… \(Int($0 * 100))%" } ?? "Making the preview…")
+                        .font(Theme.font(11)).monospacedDigit().foregroundStyle(Theme.muted)
+                } else if current, stills.end > 0, stills.error == nil {
+                    scrubber(target)
+                } else {
+                    Text(target == "intro" ? "Play the intro into the drop" : "Play this scene")
+                        .font(Theme.font(11)).foregroundStyle(Theme.muted)
+                        .frame(height: 30)
+                }
+            }
+            .padding(.top, clip || making != nil || (current && stills.end > 0) ? 2 : 0)
+        }
+        .animation(Motion.fade, value: clip)
+        .animation(Motion.fade, value: making == nil)
     }
 
     @ViewBuilder

@@ -5,11 +5,13 @@ import UniformTypeIdentifiers
 
 func wordKey(_ w: String) -> String { w.lowercased().filter { $0.isLetter || $0.isNumber } }
 
-enum IntroTab: String { case words, voice, look, drop, overlays }
+/// the intro in four tabs: the words (and how the key word and picture look), the voice saying
+/// them, the way into the drop, and what's added on top
+enum IntroTab: String { case words, voice, drop, extras }
 
 struct IntroEditor: View {
     @Environment(Studio.self) private var studio
-    @AppStorage("introTab") private var tab: IntroTab = .words
+    @AppStorage("introTab.v2") private var tab: IntroTab = .words
 
     var body: some View {
         let d = studio.introBinding
@@ -25,18 +27,20 @@ struct IntroEditor: View {
                     .help("Spoken over a white screen before the first scene. The beat fades in under it and drops on the first scene.")
             }
             VStack(alignment: .leading, spacing: 26) {
-                TabStrip(selection: $tab, tabs: [(.words, "Words"), (.voice, "Voice"), (.look, "Key word & picture"),
-                                                 (.drop, "Into the drop"),
-                                                 (.overlays, (s["intro_overlays"]?.array?.count ?? 0) > 0 ? "Overlays  \(s["intro_overlays"]?.array?.count ?? 0)" : "Overlays")])
+                let extras = s["intro_overlays"]?.array?.count ?? 0
+                TabStrip(selection: $tab, tabs: [(.words, "Words"), (.voice, "Voice"), (.drop, "Into the drop"),
+                                                 (.extras, extras > 0 ? "Extras  \(extras)" : "Extras")])
                 ZStack(alignment: .topLeading) {           // (the tabs fade over each other, not stack)
-                    VStack(alignment: .leading, spacing: 26) {    // (a tab with several sections lays them out)
+                    VStack(alignment: .leading, spacing: 30) {    // (a tab with several sections lays them out)
                         switch tab {
-                        case .words: WordsSection(d: d, words: words)
+                        case .words:
+                            WordsSection(d: d, words: words)
+                            LookSection(d: d)
                         case .voice: VoiceSection(d: d)
-                        case .look: LookSection(d: d)
                         case .drop:
                             if let info = studio.info { DropSection(d: d, info: info) } else { ProjectMissing() }
-                        case .overlays: OverlaysSection(d: d, key: "intro_overlays", target: "intro", hook: true)
+                        case .extras:
+                            EditorSection(title: "Overlays") { OverlaysSection(d: d, key: "intro_overlays", target: "intro", hook: true) }
                         }
                     }
                     .id(tab)
@@ -161,6 +165,7 @@ struct WordsSection: View {
 struct VoiceSection: View {
     @Environment(Studio.self) private var studio
     let d: Binding<Dict>
+    @AppStorage("showVoiceEQ") private var showEQ = false
 
     var body: some View {
         let s = d.wrappedValue
@@ -179,7 +184,9 @@ struct VoiceSection: View {
             }
         }
         VoiceFXSection(d: d)
-        VoiceEQSection(d: d)
+        Folded(title: "EQ", open: $showEQ, changed: VoiceEQ.bands(s) != VoiceEQ.defaults) {
+            VoiceEQSection(d: d)
+        }
     }
 
     private func voiceLabel(_ v: VoiceInfo) -> String {
@@ -346,13 +353,13 @@ struct LookSection: View {
     var body: some View {
         let s = d.wrappedValue
         let img = s["hook_images"]?.array?.first?.object
-        EditorSection(title: "") {
-            Field(label: "Key word font") {
+        EditorSection(title: "Key word") {
+            Field(label: "Font") {
                 FlatPicker(selection: Binding(get: { s.str("hook_font") ?? "got heroin" }, set: { v in
                     if v == "got heroin" { d.wrappedValue.removeValue(forKey: "hook_font") } else { d.wrappedValue["hook_font"] = .string(v) }
                 }), options: Self.fonts.map { ($0.0, $0.1) }, width: 220)
             }
-            Field(label: "Key word colour") {
+            Field(label: "Colour") {
                 HStack(spacing: 12) {
                     let rgb = s["hook_color"]?.doubles
                         ?? VideoLook.keyWordTint(accent: studio.top.str("accent"), look: studio.top.str("look"))
@@ -367,7 +374,9 @@ struct LookSection: View {
                     }
                 }
             }
-            Field(label: "Picture", help: img == nil ? "A transparent PNG that pops in on a word of the hook." : nil) {
+        }
+        EditorSection(title: "Picture") {
+            Field(label: "Picture", help: img == nil ? "A transparent PNG that pops in on a word of the hook. Tick the word it pops in on above." : nil) {
                 HStack(spacing: 14) {
                     if let p = img?.str("path"), let im = NSImage(contentsOfFile: p) {
                         Image(nsImage: im).resizable().scaledToFit().frame(width: 56, height: 56)
@@ -379,7 +388,7 @@ struct LookSection: View {
                 }
             }
             if img != nil {
-                Field(label: "Picture size") {
+                Field(label: "Size") {
                     ValueSlider(value: Binding(get: { img?.num("size") ?? 260 }, set: { v in
                         var imgs = d.wrappedValue["hook_images"]?.array?.compactMap(\.object) ?? []
                         guard !imgs.isEmpty else { return }

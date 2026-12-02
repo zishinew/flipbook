@@ -37,9 +37,7 @@ final class Studio {
     var info: ProjectInfo?
     var infoError: String?
     var pane: Pane? = .intro
-    /// the simple screen (QuickView), or every setting ("More options": the Workspace)
-    var simple = true
-    /// the section picker over the simple screen, while it's open
+    /// the section picker over the editor, while it's open (Part of the song)
     var repicking: ProjectInfo?
     /// new scenes are being planned from other bars
     var replanning = false
@@ -182,7 +180,7 @@ final class Studio {
                 finishStep("\(Int(found.tempo.rounded())) BPM · \(Int(found.song_bars.rounded(.up))) bars")
                 try? await Task.sleep(for: .milliseconds(260))
                 // which part of the song the instruments, loops and drums come from: the drop Flipbook
-                // finds (the simple screen changes it), else you pick it
+                // finds (Part of the song in the sidebar changes it), else you pick it
                 let section: (Int, Int)
                 if let s = found.suggested_section, s.count == 2, s[1] > s[0] {
                     section = (Int(s[0].rounded()), Int(s[1].rounded()))
@@ -265,7 +263,7 @@ final class Studio {
         return nil
     }
 
-    /// other bars for the scenes: the picker over the simple screen, then the scenes planned again
+    /// other bars for the scenes: the picker over the editor, then the scenes planned again
     /// from them (the intro and the plan's settings stay)
     @MainActor
     func changeSection() async {
@@ -373,7 +371,6 @@ final class Studio {
         info = nil
         infoError = nil
         pane = .intro
-        simple = true
         repicking = nil
         if let c = sectionWaiter {                          // a picker still open: it's gone with the project
             sectionWaiter = nil
@@ -561,6 +558,11 @@ final class Studio {
 
     func included(_ id: UUID) -> Bool { scenes.first { $0.id == id }?.d.flag("skip") != true }
 
+    /// the scene's number in the video (left-out scenes have none)
+    func videoNumber(_ id: UUID) -> Int? {
+        scenes.filter { $0.d.flag("skip") != true }.firstIndex { $0.id == id }.map { $0 + 1 }
+    }
+
     func add(kind: String) {
         var d: Dict = ["kind": .string(kind), "title": .string("new scene"), "subtitle": .string(""),
                        "start_bar": .number(0), "bars": .number(kind == "playlist" ? 8 : 4)]
@@ -662,26 +664,76 @@ final class Studio {
         } catch { alert = error.localizedDescription }
     }
 
-    /// a quick, lower-quality video of just one scene
-    func previewScene(_ id: UUID) {
-        guard !busy, let i = index(of: id) else { return }
+    /// what the preview pane's play button makes: one scene alone, or the hook into the first scene,
+    /// as a quick preview (30 fps, 720p, no motion blur, the fastest encoder). nil if there's nothing to play
+    func previewPlan(_ target: String) -> (plan: Dict, name: String)? {
         var d = planDict()
-        var sc = d["scenes"]?.array?.compactMap(\.object) ?? []
-        guard i < sc.count else { return }
-        var one = sc[i]
+        let sc = d["scenes"]?.array?.compactMap(\.object) ?? []
+        var one: Dict
+        let name: String
+        if target == "intro" {
+            guard let i = sc.firstIndex(where: { $0.flag("skip") != true }) else { return nil }
+            one = sc[i]
+            name = "the intro"
+        } else {
+            guard let i = scenes.firstIndex(where: { $0.id.uuidString == target }), i < sc.count else { return nil }
+            one = sc[i].filter { !introKeys.contains($0.key) }
+            name = "\u{201C}" + (scenes[i].d.str("title") ?? "scene").replacingOccurrences(of: "\n", with: " ") + "\u{201D}"
+        }
         one.removeValue(forKey: "skip")
         one.removeValue(forKey: "seamless")
-        sc = [one]
-        d["scenes"] = .array(sc.map { .object($0) })
+        d["scenes"] = .array([.object(one)])
         d["fps"] = .number(30)
-        d["x264_preset"] = .string("veryfast")
-        d["crf"] = .number(21)
+        d["quick"] = .bool(true)
+        d.removeValue(forKey: "video")
+        return (d, name)
+    }
+
+    /// The preview pane's play button: plays the clip of what's selected if it's still what the plan
+    /// says, else makes it (a few seconds) and then plays it there, sound and all.
+    @MainActor
+    func playInPane(_ target: String) {
+        let pp = PanePlayer.shared
+        guard let (plan, name) = previewPlan(target) else { return }
+        let key = (try? JSON.encodePretty(plan)) ?? Data()
+        if pp.has(target, key) {
+            listen?.pause()
+            pp.play()
+            return
+        }
+        guard !busy else { return }
         do {
-            let plan = try writeTemp(d, "preview")
+            let file = try writeTemp(plan, "preview")
             let out = FileManager.default.temporaryDirectory.appendingPathComponent("fltut-preview-\(UUID().uuidString).mp4")
-            let name = (scenes[i].d.str("title") ?? "scene").replacingOccurrences(of: "\n", with: " ")
-            run(.preview, "Previewing \u{201C}\(name)\u{201D}", ["render", plan.path, "--out", out.path, "--progress"], output: out)
+            pp.halt()
+            // the intro: up to two bars past the drop, not the whole first scene
+            var args = ["render", file.path, "--out", out.path, "--progress"]
+            let stills = Stills.shared
+            if target == "intro", stills.shown == "intro", stills.end > 0, let spb = info?.sec_per_bar {
+                args += ["--max-seconds", String(format: "%.2f", stills.end + 2 * spb)]
+            }
+            run(.preview, "Making a preview of \(name)", args, output: out,
+                onDone: { [weak self] in
+                    self?.job = nil
+                    // (only if you're still on it: the clip is kept either way)
+                    let here = self.map { $0.stillTarget == target } ?? false
+                    pp.load(out, target: target, key: key, play: here)
+                    if here { self?.listen?.pause() }
+                })
+            job?.target = target
         } catch { alert = error.localizedDescription }
+    }
+
+    /// what the preview pane shows: "intro" or the selected scene's id
+    var stillTarget: String {
+        if case .scene(let id)? = pane, scenes.contains(where: { $0.id == id }) { return id.uuidString }
+        return "intro"
+    }
+
+    /// the preview being made, if it's for this
+    func makingPreview(_ target: String) -> Job? {
+        guard let j = job, j.kind == .preview, !j.finished, j.target == target else { return nil }
+        return j
     }
 
     /// just the soundtrack (a few seconds): hear volumes, sounds and transitions
@@ -701,6 +753,7 @@ final class Studio {
                     guard let self, let l = Listen(url: out, ids: ids, starts: starts, snapshot: snap) else { return }
                     self.listen = l
                     self.job = nil
+                    Task { @MainActor in PanePlayer.shared.pause() }
                     let at = (id ?? self.selectedSceneID).flatMap { l.start(of: $0) } ?? 0
                     l.play(at: at)
                 })
@@ -723,8 +776,9 @@ final class Studio {
             job.finished = true
             job.error = err
             if err == nil {
-                if kind == .preview { self?.preview = VideoItem(url: output, temporary: true) }
                 onDone?()
+            } else if kind == .preview, err == "Stopped." {
+                if self?.job === job { self?.job = nil }        // (stopped from the pane: nothing to say)
             }
         })
     }
@@ -744,6 +798,8 @@ final class Job {
     var finished = false
     var error: String?
     var process: Process?
+    /// a preview's: what it's of ("intro" or a scene's id)
+    var target: String?
 
     init(kind: Kind, title: String, output: URL) {
         self.kind = kind

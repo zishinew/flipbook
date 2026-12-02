@@ -844,16 +844,16 @@ struct EditorTour: View {
 
     private static let stops: [Stop] = [
         Stop(id: "sidebar", title: "Your video, scene by scene",
-             body: "The intro, then a scene for each part of the beat. Click one to edit it, drag to reorder, and hover one for the eye that leaves it out.",
+             body: "The intro, then a scene for each part of the beat. Click one to edit it, drag to reorder, and hover one for the eye that leaves it out. Look & settings and Part of the song are at the top.",
              side: .right),
         Stop(id: "editor", title: "Edit what\u{2019}s selected",
              body: "Start with the intro: type the hook and pick its voice line. A scene has its bars, the sounds it plays, its picture and how it comes in.",
              side: .inside),
         Stop(id: "preview", title: "See it as you go",
-             body: "A still of the scene as it will look in the video, redrawn a moment after each change. Drag the line under it to move through the scene.",
+             body: "The scene as it will look in the video, redrawn a moment after each change. Press play to watch it with sound, or drag the line to move through it.",
              side: .left),
         Stop(id: "actions", title: "Hear it, then make it",
-             body: "Listen (\u{2318}L) plays the soundtrack from the selected scene. Make my video (\u{2318}R) makes the MP4: the first time, you choose where it goes. Right-click it to pick another place. Back returns to the simple screen.",
+             body: "Listen (\u{2318}L) plays the soundtrack from the selected scene. Make my video (\u{2318}R) makes the MP4: the first time, you choose where it goes. Right-click it to pick another place.",
              side: .below),
     ]
 

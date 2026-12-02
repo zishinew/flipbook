@@ -101,6 +101,38 @@ struct Field<Content: View>: View {
     }
 }
 
+/// settings most people leave alone, folded under a quiet line ("Fine-tune ›"). A pink dot on the
+/// line when one of them is off its default, so a change never hides
+struct Folded<Content: View>: View {
+    let title: String
+    @Binding var open: Bool
+    var changed = false
+    @ViewBuilder var content: Content
+    @State private var hover = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Button { withAnimation(Motion.snappy) { open.toggle() } } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                    Text(title).font(Theme.font(12.5, .medium))
+                    if changed && !open { Circle().fill(Theme.pink).frame(width: 5, height: 5) }
+                }
+                .foregroundStyle(hover ? Theme.ink : Theme.muted)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { h in withAnimation(Motion.quick) { hover = h } }
+            .accessibilityValue(open ? "open" : "closed")
+            if open {
+                VStack(alignment: .leading, spacing: 14) { content }
+                    .transition(.reveal)
+            }
+        }
+    }
+}
+
 /// flat text tabs: the selected one in ink over a pink rule, on one hairline
 struct TabStrip<T: Hashable>: View {
     @Binding var selection: T

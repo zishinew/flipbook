@@ -59,14 +59,10 @@ struct ContentView: View {
             .preferredColorScheme(.light)
     }
 
-    /// home, the simple screen, or every setting: each settles in from a touch larger, home from a touch smaller
+    /// home, or the editor: the editor settles in from a touch larger, home from a touch smaller
     @ViewBuilder private var screens: some View {
         ZStack {
-            if studio.hasPlan && studio.simple {
-                QuickView()
-                    .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 1.012)),
-                                            removal: .opacity))
-            } else if studio.hasPlan {
+            if studio.hasPlan {
                 Workspace()
                     .onAppear { if showPreview { roomForPreview() } }
                     .onChange(of: window) { if showPreview { roomForPreview() } }
@@ -84,43 +80,69 @@ struct ContentView: View {
 
 // MARK: sidebar
 
-/// the project, then the video's parts in order. Flat rows on light grey; the one you're on turns
-/// white with a pink edge, and that edge slides from row to row
+/// The project, its two whole-video rows (the look and settings; the part of the song), then the
+/// video in order: the intro and the scenes in it. Scenes left out wait folded at the bottom. Flat
+/// rows on light grey; the one you're on turns white with a pink edge, and that edge slides from row
+/// to row
 struct Sidebar: View {
     @Environment(Studio.self) private var studio
     @Namespace private var ns
     @State private var dragging: UUID?
     @FocusState private var focused: Bool
+    @AppStorage("showLeftOut") private var showLeftOut = false
 
     var body: some View {
+        let inVideo = studio.scenes.filter { $0.d.flag("skip") != true }
+        let leftOut = studio.scenes.filter { $0.d.flag("skip") == true }
+        let openLeft = showLeftOut || leftOut.contains { studio.pane == .scene($0.id) }
         VStack(spacing: 0) {
             WindowDragArea().frame(height: Chrome.barHeight)          // the traffic lights sit here
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        row(.settings) { ProjectRow() }
-                        HStack(alignment: .firstTextBaseline) {
-                            Text("VIDEO").font(Theme.font(10.5, .semibold)).tracking(1.2).foregroundStyle(Theme.faint)
-                            Spacer()
+                        ProjectHeader()
+                            .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 10)
+                        row(.settings) {
+                            ToolRow(icon: "paintpalette", title: "Look & settings", detail: nil, selected: studio.pane == .settings)
+                        }
+                        PartOfSongRow()
+                        sectionHeader("VIDEO") {
                             Text(clock(studio.estimatedSeconds)).font(Theme.font(10.5, .medium)).monospacedDigit()
                                 .foregroundStyle(Theme.faint)
                                 .contentTransition(.numericText(value: studio.estimatedSeconds))
                                 .animation(Motion.snappy, value: studio.estimatedSeconds)
                         }
-                        .padding(.horizontal, 16).padding(.top, 20).padding(.bottom, 6)
                         row(.intro) {
                             NavText(n: nil, title: "Intro",
                                     caption: (studio.intro.str("intro_text") ?? "").isEmpty ? "no hook yet" : studio.intro.str("intro_text")!,
                                     selected: studio.pane == .intro || studio.pane == nil)
                         }
-                        ForEach(Array(studio.scenes.enumerated()), id: \.element.id) { n, item in
-                            row(.scene(item.id)) { SceneRow(item: item, n: n + 1, selected: studio.pane == .scene(item.id)) }
-                                .contextMenu { sceneMenu(item.id) }
-                                .onDrag {
-                                    dragging = item.id
-                                    return NSItemProvider(object: item.id.uuidString as NSString)
+                        ForEach(Array(inVideo.enumerated()), id: \.element.id) { n, item in
+                            sceneRow(item, n: n + 1)
+                        }
+                        if inVideo.isEmpty {
+                            Text("No scenes in the video. Add one below.")
+                                .font(Theme.font(11.5)).foregroundStyle(Theme.faint)
+                                .padding(.horizontal, 42).padding(.vertical, 8)
+                        }
+                        if !leftOut.isEmpty {
+                            Button { withAnimation(Motion.snappy) { showLeftOut.toggle() } } label: {
+                                HStack(spacing: 6) {
+                                    Text("LEFT OUT").font(Theme.font(10.5, .semibold)).tracking(1.2)
+                                    Text("\(leftOut.count)").font(Theme.font(10.5, .medium)).monospacedDigit()
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
+                                        .rotationEffect(.degrees(openLeft ? 90 : 0))
                                 }
-                                .onDrop(of: [.text], delegate: SceneDrop(target: item.id, dragging: $dragging, studio: studio))
+                                .foregroundStyle(Theme.faint)
+                                .padding(.horizontal, 16).padding(.top, 22).padding(.bottom, 6)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help(openLeft ? "Hide the scenes left out of the video" : "Show the scenes left out of the video")
+                            if openLeft {
+                                ForEach(leftOut, id: \.id) { item in sceneRow(item, n: nil) }
+                            }
                         }
                     }
                     .padding(.bottom, 14)
@@ -138,6 +160,25 @@ struct Sidebar: View {
         .focusEffectDisabled()
         .onMoveCommand(perform: step)
         .onDeleteCommand { if let id = studio.selectedSceneID { withAnimation(Motion.snappy) { studio.delete(id) } } }
+    }
+
+    private func sectionHeader<T: View>(_ title: String, @ViewBuilder trailing: () -> T) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(Theme.font(10.5, .semibold)).tracking(1.2).foregroundStyle(Theme.faint)
+            Spacer()
+            trailing()
+        }
+        .padding(.horizontal, 16).padding(.top, 22).padding(.bottom, 6)
+    }
+
+    private func sceneRow(_ item: SceneItem, n: Int?) -> some View {
+        row(.scene(item.id)) { SceneRow(item: item, n: n, selected: studio.pane == .scene(item.id)) }
+            .contextMenu { sceneMenu(item.id) }
+            .onDrag {
+                dragging = item.id
+                return NSItemProvider(object: item.id.uuidString as NSString)
+            }
+            .onDrop(of: [.text], delegate: SceneDrop(target: item.id, dragging: $dragging, studio: studio))
     }
 
     private func row<C: View>(_ pane: Pane, @ViewBuilder _ content: () -> C) -> some View {
@@ -170,9 +211,12 @@ struct Sidebar: View {
         }
     }
 
-    /// ↑ ↓ go through the rows
+    /// ↑ ↓ go through the rows you can see
     private func step(_ dir: MoveCommandDirection) {
-        let order: [Pane] = [.settings, .intro] + studio.scenes.map { .scene($0.id) }
+        let inVideo = studio.scenes.filter { $0.d.flag("skip") != true }.map { Pane.scene($0.id) }
+        let leftOut = studio.scenes.filter { $0.d.flag("skip") == true }.map { Pane.scene($0.id) }
+        let open = showLeftOut || leftOut.contains { $0 == studio.pane }
+        let order: [Pane] = [.settings, .intro] + inVideo + (open ? leftOut : [])
         let i = order.firstIndex(of: studio.pane ?? .intro) ?? 1
         let j = dir == .up ? max(0, i - 1) : dir == .down ? min(order.count - 1, i + 1) : i
         guard j != i else { return }
@@ -180,11 +224,11 @@ struct Sidebar: View {
     }
 
     @ViewBuilder private func sceneMenu(_ id: UUID) -> some View {
-        Button("Preview This Scene") { studio.previewScene(id) }.disabled(studio.busy)
+        Button("Play in Preview") { studio.pane = .scene(id); studio.playInPane(id.uuidString) }.disabled(studio.busy)
         Button("Listen From Here") { studio.listenNow(from: id) }.disabled(studio.busy)
         Divider()
         Button(studio.included(id) ? "Leave Out of Video" : "Put Back in Video") {
-            withAnimation(Motion.fade) { studio.setIncluded(id, !studio.included(id)) }
+            withAnimation(Motion.snappy) { studio.setIncluded(id, !studio.included(id)) }
         }
         Button("Duplicate") { withAnimation(Motion.snappy) { studio.duplicate(id) } }
         Button("Move Up") { withAnimation(Motion.snappy) { studio.move(id, by: -1) } }
@@ -223,29 +267,70 @@ struct SidebarItem<Content: View>: View {
     }
 }
 
-/// the project row: its name, tempo and the way to its settings
-struct ProjectRow: View {
+/// the project: its name and tempo (the window's title is the plan's)
+struct ProjectHeader: View {
     @Environment(Studio.self) private var studio
 
     var body: some View {
         let name = studio.info?.name ?? studio.projectPath.map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension } ?? "Project"
-        HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(name).font(Theme.font(14, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
-                Text(studio.info.map { "\(Int($0.tempo)) BPM · \(Int($0.song_bars.rounded(.up))) bars" } ?? "Reading the project…")
-                    .font(Theme.font(11)).monospacedDigit().foregroundStyle(Theme.muted).lineLimit(1)
-            }
-            Spacer(minLength: 0)
-            Image(systemName: "slider.horizontal.3").font(.system(size: 12, weight: .medium))
-                .foregroundStyle(studio.pane == .settings ? Theme.pink : Theme.faint)
-                .help("Project settings")
+        VStack(alignment: .leading, spacing: 3) {
+            Text(name).font(Theme.font(15, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+            Text(studio.info.map { "\(Int($0.tempo.rounded())) BPM · \(Int($0.song_bars.rounded(.up))) bars" } ?? "Reading the project…")
+                .font(Theme.font(11)).monospacedDigit().foregroundStyle(Theme.muted).lineLimit(1)
         }
+    }
+}
+
+/// a row for the whole video: an icon, a name, and what it's set to
+struct ToolRow: View {
+    let icon: String
+    let title: String
+    let detail: String?
+    var selected = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).font(.system(size: 12, weight: .medium))
+                .foregroundStyle(selected ? Theme.pink : Theme.muted)
+                .frame(width: 16)
+            Text(title).font(Theme.font(13, selected ? .semibold : .medium)).foregroundStyle(Theme.ink).lineLimit(1)
+            Spacer(minLength: 6)
+            if let detail {
+                Text(detail).font(Theme.font(11)).monospacedDigit().foregroundStyle(Theme.muted).lineLimit(1)
+            }
+        }
+    }
+}
+
+/// which bars the scenes come from; click for the picker, and the scenes are planned again from the
+/// bars you pick (the intro and the look stay)
+struct PartOfSongRow: View {
+    @Environment(Studio.self) private var studio
+    @State private var hover = false
+
+    var body: some View {
+        let s = studio.section
+        Button { Task { await studio.changeSection() } } label: {
+            HStack(spacing: 10) {
+                ToolRow(icon: "music.note", title: "Part of the song",
+                        detail: studio.replanning ? nil : s.map { "bars \($0.0 + 1)\u{2013}\($0.1)" })
+                if studio.replanning { ProgressView().controlSize(.mini) }
+            }
+            .padding(.leading, 16).padding(.trailing, 12).padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(hover ? Color.black.opacity(0.035) : .clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { h in withAnimation(Motion.quick) { hover = h } }
+        .disabled(studio.info == nil || studio.busy || studio.replanning)
+        .help("The bars the scenes come from. Pick other bars and the scenes are planned again from them; the intro and the look stay.")
     }
 }
 
 /// a row's words: an optional number, the title, a caption
 struct NavText: View {
-    let n: Int?
+    let n: Int?     // (nil: a blank where the number goes)
     let title: String
     let caption: String
     var selected = false
@@ -287,49 +372,52 @@ struct AddSceneMenu: View {
     }
 }
 
-/// a scene row: its number, title and what it is; an eye to leave it out (always there once it's out)
+/// a scene row: its number in the video, its title, what you hear and for how long, and what's on
+/// screen as a small icon; an eye on hover to leave it out (or put it back)
 struct SceneRow: View {
     @Environment(Studio.self) private var studio
     let item: SceneItem
-    let n: Int
+    let n: Int?
     var selected = false
     @State private var hover = false
+
+    static let icons = ["playlist": "music.note.list", "pianoroll": "pianokeys", "waveform": "waveform"]
 
     var body: some View {
         let s = item.d
         let on = s.flag("skip") != true
         HStack(alignment: .center, spacing: 8) {
             NavText(n: n, title: s.str("title") ?? "untitled", caption: caption(s), selected: selected)
-                .opacity(on ? 1 : 0.4)
+                .opacity(on ? 1 : 0.55)
             Spacer(minLength: 0)
-            if let g = s.num("gain_db"), g != 0, !hover {
-                Text(dB(g)).font(Theme.font(10)).monospacedDigit().foregroundStyle(Theme.faint)
-            }
-            if hover || !on {
-                Button { withAnimation(Motion.fade) { studio.setIncluded(item.id, !on) } } label: {
+            if hover {
+                Button { withAnimation(Motion.snappy) { studio.setIncluded(item.id, !on) } } label: {
                     Image(systemName: on ? "eye" : "eye.slash").font(.system(size: 11, weight: .medium)).frame(width: 18, height: 18)
                         .contentTransition(.symbolEffect(.replace))
                 }
                 .buttonStyle(.quiet)
                 .help(on ? "Leave out of the video" : "Put back in the video")
                 .transition(.opacity)
+            } else {
+                Image(systemName: Self.icons[s.str("kind") ?? ""] ?? "square")
+                    .font(.system(size: 10.5, weight: .regular)).foregroundStyle(Theme.faint)
+                    .frame(width: 18, height: 18)
+                    .help(kindNames[s.str("kind") ?? ""] ?? "")
             }
         }
         .onHover { h in withAnimation(Motion.quick) { hover = h } }
     }
 
     private func caption(_ s: Dict) -> String {
-        let kind = kindNames[s.str("kind") ?? ""] ?? "Scene"
-        let start = Int(s.num("start_bar") ?? 0) + 1
-        let bars = Int(s.num("bars") ?? 4)
-        var parts = [kind]
-        if s.str("audio") == "sample" { parts.append("\(bars) bars of the sample") }
-        else { parts.append("bars \(start)–\(start + bars - 1)") }
+        let bars = Int((s.num("bars") ?? 4).rounded())
+        var parts: [String] = []
         switch s["audio"] {
-        case .string("mix")?: parts.append("full mix")
+        case .string("sample")?: parts.append(s.str("label") ?? "The sample")
         case .array(let a)?: parts.append(a.count == 1 ? (studio.info?.channelName(a[0].int ?? 0) ?? "1 sound") : "\(a.count) sounds")
-        default: break
+        default: parts.append("Full mix")
         }
+        parts.append(bars == 1 ? "1 bar" : "\(bars) bars")
+        if let g = s.num("gain_db"), g != 0 { parts.append(dB(g)) }
         if s.flag("seamless") == true { parts.append("flows on") }
         return parts.joined(separator: " · ")
     }
@@ -396,12 +484,13 @@ struct BottomBar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if studio.job != nil || studio.listen != nil {
+            let job = studio.job.flatMap { $0.kind == .preview && $0.error == nil ? nil : $0 }
+            if job != nil || studio.listen != nil {
                 VStack(spacing: 0) {
                     Rectangle().fill(Theme.hair).frame(height: 1)
-                    if let job = studio.job { JobRow(job: job).transition(.opacity) }
+                    if let job { JobRow(job: job).transition(.opacity) }
                     if let l = studio.listen {
-                        if studio.job != nil { Rectangle().fill(Theme.hair).frame(height: 1) }
+                        if job != nil { Rectangle().fill(Theme.hair).frame(height: 1) }
                         ListenRow(listen: l).transition(.opacity)
                     }
                 }

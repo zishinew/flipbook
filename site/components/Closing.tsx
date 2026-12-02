@@ -35,7 +35,7 @@ export function Closing() {
             {...rise(0.1)}
             className="boil mt-10 max-w-[820px] text-[40px] leading-[1.04] font-semibold tracking-[-0.025em] text-balance text-ink sm:text-[60px]"
           >
-            Stay in the studio.
+            Keep cooking.
           </motion.h2>
           <motion.p {...rise(0.2)} className="mt-6 max-w-[540px] text-[18px] leading-[1.45] text-muted sm:text-[20px]">
             Open the project, pick the part you want to show and hit render. Flipbook does the editing. The

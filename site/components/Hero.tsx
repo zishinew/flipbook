@@ -28,13 +28,13 @@ export function Hero() {
       <div className="mx-auto flex max-w-[1240px] flex-col items-center text-center">
         <FadeUp delay={0.05}>
           <h1 className="boil max-w-[1080px] text-[44px] leading-[1.02] font-semibold tracking-[-0.025em] text-balance text-ink sm:text-[72px] lg:text-[88px]">
-            Make beats, not content.
+            Stay in the studio.
           </h1>
         </FadeUp>
         <FadeUp delay={0.18}>
           <p className="mx-auto mt-6 max-w-[600px] text-[18px] text-balance leading-[1.45] text-muted sm:text-[20px]">
-            Flipbook turns your FL Studio project into the &ldquo;how I made this beat&rdquo; video, edited and
-            ready to post. You stay on the music.
+            Flipbook makes the &ldquo;how I made this beat&rdquo; video from your FL Studio project, edited and
+            ready to post. You don&apos;t have to be a content creator.
           </p>
         </FadeUp>
         <FadeUp delay={0.28} className="mt-9 flex flex-wrap items-center justify-center gap-3">

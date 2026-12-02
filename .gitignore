@@ -8,3 +8,6 @@ mac/.swiftpm/
 .DS_Store
 examples/*.wav
 examples/*.png
+
+# the website's demo reel is meant to be committed
+!site/public/media/*.mp4

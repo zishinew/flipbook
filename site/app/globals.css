@@ -1,0 +1,105 @@
+@import "tailwindcss";
+
+/* Flipbook: #ff2d6f on white, Geist, hairlines, square corners. */
+@theme {
+  --font-sans: var(--font-geist), ui-sans-serif, system-ui, sans-serif;
+  --color-pink: #ff2d6f;
+  --color-pink-deep: #d4134c;
+  --color-pink-wash: #fff0f4;
+  --color-ink: #171717;
+  --color-muted: #757575;
+  --color-faint: #adadad;
+  --color-hair: #e6e6e6;
+  --color-rail: #f8f8f8;
+  --color-field: #f4f4f4;
+  --color-clip: #cccccc;
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 64px;
+}
+
+body {
+  background: #fff;
+  color: var(--color-ink);
+  font-feature-settings: "ss01", "cv11";
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: var(--color-pink);
+  color: #fff;
+}
+
+/* the page settles in as it scrolls past: a short rise and fade, never bouncy */
+.reveal {
+  opacity: 0;
+  transform: translateY(18px);
+  transition:
+    opacity 0.9s var(--ease-out-soft),
+    transform 0.9s var(--ease-out-soft);
+  transition-delay: var(--delay, 0ms);
+}
+.reveal[data-in="true"] {
+  opacity: 1;
+  transform: none;
+}
+
+/* the hand-drawn boil: the filter's seed is swapped 10 times a second (Boil.tsx) */
+.boil {
+  filter: url(#boil);
+}
+.boil-soft {
+  filter: url(#boil-soft);
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(0.35em);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.rise {
+  animation: rise 0.9s var(--ease-out-soft) both;
+  animation-delay: var(--delay, 0ms);
+}
+
+@keyframes sweep {
+  from {
+    left: 0%;
+  }
+  to {
+    left: 100%;
+  }
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+  .rise {
+    animation: none;
+  }
+  .boil,
+  .boil-soft {
+    filter: none;
+  }
+}

@@ -29,9 +29,13 @@ enum Pane: Hashable {
 final class Studio {
     static let shared = Studio()
 
-    var top: Dict = [:]
-    var intro: Dict = [:]
-    var scenes: [SceneItem] = []
+    var top: Dict = [:] { didSet { noteEdit() } }
+    var intro: Dict = [:] { didSet { noteEdit() } }
+    var scenes: [SceneItem] = [] { didSet { noteEdit() } }
+    /// Undo and Redo: the plan as it was before each edit (a slider drag or a burst of typing is one)
+    @ObservationIgnored var history = History()
+    var undoCount = 0
+    var redoCount = 0
     var planURL: URL?
     var videoURL: URL?
     var info: ProjectInfo?
@@ -96,6 +100,7 @@ final class Studio {
         listen = nil
         pane = .intro
         saved = encoded()
+        startHistory()
         if !url.path.hasPrefix(FileManager.default.temporaryDirectory.path) {
             UserDefaults.standard.set(url.path, forKey: "lastPlan")
         }
@@ -377,6 +382,7 @@ final class Studio {
             c.resume(returning: nil)
         }
         saved = Data()
+        startHistory()
         openedHook = nil
         voiceShape = nil
         voicePreview = nil

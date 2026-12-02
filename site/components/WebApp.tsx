@@ -60,6 +60,61 @@ export function WebApp() {
   useEffect(() => {
     draftNow.current = state.kind === "editing" ? state.draft : null;
   });
+  // Undo and Redo: the plan before each edit (a slider dragged or a burst of typing counts once)
+  const hist = useRef<{ undo: Draft[]; redo: Draft[]; at: number }>({ undo: [], redo: [], at: 0 });
+  const [steps, setSteps] = useState({ undo: 0, redo: 0 });
+  const counted = () => setSteps({ undo: hist.current.undo.length, redo: hist.current.redo.length });
+  function remember(burst = false) {
+    const cur = draftNow.current;
+    if (!cur) return;
+    const h = hist.current;
+    const t = performance.now();
+    if (!burst || t - h.at > 900) {
+      h.undo.push(cur);
+      if (h.undo.length > 200) h.undo.shift();
+    }
+    h.at = burst ? t : 0;
+    h.redo = [];
+    counted();
+  }
+  function forget() {
+    hist.current = { undo: [], redo: [], at: 0 };
+    counted();
+  }
+  function changeDraft(draft: Draft) {
+    if (draft !== draftNow.current) remember(true);
+    edit((e) => ({ ...e, draft }));
+  }
+  function undoRedo(back: boolean) {
+    const h = hist.current;
+    const cur = draftNow.current;
+    const to = (back ? h.undo : h.redo).pop();
+    if (!to || !cur) return;
+    (back ? h.redo : h.undo).push(cur);
+    h.at = 0;
+    counted();
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    edit((e) => ({ ...e, draft: to, pane: ["intro", "settings", "song"].includes(e.pane) || to.scenes.some((s) => s.id === e.pane) ? e.pane : "intro" }));
+  }
+  const stepNow = useRef(undoRedo);
+  useEffect(() => {
+    stepNow.current = undoRedo;
+  });
+  // ⌘Z / Ctrl+Z, and ⇧⌘Z / Ctrl+Y (in a text box too: the plan's own undo knows the typing)
+  const editing = state.kind === "editing";
+  useEffect(() => {
+    if (!editing) return;
+    const key = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k !== "z" && k !== "y") return;
+      e.preventDefault();
+      stepNow.current(k === "z" && !e.shiftKey);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [editing]);
+
   // the plan is kept in this browser as you edit it, for your next visit
   const editingDraft = state.kind === "editing" ? state.draft : null;
   const editingName = state.kind === "editing" ? state.project.name : null;
@@ -79,6 +134,7 @@ export function WebApp() {
     await kept.del(`plan:${state.project.name}`);
     await session.current?.forgetUploads();
     const draft = fromPlan(suggested.current);
+    remember();
     edit((e) => ({ ...e, draft, pane: "intro", restored: false }));
   }
 
@@ -99,6 +155,7 @@ export function WebApp() {
       const raw = JSON.parse(await file.text());
       if (!raw || !Array.isArray(raw.scenes)) return "That isn't a Flipbook plan.";
       const { plan, dropped } = adopt(raw as Plan, state.project.flp, state.info);
+      remember();
       edit((e) => ({ ...e, draft: fromPlan(plan), pane: "intro", restored: false }));
       return dropped ? `Opened. ${dropped} of its files ${dropped === 1 ? "isn't" : "aren't"} here: add ${dropped === 1 ? "it" : "them"} again.` : null;
     } catch {
@@ -132,6 +189,7 @@ export function WebApp() {
     }
     const s = new Session(project);
     session.current = s;
+    forget();
     setState({ kind: "opening", project, progress: { stage: "loading" } });
     try {
       const { info, plan } = await s.open((progress) => setState({ kind: "opening", project, progress }));
@@ -167,6 +225,7 @@ export function WebApp() {
       const plan = await s.replan(sec);
       if (planned.current !== id || session.current !== s) return;
       const fresh = fromPlan(plan);
+      remember();
       edit((e) => ({
         ...e,
         planning: false,
@@ -309,7 +368,8 @@ export function WebApp() {
                 <Editor
                   info={state.info}
                   draft={state.draft}
-                  onDraft={(draft) => edit((e) => ({ ...e, draft }))}
+                  onDraft={changeDraft}
+                  undo={{ can: [steps.undo > 0, steps.redo > 0], go: (back) => undoRedo(back) }}
                   pane={state.pane}
                   onPane={(pane) => edit((e) => ({ ...e, pane }))}
                   planning={state.planning}

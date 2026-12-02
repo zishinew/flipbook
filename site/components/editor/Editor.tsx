@@ -34,6 +34,7 @@ export function Editor({
   onStartOver,
   onSavePlan,
   onOpenPlan,
+  undo,
 }: {
   info: Info;
   draft: Draft;
@@ -51,6 +52,8 @@ export function Editor({
   onSavePlan: () => void;
   /** an error to show, or null */
   onOpenPlan: (f: File) => Promise<string | null>;
+  /** whether there's something to undo and to redo, and the way to (back: undo) */
+  undo: { can: [boolean, boolean]; go: (back: boolean) => void };
 }) {
   const planFile = useRef<HTMLInputElement>(null);
   const [planNote, setPlanNote] = useState<string | null>(null);
@@ -222,6 +225,10 @@ export function Editor({
           </p>
         </div>
         <span className="flex-1" />
+        <div className="flex items-center">
+          <StepButton back disabled={!undo.can[0]} onClick={() => undo.go(true)} />
+          <StepButton disabled={!undo.can[1]} onClick={() => undo.go(false)} />
+        </div>
         {listenError && <span className="text-[13px] text-pink-deep">{listenError}</span>}
         <button className={light} onClick={() => listenNow()} disabled={mixing || planning || included === 0} title="The whole soundtrack, from the scene you're on">
           {mixing ? (loading ? loadingNote(loading) : "Mixing…") : "Listen"}
@@ -466,6 +473,27 @@ function Swatch({ color }: { color: string }) {
 }
 
 /** what a scene shows: a playlist, a piano roll, a sample's waveform */
+/** Undo (back) or Redo, as arrows in the header */
+function StepButton({ back = false, disabled, onClick }: { back?: boolean; disabled: boolean; onClick: () => void }) {
+  const mac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
+  const keys = back ? (mac ? "⌘Z" : "Ctrl+Z") : mac ? "⇧⌘Z" : "Ctrl+Y";
+  return (
+    <button
+      type="button"
+      className="grid size-10 place-items-center rounded-full text-ink transition-colors hover:bg-black/[0.06] disabled:text-black/20 disabled:hover:bg-transparent"
+      disabled={disabled}
+      onClick={onClick}
+      title={`${back ? "Undo" : "Redo"} (${keys})`}
+      aria-label={back ? "Undo" : "Redo"}
+    >
+      <svg viewBox="0 0 16 16" className={`size-4 ${back ? "" : "-scale-x-100"}`} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M5.5 3.5 2.5 6.5l3 3" />
+        <path d="M2.5 6.5h7a4 4 0 0 1 0 8H7" />
+      </svg>
+    </button>
+  );
+}
+
 function KindIcon({ kind, className = "" }: { kind: string; className?: string }) {
   return (
     <svg viewBox="0 0 16 16" className={`size-4 shrink-0 ${className}`} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-label={kindName[kind]}>

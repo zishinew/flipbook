@@ -50,6 +50,10 @@ struct FlipbookApp: App {
                     .keyboardShortcut("w", modifiers: [.command, .shift])
                     .disabled(!studio.hasPlan || studio.opening != nil)
             }
+            CommandGroup(replacing: .undoRedo) {
+                Button("Undo") { studio.undo() }.keyboardShortcut("z").disabled(studio.undoCount == 0)
+                Button("Redo") { studio.redo() }.keyboardShortcut("z", modifiers: [.command, .shift]).disabled(studio.redoCount == 0)
+            }
             CommandGroup(replacing: .saveItem) {
                 Button("Save") { savePlan(studio) }.keyboardShortcut("s").disabled(!studio.hasPlan)
                 Button("Save As…") { savePlan(studio, as: true) }.keyboardShortcut("s", modifiers: [.command, .shift])

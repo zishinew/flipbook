@@ -199,15 +199,32 @@ function SoundSection({ d, info, kind, top, onChange }: { d: Dict; info: Info; k
   };
   return (
     <>
-      <Field label="Volume" help="On top of the automatic level matching.">
-        <Slider value={num(d, "gain_db", 0)} min={-18} max={12} step={0.5} def={0} unit="dB" onChange={(v) => onChange(set(d, "gain_db", v || undefined))} />
-      </Field>
       <Field label="Plays">
         <Segments<Source>
           value={source}
           onChange={setSource}
           options={[["mix", "Full mix"], ["sounds", "Chosen sounds"], ...(kind === "waveform" ? [["sample", "Raw sample"] as [Source, string]] : [])]}
         />
+        {source === "sounds" && (
+          <div className="mt-4">
+            <div className="mb-3 flex items-center gap-4 text-[13px] text-muted">
+              {chosen.length} of {info.channels.length} sounds
+              {kind === "playlist" && (ints(d, "tracks") ?? []).length > 0 && (
+                <button
+                  type="button"
+                  className={textButton}
+                  onClick={() => {
+                    const tr = ints(d, "tracks")!;
+                    onChange(set(d, "audio", [...new Set(info.tracks.filter((t) => tr.includes(t.index)).flatMap((t) => t.channels))].sort((a, b) => a - b)));
+                  }}
+                >
+                  Match the tracks shown
+                </button>
+              )}
+            </div>
+            <ChannelPicker value={chosen} onChange={(v) => onChange(set(d, "audio", v))} channels={info.channels} window={[num(d, "start_bar", 0), num(d, "bars", 4)]} />
+          </div>
+        )}
       </Field>
       {source !== "mix" && (
         <Field label="Master chain">
@@ -216,26 +233,9 @@ function SoundSection({ d, info, kind, top, onChange }: { d: Dict; info: Info; k
           </Check>
         </Field>
       )}
-      {source === "sounds" && (
-        <div className="sm:pl-[174px]">
-          <div className="mb-3 flex items-center gap-4 text-[13px] text-muted">
-            {chosen.length} of {info.channels.length} sounds
-            {kind === "playlist" && (ints(d, "tracks") ?? []).length > 0 && (
-              <button
-                type="button"
-                className={textButton}
-                onClick={() => {
-                  const tr = ints(d, "tracks")!;
-                  onChange(set(d, "audio", [...new Set(info.tracks.filter((t) => tr.includes(t.index)).flatMap((t) => t.channels))].sort((a, b) => a - b)));
-                }}
-              >
-                Match the tracks shown
-              </button>
-            )}
-          </div>
-          <ChannelPicker value={chosen} onChange={(v) => onChange(set(d, "audio", v))} channels={info.channels} window={[num(d, "start_bar", 0), num(d, "bars", 4)]} />
-        </div>
-      )}
+      <Field label="Volume" help="On top of the automatic level matching. Listen to check it against the other scenes.">
+        <Slider value={num(d, "gain_db", 0)} min={-18} max={12} step={0.5} def={0} unit="dB" onChange={(v) => onChange(set(d, "gain_db", v || undefined))} />
+      </Field>
     </>
   );
 }

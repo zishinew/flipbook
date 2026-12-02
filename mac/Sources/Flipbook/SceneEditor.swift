@@ -247,10 +247,26 @@ struct SoundSection: View {
         let source: Source = s.str("audio") == "mix" || s["audio"] == nil ? .mix : (s.str("audio") == "sample" ? .sample : .sounds)
         EditorSection(title: "") {
             Field(label: "Plays") {
-                Segments(selection: Binding<Source>(get: { source }, set: { setSource($0) }), options: [(Source.mix, "Full mix"), (Source.sounds, "Chosen sounds")] + (kind == "waveform" ? [(Source.sample, "Raw sample")] : []))
-            }
-            Field(label: "Volume", help: "On top of the automatic level matching. Listen to check it against the other scenes.") {
-                ValueSlider(value: d.number("gain_db", 0, dropDefault: true), range: -18...12, step: 0.5, defaultValue: 0, unit: "dB")
+                VStack(alignment: .leading, spacing: 14) {
+                    Segments(selection: Binding<Source>(get: { source }, set: { setSource($0) }), options: [(Source.mix, "Full mix"), (Source.sounds, "Chosen sounds")] + (kind == "waveform" ? [(Source.sample, "Raw sample")] : []))
+                    if source == .sounds {
+                        VStack(alignment: .leading, spacing: 10) {
+                            let chosen = s["audio"]?.ints ?? []
+                            HStack(spacing: 14) {
+                                Text("\(chosen.count) of \(info.channels.count) sounds")
+                                    .font(Theme.font(12)).foregroundStyle(Theme.muted)
+                                if kind == "playlist", let tr = s["tracks"]?.ints, !tr.isEmpty {
+                                    Button("Match the tracks shown") {
+                                        let chans = Set(info.tracks.filter { tr.contains($0.index) }.flatMap(\.channels))
+                                        d.wrappedValue["audio"] = .ints(chans.sorted())
+                                    }.buttonStyle(.text).font(Theme.font(12))
+                                }
+                            }
+                            ChannelPicker(selection: d.ints("audio"), channels: info.channels,
+                                          window: (s.num("start_bar") ?? 0, s.num("bars") ?? 4))
+                        }
+                    }
+                }
             }
             if source != .mix {
                 Field(label: "Master chain") {
@@ -258,23 +274,8 @@ struct SoundSection: View {
                         .toggleStyle(.square).font(Theme.font(13))
                 }
             }
-            if source == .sounds {
-                VStack(alignment: .leading, spacing: 10) {
-                    let chosen = s["audio"]?.ints ?? []
-                    HStack(spacing: 14) {
-                        Text("\(chosen.count) of \(info.channels.count) sounds")
-                            .font(Theme.font(12)).foregroundStyle(Theme.muted)
-                        if kind == "playlist", let tr = s["tracks"]?.ints, !tr.isEmpty {
-                            Button("Match the tracks shown") {
-                                let chans = Set(info.tracks.filter { tr.contains($0.index) }.flatMap(\.channels))
-                                d.wrappedValue["audio"] = .ints(chans.sorted())
-                            }.buttonStyle(.text).font(Theme.font(12))
-                        }
-                    }
-                    ChannelPicker(selection: d.ints("audio"), channels: info.channels,
-                                  window: (s.num("start_bar") ?? 0, s.num("bars") ?? 4))
-                }
-                .padding(.leading, Theme.labelWidth + 16)
+            Field(label: "Volume", help: "On top of the automatic level matching. Listen to check it against the other scenes.") {
+                ValueSlider(value: d.number("gain_db", 0, dropDefault: true), range: -18...12, step: 0.5, defaultValue: 0, unit: "dB")
             }
         }
     }

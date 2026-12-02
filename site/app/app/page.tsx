@@ -10,9 +10,7 @@ export const metadata: Metadata = {
 export default function AppPage() {
   return (
     <Shell base="/">
-      <main className="px-5 pt-28 pb-24 sm:px-8 sm:pt-36">
-        <WebApp />
-      </main>
+      <WebApp />
     </Shell>
   );
 }

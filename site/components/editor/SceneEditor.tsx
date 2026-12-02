@@ -466,7 +466,7 @@ function TransitionSection({ d, info, first, top, onChange }: { d: Dict; info: I
       <Field label="Fade out">
         <Slider value={num(d, "fade_out", num(top, "fade", 0.3))} min={0} max={4} step={0.05} def={num(top, "fade", 0.3)} unit="s" onChange={(v) => onChange(set(d, "fade_out", v))} />
       </Field>
-      <Field label="Drop FX" help="Sounds from the song (risers, crashes) that land on this scene's first beat.">
+      <Field label="Sounds on the drop" help="Sounds from the song (risers, crashes) that land on this scene's first beat.">
         <div className="flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1">
           <span className={`text-[14px] ${dropFx.length ? "text-ink" : "text-faint"}`}>{names(dropFx)}</span>
           <button type="button" className={textButton} onClick={() => setOpen(open === "drop" ? null : "drop")}>

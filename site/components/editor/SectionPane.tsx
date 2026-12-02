@@ -2,6 +2,7 @@
 /* Which part of the song the scenes come from (as SectionPicker.swift): FL's playlist, the whole song,
    tracks named down the side and their clips over numbered bars, with a pink window over the section
    to drag (or by its edges) and play. Planning from it replaces the scenes, as starting a project does. */
+import { friendly } from "@/lib/friendly";
 import { useEffect, useRef, useState } from "react";
 import type { Info } from "@/lib/web-render";
 import { trackLabel } from "@/lib/plan";
@@ -51,7 +52,7 @@ export function SectionPane({
       setPlayed(w);
       playSound(KEY, url);
     } catch (e) {
-      if (n === asked.current) setError(e instanceof Error ? e.message : String(e));
+      if (n === asked.current) setError(friendly(e, "Couldn't plan these bars. Try again."));
     } finally {
       if (n === asked.current) setMaking(false);
     }

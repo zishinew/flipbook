@@ -1,6 +1,7 @@
 "use client";
 /* Look & settings: what the whole video looks like, how it sounds between scenes, the file it makes
    (as SettingsEditor.swift). */
+import { friendly } from "@/lib/friendly";
 import { useEffect, useRef, useState } from "react";
 import type { Dict, Info } from "@/lib/web-render";
 import { flag, num, set, str } from "@/lib/plan";
@@ -149,7 +150,7 @@ function Mascot({ peek, top, onChange }: { peek: boolean; top: Dict; onChange: (
       if (own) URL.revokeObjectURL(own.url);
       setOwn(f ? { name: f.name, url: URL.createObjectURL(f) } : null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(friendly(e, "Couldn't use that picture. Try a PNG or GIF."));
     }
   };
   return (

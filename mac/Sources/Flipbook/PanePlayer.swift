@@ -87,9 +87,10 @@ final class PanePlayer {
         withAnimation(Motion.fade) { showing = false }
     }
 
-    /// at the end: stops on the last frame, the play button starts it over
+    /// at the end: back to the picture you edit (the play button starts the clip over)
     private func finished() {
         playing = false
+        withAnimation(Motion.fade) { showing = false }
     }
 }
 

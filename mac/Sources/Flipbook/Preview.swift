@@ -38,6 +38,21 @@ final class Stills {
     @ObservationIgnored private var buf = Data()
     /// goes up when the preview is reset, so a stopped process's last words are ignored
     @ObservationIgnored private var generation = 0
+    /// the last picture of each scene ("intro" or its id), so going back to one shows it at once
+    /// (and asks for nothing when nothing changed)
+    @ObservationIgnored private var shots: [String: Shot] = [:]
+    @ObservationIgnored private var sentKey: [Int: String] = [:]
+
+    private struct Shot {
+        let key: String
+        let image: NSImage
+        let path: String
+        let at: Double?
+        let end: Double
+        let barSec: Double
+        let boxes: [OverlayBox]
+    }
+
     /// a clip for the play button: the one waiting its turn, and the one being made
     @ObservationIgnored private var clipQueued: Clip?
     @ObservationIgnored private var clipSent: Clip?
@@ -69,6 +84,8 @@ final class Stills {
         last = nil
         sent = [:]
         sentOverlays = [:]
+        shots = [:]
+        sentKey = [:]
         buf = Data()
         image = nil
         path = nil
@@ -84,8 +101,38 @@ final class Stills {
     /// draw this (the newest ask replaces any still waiting)
     func show(_ target: String, _ payload: Dict) {
         last = (target, payload)
+        if let shot = shots[target] {
+            apply(shot, target)                             // its last picture, right away
+            if shot.key == key(target, payload) {           // and that's still what it looks like
+                queued = nil
+                pump()
+                return
+            }
+        }
         queued = (target, payload)
         pump()
+    }
+
+    private func apply(_ s: Shot, _ target: String) {
+        image = s.image
+        path = s.path
+        shown = target
+        at = s.at
+        end = s.end
+        barSec = s.barSec
+        boxes = s.boxes
+        error = nil
+    }
+
+    /// what a picture depends on: the request, the moment, and the FL project as it is on disk
+    private func key(_ target: String, _ payload: Dict) -> String {
+        var p = payload
+        p["at"] = chosen[target].map { JSON.number($0) } ?? .null
+        let project = payload["plan"]?.object?.str("project") ?? ""
+        let mtime = ((try? FileManager.default.attributesOfItem(atPath: project))?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let e = JSONEncoder()
+        e.outputFormatting = .sortedKeys
+        return "\(mtime)|" + String(decoding: (try? e.encode(JSON.object(p))) ?? Data(), as: UTF8.self)
     }
 
     /// the picture at another moment of the same scene
@@ -144,6 +191,7 @@ final class Stills {
         r["id"] = .number(Double(id))
         r["at"] = chosen[q.target].map { JSON.number($0) } ?? .null
         sent[id] = q.target
+        sentKey[id] = key(q.target, q.payload)
         let key = q.target == "intro" ? "intro_overlays" : "overlays"
         sentOverlays[id] = (q.payload["scene"]?.object?[key]?.array ?? []).map { $0.object?.str("src") ?? $0.string ?? "" }
         guard let data = try? JSONEncoder().encode(JSON.object(r)) else { return }
@@ -212,21 +260,20 @@ final class Stills {
     private func answered(_ a: Answer, ok: Bool) {
         waiting = false
         let target = a.id.flatMap { sent.removeValue(forKey: $0) }
+        let k = a.id.flatMap { sentKey.removeValue(forKey: $0) }
         if ok, let p = a.path, let data = try? Data(contentsOf: URL(fileURLWithPath: p)), let img = NSImage(data: data) {
-            image = img
-            path = p
-            shown = target
-            if target == "intro" { Recents.shared.offerCover(img, for: Studio.shared.planURL) }
-            at = a.at
-            end = a.end ?? 0
-            barSec = a.bar_sec ?? 0
-            boxes = a.overlays ?? []
+            let shot = Shot(key: k ?? "", image: img, path: p, at: a.at, end: a.end ?? 0, barSec: a.bar_sec ?? 0, boxes: a.overlays ?? [])
+            if let target { shots[target] = shot }
             if let list = sentOverlays.removeValue(forKey: a.id ?? -1) {
-                for b in boxes where list.indices.contains(b.i) && b.w > 0 { ratios[list[b.i]] = b.h / b.w }
+                for b in shot.boxes where list.indices.contains(b.i) && b.w > 0 { ratios[list[b.i]] = b.h / b.w }
             }
-            error = nil
+            // (only if it's still what you're looking at: you may have moved on while it drew)
+            if let target, target == last?.target {
+                apply(shot, target)
+                if target == "intro" { Recents.shared.offerCover(img, for: Studio.shared.planURL) }
+            }
         } else if !ok {
-            error = a.message ?? "Couldn't draw this scene."
+            error = a.message.map(plainError) ?? "Couldn't draw this scene."
             shown = target
             sentOverlays.removeValue(forKey: a.id ?? -1)
         }

@@ -194,7 +194,7 @@ export function Editor({
   };
 
   return (
-    <div className="flex flex-1 flex-col">
+    <div className="flex flex-1 flex-col xl:min-h-0">
       <header className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-hair px-5 py-4 sm:px-7">
         <button
           type="button"
@@ -241,8 +241,11 @@ export function Editor({
       </header>
       {listen && <ListenBar listen={listen} draft={draft} edited={edited} onAgain={() => listenNow()} onClose={closeListen} onScene={onPane} />}
 
-      <div className={`grid flex-1 lg:grid-cols-[272px_minmax(0,1fr)] ${pane === "song" ? "" : "xl:grid-cols-[272px_minmax(0,1fr)_300px]"}`}>
-        <nav className="flex flex-col gap-0.5 border-b border-hair p-3 lg:col-start-1 lg:row-start-1 lg:border-r lg:border-b-0">
+      <div className={`grid flex-1 lg:grid-cols-[272px_minmax(0,1fr)] xl:min-h-0 ${pane === "song" ? "" : "xl:grid-cols-[272px_minmax(0,1fr)_320px]"}`}>
+        <nav
+          data-lenis-prevent
+          className="flex flex-col gap-0.5 border-b border-hair p-3 lg:col-start-1 lg:row-start-1 lg:border-r lg:border-b-0 xl:overflow-y-auto pane-scroll"
+        >
           <ToolRow active={pane === "settings"} onClick={() => onPane("settings")} title="Look & settings" icon={<Swatch color={str(draft.top, "accent", DEFAULT_ACCENT)} />} />
           <ToolRow
             active={pane === "song"}
@@ -323,7 +326,7 @@ export function Editor({
           )}
         </nav>
 
-        <main className="min-w-0 p-5 sm:p-9 lg:col-start-2 lg:row-span-2 lg:row-start-1 xl:row-span-1">
+        <main data-lenis-prevent className="min-w-0 p-5 sm:p-9 lg:col-start-2 lg:row-span-2 lg:row-start-1 xl:row-span-1 xl:overflow-y-auto pane-scroll">
           {pane === "song" ? (
             <SectionPane info={info} section={sectionOf(draft, info)} planning={planning} onReplan={onReplan} />
           ) : pane === "intro" ? (
@@ -421,9 +424,10 @@ export function Editor({
 
         {/* the song's part has the width to itself: its playlist is the picture there */}
         <aside
-          className={`border-t border-hair p-5 lg:col-start-1 lg:row-start-2 lg:border-t-0 lg:border-r lg:p-4 xl:col-start-3 xl:row-start-1 xl:border-r-0 xl:border-l ${pane === "song" ? "hidden" : ""}`}
+          data-lenis-prevent
+          className={`border-t border-hair p-5 lg:col-start-1 lg:row-start-2 lg:border-t-0 lg:border-r lg:p-4 xl:col-start-3 xl:row-start-1 xl:overflow-y-auto pane-scroll xl:border-r-0 xl:border-l ${pane === "song" ? "hidden" : ""}`}
         >
-          <div className="mx-auto max-w-[300px] lg:sticky lg:top-24">
+          <div className="mx-auto max-w-[300px] lg:sticky lg:top-24 xl:static">
             <PreviewPane
               ref={preview}
               draft={draft}

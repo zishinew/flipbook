@@ -189,9 +189,17 @@ private struct OverlayRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(o.overlayTitle).font(Theme.font(13, .medium)).foregroundStyle(off ? Theme.faint : Theme.ink)
                         .lineLimit(1).truncationMode(.middle)
-                    Text(caption).font(Theme.font(11)).foregroundStyle(Theme.faint).monospacedDigit()
+                    if gone {
+                        Text("Can\u{2019}t find this file").font(Theme.font(11, .medium)).foregroundStyle(Theme.pinkDeep)
+                    } else {
+                        Text(caption).font(Theme.font(11)).foregroundStyle(Theme.faint).monospacedDigit()
+                    }
                 }
                 Spacer(minLength: 8)
+                if gone {
+                    Button("Choose again…") { if let p = chooseOverlayFile() { list.update(i) { $0["src"] = .string(p) } } }
+                        .buttonStyle(.text).font(Theme.font(12, .semibold))
+                }
                 Button { list.update(i) { if off { $0.removeValue(forKey: "off") } else { $0["off"] = .bool(true) } } } label: {
                     Image(systemName: off ? "eye.slash" : "eye").font(.system(size: 12))
                 }
@@ -213,6 +221,12 @@ private struct OverlayRow: View {
                     .transition(.reveal)
             }
         }
+    }
+
+    /// its file was moved or deleted
+    private var gone: Bool {
+        let src = o.str("src") ?? ""
+        return !src.isEmpty && OverlayPreset.named(src) == nil && !FileManager.default.fileExists(atPath: src)
     }
 
     private var caption: String {

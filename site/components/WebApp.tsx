@@ -1,5 +1,6 @@
 "use client";
 
+import { friendly } from "@/lib/friendly";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Editor, type Pane } from "@/components/editor/Editor";
 import { LoadingContext, StudioContext, type Studio } from "@/components/editor/studio";
@@ -151,7 +152,7 @@ export function WebApp() {
     const msg = e instanceof Error ? e.message : String(e);
     if (msg === "stopped") return;
     console.error(e);
-    setState({ kind: "error", message: friendly(msg) });
+    setState({ kind: "error", message: friendly(e) });
   }
 
   const edit = (f: (e: Editing) => Editing) => setState((st) => (st.kind === "editing" ? { ...st, ...f(st) } : st));
@@ -238,16 +239,23 @@ export function WebApp() {
 
   const wide = state.kind === "editing";
   const step = state.kind === "idle" || state.kind === "error" || state.kind === "opening" ? 1 : state.kind === "editing" ? 2 : 3;
+  // with a project open the editor is the page: it fills the window under the bar, each column
+  // scrolling on its own, so the preview and Make my video never scroll away
   return (
-    <div className={`mx-auto ${wide ? "max-w-[1480px]" : "max-w-[1080px]"}`}>
-      <h1 className="text-[36px] leading-[1.06] font-semibold tracking-[-0.025em] text-balance text-ink sm:text-[56px]">
-        Make the video.{" "}
-        <span className="text-soft sm:block">Right here in your browser.</span>
-      </h1>
-      <Steps at={step} />
+    <main className={wide ? "px-3 pt-[76px] pb-3 sm:px-4 xl:h-dvh" : "px-5 pt-28 pb-24 sm:px-8 sm:pt-36"}>
+    <div className={`mx-auto ${wide ? "flex max-w-[1680px] flex-col xl:h-full" : "max-w-[1080px]"}`}>
+      {!wide && (
+        <>
+          <h1 className="text-[36px] leading-[1.06] font-semibold tracking-[-0.025em] text-balance text-ink sm:text-[56px]">
+            Make the video.{" "}
+            <span className="text-soft sm:block">Right here in your browser.</span>
+          </h1>
+          <Steps at={step} />
+        </>
+      )}
 
       <div
-        className="mt-10 rounded-[28px] bg-field p-2.5 sm:rounded-[36px] sm:p-3"
+        className={wide ? "rounded-[24px] bg-field p-2 xl:min-h-0 xl:flex-1" : "mt-10 rounded-[28px] bg-field p-2.5 sm:rounded-[36px] sm:p-3"}
         onDragOver={(e) => {
           e.preventDefault();
           setOver(true);
@@ -256,9 +264,9 @@ export function WebApp() {
         onDrop={onDrop}
       >
         <div
-          className={`relative flex min-h-[440px] flex-col overflow-clip rounded-[20px] bg-white transition-shadow sm:rounded-[28px] ${
-            over ? "shadow-[inset_0_0_0_2px_var(--color-pink)]" : ""
-          }`}
+          className={`relative flex min-h-[440px] flex-col overflow-clip bg-white transition-shadow ${
+            wide ? "rounded-[18px] xl:h-full" : "rounded-[20px] sm:rounded-[28px]"
+          } ${over ? "shadow-[inset_0_0_0_2px_var(--color-pink)]" : ""}`}
         >
           {blocked ? (
             <Center>
@@ -344,6 +352,7 @@ export function WebApp() {
         }}
       />
     </div>
+    </main>
   );
 }
 
@@ -412,12 +421,6 @@ function eta(s: number, past = false) {
   const r = Math.round(s % 60);
   const t = m ? `${m} min${r ? ` ${r} s` : ""}` : `${Math.max(1, r)} s`;
   return past ? t : `about ${t} left`;
-}
-
-function friendly(msg: string) {
-  if (/memory|allocation|RangeError/i.test(msg)) return "Ran out of memory. Close other tabs and try again.";
-  if (/fetch|network|Failed to load/i.test(msg)) return "Couldn't load Flipbook. Check your connection.";
-  return msg.length < 160 ? msg : "Something went wrong while rendering.";
 }
 
 /** where you are: 1 drop it in, 2 check it, 3 make and download it */

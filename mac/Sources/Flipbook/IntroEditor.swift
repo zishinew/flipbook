@@ -28,8 +28,11 @@ struct IntroEditor: View {
             }
             VStack(alignment: .leading, spacing: 26) {
                 let extras = s["intro_overlays"]?.array?.count ?? 0
-                TabStrip(selection: $tab, tabs: [(.words, "Words"), (.voice, "Voice"), (.drop, "Into the drop"),
-                                                 (.extras, extras > 0 ? "Extras  \(extras)" : "Extras")])
+                // (a tab holding a file that can't be found says so)
+                let gone = studio.missingFiles.filter { $0.pane == .intro }
+                let voiceGone = gone.contains { $0.what == "The voice line" }
+                TabStrip(selection: $tab, tabs: [(.words, "Words"), (.voice, voiceGone ? "Voice  \u{26A0}\u{FE0E}" : "Voice"), (.drop, "Into the drop"),
+                                                 (.extras, gone.count > (voiceGone ? 1 : 0) ? "Extras  \u{26A0}\u{FE0E}" : extras > 0 ? "Extras  \(extras)" : "Extras")])
                 ZStack(alignment: .topLeading) {           // (the tabs fade over each other, not stack)
                     VStack(alignment: .leading, spacing: 30) {    // (a tab with several sections lays them out)
                         switch tab {
@@ -178,6 +181,10 @@ struct VoiceSection: View {
                     Button("Other file…") { chooseVoice() }.buttonStyle(FlatButtonStyle())
                     PlayVoiceButton(d: d)
                 }
+                if !path.isEmpty, !FileManager.default.fileExists(atPath: path) {
+                    MissingNote(text: "Can\u{2019}t find \((path as NSString).lastPathComponent). It was moved or deleted, so the intro would be silent.") { chooseVoice() }
+                        .padding(.top, 8)
+                }
             }
             Field(label: "Voice volume") {
                 ValueSlider(value: d.number("voice_db", 0, dropDefault: true), range: -12...12, step: 0.5, defaultValue: 0, unit: "dB")
@@ -214,7 +221,7 @@ struct PlayVoiceButton: View {
         let fx = voiceFXKeys.contains { s[$0] != nil } || s["voice_db"] != nil
         let now = Audition.shared.playingPath
         let playing = now != nil && (now == path || now == studio.voicePreview)
-        if !path.isEmpty {
+        if !path.isEmpty, FileManager.default.fileExists(atPath: path) {
             Button {
                 if playing { Audition.shared.stop() }
                 else if fx { Task { await studio.playVoice() } }

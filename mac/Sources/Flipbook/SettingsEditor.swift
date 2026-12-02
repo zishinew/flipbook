@@ -423,8 +423,9 @@ func chooseVideo(_ studio: Studio, rendering: Bool = false) -> Bool {
 }
 
 /// Render video: the first time (or when the folder it went to is gone, or `choosing`), ask where it goes
+@MainActor
 func renderVideo(_ studio: Studio, choosing: Bool = false) {
-    guard !studio.busy, studio.hasPlan else { return }
+    guard !studio.busy, studio.hasPlan, studio.confirmMissing() else { return }
     let folderGone = studio.chosenVideoURL.map {
         !FileManager.default.fileExists(atPath: $0.deletingLastPathComponent().path)
     } ?? true

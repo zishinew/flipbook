@@ -25,7 +25,7 @@ struct SceneEditor: View {
                 SongSection(d: d, info: info, kind: kind)
                 VStack(alignment: .leading, spacing: 26) {
                     TabStrip(selection: $tab, tabs: [(.picture, "Picture"), (.sound, "Sound"), (.transition, "In & out"),
-                                                     (.extras, extras > 0 ? "Extras  \(extras)" : "Extras")])
+                                                     (.extras, studio.missing(in: .scene(id)) ? "Extras  \u{26A0}\u{FE0E}" : extras > 0 ? "Extras  \(extras)" : "Extras")])
                     ZStack(alignment: .topLeading) {       // (the tabs fade over each other, not stack)
                         VStack(alignment: .leading, spacing: 30) {    // (a tab with several sections lays them out)
                             switch tab {
@@ -542,7 +542,7 @@ struct TransitionSection: View {
                             range: 0...4, step: 0.05, defaultValue: plan.wrappedValue.num("fade") ?? 0.3, unit: "s")
             }
             let fx = info.channels.filter { $0.role == "fx" || $0.role == "drums" || $0.role == "melodic" }
-            Field(label: "Drop FX", help: "Sounds from the song (risers, crashes) that land on this scene's first beat.") {
+            Field(label: "Sounds on the drop", help: "Sounds from the song (risers, crashes) that land on this scene's first beat.") {
                 VStack(alignment: .leading, spacing: 10) {
                     let chosen = s["drop_fx"]?.ints ?? []
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -570,7 +570,7 @@ struct TransitionSection: View {
                     }
                 }
             }
-            Field(label: "Build-up out", help: "Sounds that keep ringing into the next scene when it carries straight on.") {
+            Field(label: "Ring into next", help: "Sounds that keep ringing into the next scene when it carries straight on.") {
                 VStack(alignment: .leading, spacing: 10) {
                     let chosen = s["ring_out"]?.ints ?? []
                     HStack(alignment: .firstTextBaseline, spacing: 12) {

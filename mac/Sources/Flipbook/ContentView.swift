@@ -113,9 +113,13 @@ struct Sidebar: View {
                                 .animation(Motion.snappy, value: studio.estimatedSeconds)
                         }
                         row(.intro) {
-                            NavText(n: nil, title: "Intro",
-                                    caption: (studio.intro.str("intro_text") ?? "").isEmpty ? "no hook yet" : studio.intro.str("intro_text")!,
-                                    selected: studio.pane == .intro || studio.pane == nil)
+                            HStack(spacing: 8) {
+                                NavText(n: nil, title: "Intro",
+                                        caption: (studio.intro.str("intro_text") ?? "").isEmpty ? "no hook yet" : studio.intro.str("intro_text")!,
+                                        selected: studio.pane == .intro || studio.pane == nil)
+                                Spacer(minLength: 0)
+                                if studio.missing(in: .intro) { MissingBadge() }
+                            }
                         }
                         ForEach(Array(inVideo.enumerated()), id: \.element.id) { n, item in
                             sceneRow(item, n: n + 1)
@@ -329,6 +333,14 @@ struct PartOfSongRow: View {
 }
 
 /// a row's words: an optional number, the title, a caption
+/// a file this row needs can't be found
+struct MissingBadge: View {
+    var body: some View {
+        Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10.5)).foregroundStyle(Theme.pinkDeep)
+            .frame(width: 18, height: 18).help("A file this needs can\u{2019}t be found")
+    }
+}
+
 struct NavText: View {
     let n: Int?     // (nil: a blank where the number goes)
     let title: String
@@ -390,7 +402,9 @@ struct SceneRow: View {
             NavText(n: n, title: s.str("title") ?? "untitled", caption: caption(s), selected: selected)
                 .opacity(on ? 1 : 0.55)
             Spacer(minLength: 0)
-            if hover {
+            if !hover, studio.missing(in: .scene(item.id)) {
+                MissingBadge()
+            } else if hover {
                 Button { withAnimation(Motion.snappy) { studio.setIncluded(item.id, !on) } } label: {
                     Image(systemName: on ? "eye" : "eye.slash").font(.system(size: 11, weight: .medium)).frame(width: 18, height: 18)
                         .contentTransition(.symbolEffect(.replace))
@@ -516,8 +530,10 @@ struct JobRow: View {
                 }
                 .frame(width: 200).tint(Theme.pink)
                 Text(job.title).font(Theme.font(13, .semibold))
-                Text(job.progress.map { "\(Int($0 * 100))%" } ?? job.status)
-                    .font(Theme.font(12)).foregroundStyle(Theme.muted).lineLimit(1)
+                // (the engine's own lines stay in the tooltip: they mean nothing to most people)
+                Text(job.progress.map { "\(Int($0 * 100))%" } ?? (job.kind == .listen ? "Mixing\u{2026}" : "Getting the sound ready\u{2026}"))
+                    .font(Theme.font(12)).monospacedDigit().foregroundStyle(Theme.muted).lineLimit(1)
+                    .help(job.status)
                 Spacer()
                 if let r = job.remaining { Text(r).font(Theme.font(12)).foregroundStyle(Theme.muted) }
                 Button("Stop") { studio.stopJob() }.buttonStyle(FlatButtonStyle())
@@ -526,8 +542,7 @@ struct JobRow: View {
                 Text(e == "Stopped." ? "\(job.title): stopped" : "\(job.title) failed")
                     .font(Theme.font(13, .semibold))
                 if e != "Stopped." {
-                    Text(e.split(separator: "\n").last.map(String.init) ?? e)
-                        .font(Theme.font(12)).foregroundStyle(Theme.muted).lineLimit(1).help(e)
+                    Text(plainError(e)).font(Theme.font(12)).foregroundStyle(Theme.muted).lineLimit(1).help(e)
                 }
                 Spacer()
                 if e != "Stopped." {

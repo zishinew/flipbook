@@ -2,6 +2,7 @@
 /* The live preview (as Preview.swift): a still of the scene being edited, redrawn as you edit, with
    a line under it to move through the scene. Press play and it's made as a quick video (720p, 30 fps)
    that plays right there, sound and all. And Listen: the soundtrack, from the scene you're on. */
+import { friendly } from "@/lib/friendly";
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { Dict, OverlayBox, Progress, Still, StillRequest } from "@/lib/web-render";
 import { clipPlan, flag, num, sceneTitle, str, toPlan, type Draft } from "@/lib/plan";
@@ -110,7 +111,7 @@ export function PreviewPane({
           (e) =>
             setError({
               target: q.target,
-              message: e instanceof Error ? e.message : String(e),
+              message: friendly(e, "Couldn't draw this scene."),
             }),
         )
         .finally(() => {
@@ -244,8 +245,7 @@ export function PreviewPane({
     } catch (e) {
       if (job.current !== id) return;
       setMaking(null);
-      const message = e instanceof Error ? e.message : String(e);
-      if (message !== "stopped") setClipError({ target: t, message });
+      if ((e instanceof Error ? e.message : String(e)) !== "stopped") setClipError({ target: t, message: friendly(e, "Couldn't make the preview. Press play to try again.") });
     }
   };
   const cancel = () => {
@@ -319,7 +319,11 @@ export function PreviewPane({
               setPlaying(false);
               setClipTime(e.currentTarget.currentTime);
             }}
-            onEnded={() => setPlaying(false)}
+            onEnded={() => {
+              // back to the picture you edit; play starts it over
+              setPlaying(false);
+              setShowing(false);
+            }}
           />
         )}
         {busy && !clipShown && !makingHere && (
@@ -573,7 +577,7 @@ export function useListen(draft: Draft) {
         return { ...r, ids, snapshot, from: i >= 0 ? (r.starts[i] ?? 0) : 0 };
       });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(friendly(e, "Couldn't mix the soundtrack. Try again."));
     } finally {
       setMixing(false);
     }

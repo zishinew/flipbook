@@ -2,6 +2,7 @@
 /* Overlays over a scene or the hook (as Overlays.swift): GIFs, videos and pictures of your own, or the
    presets drawn in the colour (fltut/overlays.py). Pick one to set where and when it's up; drag it
    about on the preview. */
+import { friendly } from "@/lib/friendly";
 import { useEffect, useRef, useState } from "react";
 import type { Dict, Info } from "@/lib/web-render";
 import { flag, num, str } from "@/lib/plan";
@@ -100,7 +101,7 @@ export function OverlaysSection({
       if (i !== null) update(i, (o) => ({ ...o, src: path }));
       else add(path);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(friendly(e, "Couldn't use that file. Try a PNG, GIF or MP4."));
     } finally {
       setBusy(null);
       replacing.current = null;

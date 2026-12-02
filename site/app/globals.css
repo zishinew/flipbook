@@ -387,3 +387,10 @@ body {
     filter: none;
   }
 }
+
+/* the editor's columns scroll on their own: a thin, quiet bar (Windows draws a thick one otherwise) */
+.pane-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(0 0 0 / 0.16) transparent;
+  scrollbar-gutter: stable;
+}

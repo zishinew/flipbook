@@ -13,8 +13,9 @@ npm run build    # production build
 - `components/Stage.tsx`: the hero shot, an iPhone (`IPhone.tsx`) playing the real rendered glacier
   tutorial in front of the editor recreated in HTML (`AppWindow.tsx`); clicking a scene jumps there.
 - `components/SectionPicker.tsx`: the "which part of the song" window, draggable.
-- `components/Story.tsx`: how it works, the Mac app recorded opening glacier.flp, picking the drop
-  and rendering, played on a MacBook (`MacBook.tsx`) with the pointer drawn over the recordings.
+- `components/Story.tsx`: how it works, pinned while you scroll: each step plays on a MacBook
+  (`MacBook.tsx`), recorded in the Mac app (opening glacier.flp, picking the drop, rendering), with
+  the pointer drawn over the recordings.
   The clips are in `public/media/how/`; re-record them if the app's screens change.
 - `components/Looks.tsx`: one piano-roll scene rendered by `fltut` in every colour and style.
 - `public/media/`: the compressed reel (720×1280, 30 fps), its poster, storyboard frames and the

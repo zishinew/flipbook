@@ -110,7 +110,7 @@ def graded_path(name: str, size=(960, 540), fps: int = 60, speed: float = 0.8) -
     dec = subprocess.Popen(["ffmpeg", "-v", "error", "-i", src, "-vf",
                             f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}",
                             "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
-    graded = out + ".graded.mp4"
+    graded = f"{out}.{os.getpid()}.graded.mp4"       # (two renders may fill the cache at once)
     enc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
                             "-s", f"{W}x{H}", "-r", rate, "-i", "-", "-c:v", "libx264", "-crf", "12",
                             "-preset", "medium", "-pix_fmt", "yuv420p", graded], stdin=subprocess.PIPE)
@@ -124,7 +124,7 @@ def graded_path(name: str, size=(960, 540), fps: int = 60, speed: float = 0.8) -
     dec.wait()
     if enc.wait() != 0:
         raise RuntimeError(f"grading {name} failed")
-    tmp = out + ".part.mp4"
+    tmp = f"{out}.{os.getpid()}.part.mp4"
     r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", graded, "-vf", f"setpts=PTS/{speed},fps={fps}",
                         "-c:v", "libx264", "-crf", "12", "-preset", "medium", "-pix_fmt", "yuv420p", "-an", tmp])
     os.remove(graded)

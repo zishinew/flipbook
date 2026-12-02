@@ -223,11 +223,14 @@ class WaveBox:
         v = np.where(np.arange(self.n) % 2 == 0, hi, lo) / self.peak
         return np.tanh(v * 1.2) * self.gain * self.fade
 
-    def draw(self, f, t, op: float = 1.0, origin=(0, 0)):
+    def draw(self, f, t, op: float = 1.0, origin=(0, 0), s: float = 1.0):
         """f: the float frame, or just the part of it from `origin` (x, y) that holds the box's rows
-        (its top up to 60 px below it, as it drops in)"""
+        (its top up to 60 px below it, as it drops in). s: f is a frame s times the full size"""
         g = expo_out((t - self.delay) / 0.45) * op
         if g <= 0.01:
+            return
+        if s != 1.0:
+            self._draw_scaled(f, t, g, origin, s)
             return
         x0, w, h = self.x0 - origin[0], self.w, self.h
         y0 = self.y0 - origin[1] + int(round((1 - g) * 60))   # the box drops in from below
@@ -248,6 +251,32 @@ class WaveBox:
         im = Image.new("L", (w * ss, h * ss), 0)
         ImageDraw.Draw(im).line([(x * ss, yy * ss) for x, yy in zip(xs, y)], fill=255, width=int(1.6 * ss),
                                 joint="curve")
+        m = np.asarray(im.resize((w, h), Image.BOX), np.float32) / 255
+        reg += (wave - reg) * (m * g)[..., None]
+
+    def _draw_scaled(self, f, t, g, origin, s):
+        """draw() on a frame s times the full size: the same box, line and wave, at that size"""
+        w, h = max(1, int(round(self.w * s))), max(1, int(round(self.h * s)))
+        x0 = int(round(self.x0 * s)) - origin[0]
+        y0 = int(round((self.y0 + int(round((1 - g) * 60))) * s)) - origin[1]
+        c = self.color
+        fill, wave = {"outline": (np.full(3, 255, np.float32), c),
+                      "tint": (c + (255 - c) * 0.72, c)}.get(S.LOOK, (c, np.full(3, 255, np.float32)))
+        reg = f[y0:y0 + h, x0:x0 + w]
+        h, w = reg.shape[:2]
+        if h <= 0 or w <= 0:
+            return
+        reg += (fill - reg) * g
+        if S.LOOK in ("outline", "tint"):
+            e = S.edge(h, w, max(1, int(round((3 if S.LOOK == "outline" else 2) * s))))
+            reg += (c - reg) * (e * g)[..., None]
+        ss = self.SS
+        amp = (self.h / 2 - 22) * g * s
+        y = h / 2 - self._line(t) * amp
+        xs = (self.inset + np.arange(self.n) * 2) * s
+        im = Image.new("L", (w * ss, h * ss), 0)
+        ImageDraw.Draw(im).line([(x * ss, yy * ss) for x, yy in zip(xs, y)], fill=255,
+                                width=max(1, int(1.6 * ss * s)), joint="curve")
         m = np.asarray(im.resize((w, h), Image.BOX), np.float32) / 255
         reg += (wave - reg) * (m * g)[..., None]
 

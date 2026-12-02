@@ -22,6 +22,7 @@ import numpy as np
 
 from . import audio as A
 from . import flp, views
+from . import motion as M
 from . import plan as planmod
 from . import reactions as R
 from . import render as RD
@@ -691,7 +692,9 @@ class Job:
                 np.concatenate([s.track for s in self.scenes])[: int(self.total * A.SR)], np.float32)
         del src, ctx
         A._cache.clear()                              # the scenes keep what they play
-        self.rgba = np.full((views.H, views.W, 4), 255, np.uint8)
+        self.scale = RD.scale(plan)                   # (a quick clip is drawn at 720p)
+        w, h = RD.frame_size(plan)
+        self.rgba = np.full((h, w, 4), 255, np.uint8)
         self.build_seconds = time.time() - t
 
     def memo(self) -> bytes:
@@ -700,10 +703,12 @@ class Job:
 
     def warm(self, f: int) -> None:
         """draw the frames just before f and throw them away, so a part can start anywhere"""
-        for k in range(max(0, f - self.warmup), f):
-            RD._frame(self.scenes, self.starts, self.fb, k, self.fps, self.eye)
+        with M.scaled(self.scale):
+            for k in range(max(0, f - self.warmup), f):
+                RD._frame(self.scenes, self.starts, self.fb, k, self.fps, self.eye)
 
     def frame(self, f: int) -> np.ndarray:
         """frame f as RGBX, what a WebCodecs VideoFrame takes"""
-        self.rgba[..., :3] = RD._frame(self.scenes, self.starts, self.fb, f, self.fps, self.eye)
+        with M.scaled(self.scale):
+            self.rgba[..., :3] = RD._frame(self.scenes, self.starts, self.fb, f, self.fps, self.eye)
         return self.rgba

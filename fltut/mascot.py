@@ -24,6 +24,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from . import boil as B
+from . import motion as M
 
 DIR = Path(__file__).parent / "assets" / "eye"
 # your own mascot, the same for every project: Flipbook keeps a copy of the file you chose here
@@ -447,6 +448,10 @@ class PeekEye:
         cx, cy, lean = pk.place(t)
         cy += -self.E * BOB * (0.5 - 0.5 * math.cos(2 * math.pi * t / BOB_PERIOD))
         im = self.logo.draw(t, pk.look(t) if self.logo.tracks else None, pk.blink(t))
+        if M.SCALE != 1.0:                              # a smaller frame: shrunk first, so it turns quicker
+            k = M.SCALE
+            im = im.resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.BILINEAR)
+            cx, cy = cx * k, cy * k
         im = im.rotate(-lean, Image.BICUBIC, expand=True)
         a = np.asarray(im, np.float32)
         H, W = frame.shape[:2]

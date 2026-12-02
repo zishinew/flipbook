@@ -10,9 +10,11 @@ import tempfile
 import time
 
 import numpy as np
+from PIL import Image
 
 from . import audio as A
 from . import boil, flp, views
+from . import motion as M
 from . import overlays as O
 from . import reactions as R
 from . import style as S
@@ -29,8 +31,20 @@ class Ctx:
         self.proj, self.src, self.plan = proj, src, plan
         S.use(plan)                      # the plan's accent colour and look, for everything drawn
         self.bg = views.bg_frame()
+        self._canvases = {}
         self._samples = {}
         self._gains = {}
+
+    def canvas(self) -> np.ndarray:
+        """the blank page at the size being drawn (motion.SCALE): bg itself at full size (don't draw on it)"""
+        s = M.SCALE
+        if s == 1.0:
+            return self.bg
+        c = self._canvases.get(s)
+        if c is None:
+            c = self._canvases[s] = np.empty((int(round(views.H * s)), int(round(views.W * s)), 3), np.uint8)
+            c[:] = self.bg[0, 0]
+        return c
 
     def sample_for(self, ch_index: int):
         if ch_index in self._samples:
@@ -328,7 +342,13 @@ def _frame(scenes, starts, fb, f: int, fps: int, eye=None) -> np.ndarray:
     t = f / fps
     si = max(0, min(len(scenes) - 1, int(np.searchsorted(starts, t, side="right")) - 1))
     lt = t - starts[si]
-    frame = scenes[si].render(lt)
+    if M.SCALE != 1.0 and not getattr(scenes[si], "scales", True):
+        with M.scaled(1.0):                            # (a scene that can only draw full size: shrunk)
+            full = scenes[si].render(lt)
+        frame = np.asarray(Image.fromarray(np.ascontiguousarray(full)).resize(
+            (int(round(views.W * M.SCALE)), int(round(views.H * M.SCALE))), Image.BILINEAR))
+    else:
+        frame = scenes[si].render(lt)
     if fb is not None and not getattr(scenes[si], "boiled", False):
         frame = fb.apply(O.draw(scenes[si], lt, frame, under=True), t)
         frame = O.draw(scenes[si], lt, frame, under=False)
@@ -362,11 +382,22 @@ def peek_eye(plan: dict, scenes, starts, total: float, log=print):
     return eye
 
 
-# A "quick" plan is the preview's play button: as fast as it can be made, not as good as it can look.
-# 30 fps, no motion blur (camview), one warm-up frame, 540p on the fastest encoder settings, and the
-# parts split evenly over the workers. The boil stays: it's the look, not the quality.
-QUICK_SIZE = (540, 960)
+# A "quick" plan is the preview's play button: as fast as it can be made, every element as the video
+# has it. Drawn at 720p (2/3 of the full frame: motion.SCALE), 30 fps, a lighter camera blur
+# (camview), the boil warped without smoothing (boil.QuickBoil), one warm-up frame, the fastest
+# encoder settings, and the parts split evenly over the workers.
+QUICK_SCALE = 2 / 3
 QUICK_FPS = 30
+
+
+def scale(plan: dict) -> float:
+    """the frame's size, over the full frame's"""
+    return QUICK_SCALE if plan.get("quick") else 1.0
+
+
+def frame_size(plan: dict) -> tuple[int, int]:
+    s = scale(plan)
+    return int(round(views.W * s)), int(round(views.H * s))
 
 
 def frame_rate(plan: dict) -> int:
@@ -382,7 +413,9 @@ def frame_boil(plan: dict):
     """the boil over every frame (a quick preview's is rougher, the same wobble), or None"""
     if not plan.get("boil", True):
         return None
-    return boil.FrameBoil(views.W, views.H, rough=bool(plan.get("quick")))
+    if plan.get("quick"):
+        return boil.quick_boil(views.W, views.H, QUICK_SCALE)
+    return boil.FrameBoil(views.W, views.H)
 
 
 def _abitrate(plan: dict) -> str:
@@ -391,14 +424,14 @@ def _abitrate(plan: dict) -> str:
 
 def _x264(plan: dict, fps: int, out: str, audio: str | None = None, threads: int | None = None) -> list[str]:
     """ffmpeg reading raw frames on stdin and writing H.264 (with the soundtrack when given). A
-    "quick" plan (the app's play-in-preview) comes out at 540p, on the fastest settings"""
+    "quick" plan (the app's play-in-preview) is drawn at 720p and encoded on the fastest settings"""
+    w, h = frame_size(plan)
     cmd = [A.ffmpeg_bin(), "-y", "-v", "error",
-           "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{views.W}x{views.H}", "-r", str(fps), "-i", "-"]
+           "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(fps), "-i", "-"]
     if audio:
         cmd += ["-i", audio]
     if plan.get("quick"):
-        cmd += ["-vf", f"scale={QUICK_SIZE[0]}:{QUICK_SIZE[1]}:flags=bilinear",
-                "-c:v", "libx264", "-preset", "ultrafast", "-tune", "fastdecode", "-crf", "30", "-pix_fmt", "yuv420p"]
+        cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "fastdecode", "-crf", "26", "-pix_fmt", "yuv420p"]
     else:
         cmd += ["-c:v", "libx264", "-preset", plan.get("x264_preset", "medium"), "-crf", str(plan.get("crf", 16)),
                 "-pix_fmt", "yuv420p"]
@@ -439,18 +472,19 @@ def _part(task):
     scenes, starts, fb, plan, fps, done, eye = _JOB
     proc = subprocess.Popen(_x264(plan, fps, path, threads=X264_THREADS), stdin=subprocess.PIPE)
     try:
-        for f in range(max(0, f0 - warmup(plan)), f0):
-            _frame(scenes, starts, fb, f, fps, eye)
-        n = 0
-        for f in range(f0, f1):
-            proc.stdin.write(np.ascontiguousarray(_frame(scenes, starts, fb, f, fps, eye)).tobytes())
-            n += 1
-            if n == 15:
-                with done.get_lock():
-                    done.value += n
-                n = 0
-        with done.get_lock():
-            done.value += n
+        with M.scaled(scale(plan)):
+            for f in range(max(0, f0 - warmup(plan)), f0):
+                _frame(scenes, starts, fb, f, fps, eye)
+            n = 0
+            for f in range(f0, f1):
+                proc.stdin.write(np.ascontiguousarray(_frame(scenes, starts, fb, f, fps, eye)).tobytes())
+                n += 1
+                if n == 15:
+                    with done.get_lock():
+                        done.value += n
+                    n = 0
+            with done.get_lock():
+                done.value += n
     finally:
         proc.stdin.close()
         rc = proc.wait()
@@ -586,13 +620,14 @@ def render(plan: dict, out_path: str, stem_dir: str | None = None, log=print, pr
         else:
             proc = subprocess.Popen(_x264(plan, fps, out_path, audio=wav), stdin=subprocess.PIPE)
             try:
-                for f in range(nframes):
-                    proc.stdin.write(np.ascontiguousarray(_frame(scenes, starts, fb, f, fps, eye)).tobytes())
-                    if progress and f % 15 == 0:
-                        progress(f / nframes)
-                    if f and f % (fps * 10) == 0:
-                        el = time.time() - t_start
-                        log(f"  {f / fps:5.1f}s / {total:.1f}s   ({f / max(el, 1e-3):.0f} fps)")
+                with M.scaled(scale(plan)):
+                    for f in range(nframes):
+                        proc.stdin.write(np.ascontiguousarray(_frame(scenes, starts, fb, f, fps, eye)).tobytes())
+                        if progress and f % 15 == 0:
+                            progress(f / nframes)
+                        if f and f % (fps * 10) == 0:
+                            el = time.time() - t_start
+                            log(f"  {f / fps:5.1f}s / {total:.1f}s   ({f / max(el, 1e-3):.0f} fps)")
             finally:
                 proc.stdin.close()
                 rc = proc.wait()

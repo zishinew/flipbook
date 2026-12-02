@@ -84,10 +84,8 @@ class FrameBoil:
     specks to the same white page), so a mostly empty frame costs little."""
 
     def __init__(self, w: int, h: int, amp: float = PAGE_AMP, grain: int = PAGE_GRAIN,
-                 drawings: int = DRAWINGS, specks: float = FRAME_SPECKS, seed: int = 21, rough: bool = False):
-        """rough: the same wobble, warped without smoothing (twice as fast; for quick previews)"""
+                 drawings: int = DRAWINGS, specks: float = FRAME_SPECKS, seed: int = 21):
         from .titles import _specks
-        self.resample = Image.NEAREST if rough else Image.BILINEAR
         assert amp + 2 < MESH, "the ink test only looks one mesh cell around"
         self.size = (w, h)
         self.grid = (-(-h // MESH), -(-w // MESH))     # rows, columns of mesh cells
@@ -152,10 +150,93 @@ class FrameBoil:
         boxes = self.boxes[k][cells] - np.array([0, y0, 0, y0])
         quads = self.quads[k][cells] - np.array([0, s0] * 4, np.float64)
         mesh = list(zip(map(tuple, boxes.tolist()), map(tuple, quads.tolist())))
-        band = Image.fromarray(frame[s0:s1]).transform((w, y1 - y0), Image.MESH, mesh, resample=self.resample,
+        band = Image.fromarray(frame[s0:s1]).transform((w, y1 - y0), Image.MESH, mesh, resample=Image.BILINEAR,
                                                        fillcolor=(255, 255, 255))
         band = ImageChops.screen(band, self.screens[k].crop((0, y0, w, y1)))
         out[:y0] = 255
         out[y1:] = 255
         out[y0:y1] = np.asarray(band)
         return out
+
+
+CELL = 20                # px of a quick preview's frame: the cells its ink test looks at
+_QUICK: dict = {}
+
+
+class QuickBoil:
+    """FrameBoil for a quick preview, on a frame s times the full size: the very same wobble (the
+    same random fields, at that size) and the same specks (the full-size ones, shrunk), warped
+    without smoothing as one lookup per frame instead of one small warp per mesh cell. Building one
+    takes a moment; quick_boil() keeps them."""
+
+    def __init__(self, W: int, H: int, s: float, amp: float = PAGE_AMP, grain: int = PAGE_GRAIN,
+                 drawings: int = DRAWINGS, specks: float = FRAME_SPECKS, seed: int = 21):
+        from .titles import _specks
+        w, h = int(round(W * s)), int(round(H * s))
+        self.size, self.s = (w, h), s
+        self.grid = (-(-h // CELL), -(-w // CELL))
+        self.words = w % CELL == 0 and h % CELL == 0 and CELL * 3 % 4 == 0
+        xs = np.arange(0, W + MESH, MESH)
+        ys = np.arange(0, H + MESH, MESH)
+        # each pixel's middle in full-frame px, and where that is in FrameBoil's mesh
+        u = (np.arange(w) + 0.5) / s / MESH
+        v = (np.arange(h) + 0.5) / s / MESH
+        i = np.clip(np.floor(u).astype(int), 0, len(xs) - 2)
+        j = np.clip(np.floor(v).astype(int), 0, len(ys) - 2)
+        fu, fv = (u - i)[None, :], (v - j)[:, None]
+        self.luts, self.screens = [], []
+        for d in range(drawings):
+            rng = np.random.default_rng(seed * 13 + d)        # (FrameBoil's fields, drawn the same way)
+            dx, dy = field(rng, H + MESH, W + MESH, amp, grain), field(rng, H + MESH, W + MESH, amp, grain)
+            gx = xs[None, :] + dx[np.ix_(ys, xs)]
+            gy = ys[:, None] + dy[np.ix_(ys, xs)]
+
+            def mesh(g):                                  # the mesh's bilinear map, at every pixel
+                a, b = g[j][:, i], g[j][:, i + 1]
+                c, e = g[j + 1][:, i], g[j + 1][:, i + 1]
+                return (a * (1 - fu) + b * fu) * (1 - fv) + (c * (1 - fu) + e * fu) * fv
+
+            sx = np.clip(np.floor(mesh(gx) * s), 0, w - 1).astype(np.int32)
+            sy = np.clip(np.floor(mesh(gy) * s), 0, h - 1).astype(np.int32)
+            self.luts.append((sy * w + sx).ravel())
+            keep = 1 - specks * (1 - _specks((H, W), seed * 17 + d, spread=0.12))
+            cover = Image.fromarray(np.clip((1 - keep) * 255 + 0.5, 0, 255).astype(np.uint8)).resize((w, h), Image.BOX)
+            self.screens.append(Image.merge("RGB", (cover, cover, cover)))
+
+    def _ink(self, frame: np.ndarray) -> np.ndarray:
+        """(rows, cols) bool: the cells with anything but white in them"""
+        h, w = frame.shape[:2]
+        ny, nx = self.grid
+        if self.words:
+            u = np.ascontiguousarray(frame).reshape(h, -1).view(np.uint32)
+            return (u != 0xFFFFFFFF).reshape(ny, CELL, nx, CELL * 3 // 4).any(axis=(1, 3))
+        m = np.zeros((ny * CELL, nx * CELL), bool)
+        m[:h, :w] = (frame != 255).any(axis=2)
+        return m.reshape(ny, CELL, nx, CELL).any(axis=(1, 3))
+
+    def apply(self, frame: np.ndarray, t: float) -> np.ndarray:
+        k = index(t)
+        w, h = self.size
+        rows = np.flatnonzero(self._ink(frame).any(axis=1))
+        out = np.empty((h, w, 3), np.uint8)
+        if not len(rows):
+            out.fill(255)
+            return out
+        # the rows with ink and a cell either side (the wobble moves nothing that far): everything
+        # else is white page, which warps and specks to white page
+        y0, y1 = max(0, (int(rows[0]) - 1) * CELL), min(h, (int(rows[-1]) + 2) * CELL)
+        src = np.ascontiguousarray(frame).reshape(-1, 3).view(np.dtype((np.void, 3))).ravel()
+        band = src[self.luts[k][y0 * w:y1 * w]].view(np.uint8).reshape(y1 - y0, w, 3)
+        band = ImageChops.screen(Image.fromarray(band), self.screens[k].crop((0, y0, w, y1)))
+        out[:y0] = 255
+        out[y1:] = 255
+        out[y0:y1] = np.asarray(band)
+        return out
+
+
+def quick_boil(W: int, H: int, s: float) -> QuickBoil:
+    """the QuickBoil for frames s times W x H, made once per process"""
+    k = (W, H, s)
+    if k not in _QUICK:
+        _QUICK[k] = QuickBoil(W, H, s)
+    return _QUICK[k]

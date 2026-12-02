@@ -18,6 +18,7 @@ from .titles import WaveBox
 from .views import H, BW, BX0, BX1, BarTile, Playhead, PlaylistView, Row, ScopeTile, slide_x
 
 SHOT_BARS = 2.0          # bars per camera angle
+QUICK_BLUR = 3           # a quick preview's motion blur: up to this many moments of the shutter (the video: 9)
 DIST = 850.0             # camera distance in px: how strong the perspective is
 MX, MY = 340, 90         # px of playlist kept around the column, for the angled views
 
@@ -152,6 +153,8 @@ class CameraPlaylistView(PlaylistView):
         """the playlist plane: the strips (wider than the column) and the playhead, as on the page"""
         tw, th = self.tsize
         x0, y0 = self.tex0
+        if M.SCALE != 1.0:
+            return self._texture_scaled(ct, op)
         tex = np.full((th, tw, 3), 255, np.uint8)
         sx = self.scroll(ct)
         for e in self.layers:
@@ -170,6 +173,29 @@ class CameraPlaylistView(PlaylistView):
                     K = K[:, a:b]
                 x, blur = slide_x(ct, e.t0, BX0 - MX, K.shape[1], e.side, self.fps)
                 M.lay(tex, K, x - x0, e.y - y0, op, blur)
+            else:
+                M.lay(tex, e.K, e.x - x0, e.y0 - y0, op * 0.85)
+        return Image.fromarray(tex)
+
+    def _texture_scaled(self, ct: float, op: float) -> Image.Image:
+        """_texture() for a smaller frame (motion.SCALE): each strip's window cut from it shrunk once"""
+        k = M.SCALE
+        tw, th = self.tsize
+        x0, y0 = self.tex0
+        tex = np.full((int(round(th * k)), int(round(tw * k)), 3), 255, np.uint8)
+        sx = self.scroll(ct)
+        for e in self.layers:
+            if ct < e.t0:
+                continue
+            if isinstance(e, Row):
+                Ks = M.fitted(e.K, k)
+                a, ws = int(round((sx - MX) * k)), int(round((BW + 2 * MX) * k))
+                K = np.zeros((Ks.shape[0], ws, 3), np.float32)
+                lo, hi = max(0, a), min(Ks.shape[1], a + ws)
+                if hi > lo:
+                    K[:, lo - a:hi - a] = Ks[:, lo:hi]
+                x, blur = slide_x(ct, e.t0, BX0 - MX, BW + 2 * MX, e.side, self.fps)
+                M.lay(tex, K, x - x0, e.y - y0, op, blur, ready=True)
             else:
                 M.lay(tex, e.K, e.x - x0, e.y0 - y0, op * 0.85)
         return Image.fromarray(tex)
@@ -200,11 +226,17 @@ class CameraPlaylistView(PlaylistView):
             return q[:2] / q[2]
 
         move = float(np.abs(proj(ha) - proj(hb)).max())
-        n = 1 if move < 3 or self.ctx.plan.get("quick") else min(9, int(math.ceil(move / 3)))   # (no blur in a quick preview)
+        n = 1 if move < 3 else min(QUICK_BLUR if self.ctx.plan.get("quick") else 9, int(math.ceil(move / 3)))
+        k = M.SCALE
+        if k != 1.0:                                   # a smaller frame: the same shot at its size
+            size = (int(round(size[0] * k)), int(round(size[1] * k)))
+            Sk, Si = np.diag([k, k, 1.0]), np.diag([1 / k, 1 / k, 1.0])
         acc = None
         for i in range(n):
             ts = ct if n == 1 else ct - dt + 2 * dt * i / (n - 1)
             Hi = np.linalg.inv(self._homography(ts))
+            if k != 1.0:
+                Hi = Sk @ Hi @ Si
             Hi /= Hi[2, 2]
             im = tex.transform(size, Image.PERSPECTIVE, tuple(Hi.ravel()[:8]), resample=Image.BILINEAR,
                                fillcolor=(255, 255, 255))
@@ -219,13 +251,17 @@ class CameraPlaylistView(PlaylistView):
     def render(self, lt: float) -> np.ndarray:
         if lt < self.lead:
             if self.hook is not None:
-                return self.hook.draw(lt, self.ctx.bg.copy())
-            return self.ctx.bg
+                return self.hook.draw(lt, self.ctx.canvas().copy())
+            return self.ctx.canvas()
         ct = lt - self.lead
         op = self.alpha(ct)
-        arr = self.ctx.bg.copy()
+        arr = self.ctx.canvas().copy()
         vx0, vy0, vx1, vy1 = self.vp
         pic = self._picture(self._texture(ct, op), ct)
+        k = M.SCALE
+        if k != 1.0:
+            vx0, vy0 = int(round(vx0 * k)), int(round(vy0 * k))
+            vx1, vy1 = vx0 + pic.shape[1], vy0 + pic.shape[0]
         reg = arr[vy0:vy1, vx0:vx1]
         if (reg == 255).all():                         # (on the white page: just the picture)
             reg[...] = pic
@@ -234,7 +270,14 @@ class CameraPlaylistView(PlaylistView):
             reg[...] = (m + (m >> 8)) >> 8
         for e in self.overlay:
             e.draw(ct, arr, op)
-        if self.box is not None:                       # (in float, just the box's rows)
+        if self.box is not None and k != 1.0:
+            b = self.box
+            r0, r1 = max(0, int(round(b.y0 * k))), min(arr.shape[0], int(round((b.y0 + b.h + 61) * k)) + 1)
+            c0, c1 = max(0, int(round(b.x0 * k))), min(arr.shape[1], int(round((b.x0 + b.w) * k)) + 1)
+            f = arr[r0:r1, c0:c1].astype(np.float32)
+            b.draw(f, ct, op, origin=(c0, r0), s=k)
+            arr[r0:r1, c0:c1] = np.clip(f + 0.5, 0, 255).astype(np.uint8)
+        elif self.box is not None:                     # (in float, just the box's rows)
             b = self.box
             r0, r1 = max(0, b.y0), min(arr.shape[0], b.y0 + b.h + 61)
             c0, c1 = max(0, b.x0), min(arr.shape[1], b.x0 + b.w)

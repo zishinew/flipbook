@@ -14,6 +14,7 @@ from .views import Analysis, SceneView
 
 class Stage3DView(SceneView):
     boiled = True             # its page has its own boil (titles.PageBoil); skip the frame boil
+    scales = False            # drawn full size even for a smaller frame, then shrunk (render._frame)
     def __init__(self, ctx, spec, index):
         super().__init__(ctx, spec, index)
         p = self.proj

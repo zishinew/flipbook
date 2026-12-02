@@ -29,6 +29,7 @@ from PIL import Image
 
 from . import audio as A
 from . import boil as B
+from . import motion as M
 from .audio import SR
 
 DIR = Path(__file__).parent / "assets" / "reactions"
@@ -248,11 +249,18 @@ class Reaction:
             return
         im = self.drawings[B.index(lt)]
         sc *= self.vary if self.fit is None else self.fit
+        k = M.SCALE
+        if k != 1.0:                                   # a smaller frame: smaller, where it'd be
+            sc *= k
         w, h = max(1, round(im.width * sc)), max(1, round(im.height * sc))
         im = im.resize((w, h), Image.BILINEAR).rotate(ang, Image.BICUBIC, expand=True)
         rgba = np.asarray(im, np.float32)
         H, W = f.shape[:2]
-        cx, cy = self._centre(W, H)
+        if k != 1.0:
+            cx, cy = self._centre(W / k, H / k)
+            cx, cy = cx * k, cy * k
+        else:
+            cx, cy = self._centre(W, H)
         x0, y0 = int(round(cx - rgba.shape[1] / 2)), int(round(cy - rgba.shape[0] / 2))
         xa, ya = max(0, x0), max(0, y0)
         xb, yb = min(W, x0 + rgba.shape[1]), min(H, y0 + rgba.shape[0])

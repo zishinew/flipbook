@@ -679,7 +679,7 @@ final class Studio {
     }
 
     /// what the preview pane's play button makes: one scene alone, or the hook into the first scene,
-    /// as a quick preview: as fast as it can be made (30 fps, 540p, no motion blur; see QUICK_FPS
+    /// as a quick preview: as fast as it can be made (720p, 30 fps; see QUICK_SCALE
     /// in render.py). nil if there's nothing to play
     func previewPlan(_ target: String) -> (plan: Dict, name: String)? {
         var d = planDict()

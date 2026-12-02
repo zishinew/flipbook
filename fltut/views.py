@@ -550,6 +550,8 @@ class Hook:
                 continue
             g = M.quint_out((t - tp) / 0.18)           # pops in on the word
             sc = 0.55 + 0.45 * g
+            if M.SCALE != 1.0:                           # (a smaller frame: smaller, and where it'd be)
+                sc, cx, cy = sc * M.SCALE, cx * M.SCALE, cy * M.SCALE
             h, w = pic.shape[:2]
             im = Image.fromarray(pic.astype(np.uint8), "RGBA").resize((max(1, int(w * sc)), max(1, int(h * sc))),
                                                                      Image.BILINEAR)
@@ -635,11 +637,11 @@ class SceneView:
     def render(self, lt: float) -> np.ndarray:
         if lt < self.lead:
             if self.hook is not None:
-                return self.hook.draw(lt, self.ctx.bg.copy())
-            return self.ctx.bg
+                return self.hook.draw(lt, self.ctx.canvas().copy())
+            return self.ctx.canvas()
         ct = lt - self.lead
         op = self.alpha(ct)
-        arr = self.ctx.bg.copy()
+        arr = self.ctx.canvas().copy()
         for e in self.elements:
             e.draw(ct, arr, op)
         if self.enter == "drop":
@@ -821,6 +823,9 @@ class Notes(El):
             return
         v, r = self.v, self.r
         sx = v.scroll(ct)
+        if M.SCALE != 1.0:
+            self._draw_scaled(ct, arr, op, sx)
+            return
         K = r.K[:, sx:sx + v.nw].copy()
         tick = (v.start_bar + ct / v.bar_sec) * v.proj.ticks_per_bar
         for s, ln, key, x0, y0, w0 in r.boxes:
@@ -830,6 +835,20 @@ class Notes(El):
                     K[y0:y0 + r.row - 2, a:b] = DEEP_K
         x, blur = slide_x(ct, self.t0, v.nx, v.nw, self.side, v.fps)
         M.lay(arr, K, x, r.top, op, blur)
+
+    def _draw_scaled(self, ct, arr, op, sx):
+        """draw() on a smaller frame (motion.SCALE): the window cut from the lane shrunk once, the
+        notes that are playing coloured in on it at that size"""
+        v, r, k = self.v, self.r, M.SCALE
+        K = M.at_scale(r.K[:, sx:sx + v.nw], k)[0].copy()
+        tick = (v.start_bar + ct / v.bar_sec) * v.proj.ticks_per_bar
+        for s, ln, key, x0, y0, w0 in r.boxes:
+            if s <= tick < s + ln:
+                a, b = max(0, x0 - sx), min(v.nw, x0 - sx + w0)
+                if b > a:
+                    K[int(round(y0 * k)):int(round((y0 + r.row - 2) * k)), int(round(a * k)):int(round(b * k))] = DEEP_K
+        x, blur = slide_x(ct, self.t0, v.nx, v.nw, self.side, v.fps)
+        M.lay(arr, K, x, r.top, op, blur, ready=True)
 
 
 class Keys(El):
@@ -1015,6 +1034,9 @@ class WaveStrip(El):
             return
         v = self.v
         frac = min(1.0, ct / max(v.content_dur, 1e-3))
+        if M.SCALE != 1.0:
+            self._draw_scaled(ct, arr, op, frac)
+            return
         if self.kind == "all":
             px = int(frac * BW)
             K = v.unplayed.copy()
@@ -1032,6 +1054,32 @@ class WaveStrip(El):
             K[:, BW // 2:BW // 2 + 3] = v.cursor[:self.h]
         x, blur = slide_x(ct, self.t0, BX0, BW, self.side, v.fps)
         M.lay(arr, K, x, self.y, op, blur)
+
+    def _draw_scaled(self, ct, arr, op, frac):
+        """draw() on a smaller frame (motion.SCALE), put together from the strips shrunk once"""
+        v, k = self.v, M.SCALE
+        cur = M.fitted(v.cursor, k)
+        if self.kind == "all":
+            px = int(frac * BW)
+            K = M.fitted(v.unplayed, k).copy()
+            pxs = int(round(px * k))
+            K[:, :pxs] = M.fitted(v.played, k)[:, :pxs]
+            w = min(3, BW - px)
+            wc = min(max(1, int(round(w * k))), K.shape[1] - pxs, cur.shape[1])
+            if w > 0 and wc > 0:
+                K[:, pxs:pxs + wc] = cur[:K.shape[0], :wc]
+        else:
+            Z = M.fitted(v.zoom, k)
+            bw = max(1, int(round(BW * k)))
+            sx = int(round((int(frac * v.zoom.shape[1]) - BW // 2) * k))
+            K = np.zeros((Z.shape[0], bw, 3), F32)
+            a, b = max(0, sx), min(Z.shape[1], sx + bw)
+            if b > a:
+                K[:, a - sx:b - sx] = Z[:, a:b]
+            c = int(round((BW // 2) * k))
+            K[:, c:c + cur.shape[1]] = cur[:K.shape[0], :bw - c]
+        x, blur = slide_x(ct, self.t0, BX0, BW, self.side, v.fps)
+        M.lay(arr, K, x, self.y, op, blur, ready=True)
 
 
 class WaveformView(SceneView):

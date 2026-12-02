@@ -39,6 +39,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageSequence
 
 from . import boil as B
+from . import motion as M
 from . import style as S
 
 W, H = 1080, 1920
@@ -173,7 +174,7 @@ def _video(path: str, grade: bool) -> Media:
                "-vf", f"fps={fps:.4f},scale={w}:{h}:flags=area", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         n, size = 0, w * h * 4
-        tmp = raw + ".part"
+        tmp = f"{raw}.{os.getpid()}.part"            # (two renders may fill the cache at once)
         with open(tmp, "wb") as out:
             while True:
                 buf = proc.stdout.read(size)
@@ -191,8 +192,9 @@ def _video(path: str, grade: bool) -> Media:
             os.remove(tmp)
             raise ValueError(f"couldn't read the video in {os.path.basename(path)}")
         os.replace(tmp, raw)
-        with open(meta, "w") as f:
+        with open(tmp + ".json", "w") as f:
             json.dump({"n": n, "w": w, "h": h, "fps": fps}, f)
+        os.replace(tmp + ".json", meta)
         _trim(keep=raw)
     with open(meta) as f:
         m = json.load(f)
@@ -865,6 +867,8 @@ class Overlay:
         op = self.op * al * fade
         if sc <= 0.02 or op <= 0.003:
             return
+        if M.SCALE != 1.0:                                 # (its slide in is in full-frame px)
+            dx, dy = dx * M.SCALE, dy * M.SCALE
         Hf, Wf = f.shape[:2]
         dw = max(2, round(self.w * Wf * sc))
         dh = max(2, round(dw * self.aspect))

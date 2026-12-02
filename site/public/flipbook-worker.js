@@ -5,13 +5,12 @@
 
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
 
-const W = 1080;
-const H = 1920;
 let py = null;
 let api = null;     // the Python side, below
 let encoder = null;
 let encodeError = null;
-let scaler = null;  // a quick clip's frames are drawn smaller on this before they're encoded
+let scaler = null;  // frames drawn at another size than the encoder's are resized on this
+let encodeSize = null;
 let currentPart = -1;
 
 const PY = `
@@ -247,7 +246,8 @@ const handlers = {
   async encoder({ config }) {
     if (encoder && encoder.state !== "closed") encoder.close();
     encodeError = null;
-    scaler = config.width !== W ? new OffscreenCanvas(config.width, config.height) : null;
+    scaler = null;
+    encodeSize = { width: config.width, height: config.height };
     encoder = new VideoEncoder({
       output: (chunk, meta) => {
         const data = new Uint8Array(chunk.byteLength);
@@ -289,8 +289,10 @@ const handlers = {
       const buf = arr.getBuffer("u8");
       try {
         const timing = { timestamp: Math.round(f * step), duration: Math.round(step) };
-        let vf = new VideoFrame(buf.data, { format: "RGBX", codedWidth: W, codedHeight: H, ...timing });
-        if (scaler) {
+        const [fh, fw] = buf.shape;                 // (a quick clip is drawn at 720p, the video at 1080p)
+        let vf = new VideoFrame(buf.data, { format: "RGBX", codedWidth: fw, codedHeight: fh, ...timing });
+        if (fw !== encodeSize.width || fh !== encodeSize.height) {
+          scaler ??= new OffscreenCanvas(encodeSize.width, encodeSize.height);
           scaler.getContext("2d", { alpha: false }).drawImage(vf, 0, 0, scaler.width, scaler.height);
           vf.close();
           vf = new VideoFrame(scaler, timing);

@@ -149,7 +149,7 @@ const CODECS = ["avc1.64002a", "avc1.4d002a", "avc1.42002a"]; // High, Main, Bas
 /** the video's size, frame rate and bitrate: the finished video, or a quick clip for the preview */
 type Shape = { width: number; height: number; fps: number; bitrate: number };
 const FULL: Shape = { width: W, height: H, fps: FPS, bitrate: 16_000_000 };
-const QUICK: Shape = { width: 540, height: 960, fps: 30, bitrate: 2_500_000 };
+const QUICK: Shape = { width: 720, height: 1280, fps: 30, bitrate: 4_000_000 };   // drawn at 720p (fltut render.QUICK_SCALE)
 
 /** An H.264 setup this browser can encode `shape` with. Software first: every worker then makes the
  *  same stream headers, so their parts join into one file. */
@@ -797,7 +797,7 @@ export class Session {
   private clipping: { cancelled: boolean } | null = null;
 
   /** a quick clip for the preview to play: one scene, or the hook into the drop (`plan` has just
-   *  that), 540p at 30 fps, made from the audio the preview has decoded already. `seconds`, if
+   *  that), 720p at 30 fps, made from the audio the preview has decoded already. `seconds`, if
    *  given, cuts it short. */
   clip(plan: Plan, seconds: number | null, onProgress: (p: Progress) => void): Promise<Blob> {
     const me = { cancelled: false };

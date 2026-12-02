@@ -392,6 +392,9 @@ def project_info(project: str) -> dict:
     from . import overlays as O
     info["busy"] = [len(a) for a in planmod._active_matrix(flp.load(project))]
     info["overlay_presets"] = O.presets()
+    proj = flp.load(project)
+    master = A.match_stems(proj, A.find_stem_files(proj))[1]
+    info["master"] = os.path.abspath(master) if master else None      # the page plays the song from it
     return info
 
 
@@ -459,6 +462,9 @@ def _needs(plan: dict, every: bool = False):
         if s.get("drop_fx_bar") is not None:
             at = proj.bars_to_sec(float(s["drop_fx_bar"]))
             spans.append(((at - pre) * A.SR, (at + ring + 2.0) * A.SR))
+    if plan.get("listen"):                       # the bars the section picker plays (`section`)
+        a, b = plan["listen"]
+        spans.append((proj.bars_to_sec(float(a)) * A.SR, (proj.bars_to_sec(float(b)) + 1.0) * A.SR))
     return song, sorted(whole - set(song)), spans, full
 
 
@@ -565,6 +571,23 @@ def soundtrack(plan: dict, out: str) -> dict:
     A.write_wav(out, track)
     return {"starts": [round(float(x), 4) for x in np.cumsum([0] + [s.duration for s in scenes])[:-1]],
             "seconds": round(len(track) / A.SR, 4)}
+
+
+def section(plan: dict, a: float, b: float, out: str) -> float:
+    """bars a..b of the whole song (a .wav), for the section picker when there's no master export to
+    play them from: the mix fltut makes (your stems, samples and placeholder synths summed), as the
+    Mac app's `fltut song`. `prepare` with plan["listen"] = [a, b] decodes them first."""
+    proj, src = _stills()._project(plan)
+    s0, s1 = int(proj.bars_to_sec(a) * A.SR), int(proj.bars_to_sec(b) * A.SR)
+    x = _song_cut(src.mix, s0, s1).copy()
+    peak = float(np.abs(x).max()) if len(x) else 0.0
+    if 0 < peak < 0.89:                          # summed stems miss the master's gain: up to a usual peak
+        x *= min(4.0, 0.89 / peak)
+    f = min(len(x), int(0.01 * A.SR))
+    if f:
+        x[len(x) - f:] *= np.linspace(1, 0, f, dtype=np.float32)[:, None]
+    A.write_wav(out, x)
+    return round(len(x) / A.SR, 4)
 
 
 def _song_cut(a: np.ndarray, s0: int, s1: int) -> np.ndarray:

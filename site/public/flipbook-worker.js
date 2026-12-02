@@ -74,6 +74,9 @@ def soundtrack(plan_json):
 def sound(plan_json, ch, bar):
     web.sound(json.loads(plan_json), int(ch), float(bar), "/tmp/sound.wav")
 
+def section(plan_json, a, b):
+    web.section(json.loads(plan_json), float(a), float(b), "/tmp/section.wav")
+
 def voice(plan_json):
     web.voice(json.loads(plan_json), "/tmp/voice.wav")
 
@@ -193,6 +196,12 @@ const handlers = {
     const meta = JSON.parse(api.get("soundtrack")(JSON.stringify(plan)));
     const data = take("/tmp/listen.wav");
     return { result: { ...meta, data: data.buffer }, transfer: [data.buffer] };
+  },
+
+  section({ plan, a, b }) {
+    api.get("section")(JSON.stringify(plan), a, b);
+    const data = take("/tmp/section.wav");
+    return { result: { data: data.buffer }, transfer: [data.buffer] };
   },
 
   sound({ plan, channel, bar }) {

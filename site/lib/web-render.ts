@@ -54,6 +54,7 @@ export type Info = {
   suggested_section: [number, number];
   overlay_presets?: { name: string; label: string; w: number; x: number; y: number; blend: string; enter: string; feather: number }[];
   busy: number[]; // tracks playing, per bar
+  master?: string | null; // your master export, if it's here: the section picker plays it
 };
 
 export type Stage = "loading" | "reading" | "decoding" | "building" | "drawing" | "joining" | "done";
@@ -275,6 +276,45 @@ async function decode(bytes: ArrayBuffer, windows: [number, number][] | null): P
   return out;
 }
 
+/** seconds t0..t1 of a WAV as a WAV of its own, reading only its header and those bytes (a master
+ *  export is a few hundred MB decoded); null if it isn't a WAV this can cut */
+async function wavSlice(file: Blob, t0: number, t1: number): Promise<Blob | null> {
+  const bytes = async (a: number, n: number) => new DataView(await file.slice(a, a + n).arrayBuffer());
+  const tag = (v: DataView, o: number) => String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3));
+  const head = await bytes(0, 12);
+  if (head.byteLength < 12 || tag(head, 0) !== "RIFF" || tag(head, 8) !== "WAVE") return null;
+  let at = 12;
+  let fmt: DataView | null = null;
+  let data: [number, number] | null = null;
+  while (at + 8 <= file.size && !(fmt && data)) {
+    const h = await bytes(at, 8);
+    const size = h.getUint32(4, true);
+    if (tag(h, 0) === "fmt ") fmt = await bytes(at + 8, size);
+    else if (tag(h, 0) === "data") data = [at + 8, Math.min(size, file.size - at - 8)];
+    at += 8 + size + (size & 1);
+  }
+  if (!fmt || !data || fmt.byteLength < 16) return null;
+  const rate = fmt.getUint32(4, true);
+  const align = fmt.getUint16(12, true);
+  if (!rate || !align) return null;
+  const frames = Math.floor(data[1] / align);
+  const s0 = Math.max(0, Math.min(frames, Math.round(t0 * rate)));
+  const s1 = Math.max(s0, Math.min(frames, Math.round(t1 * rate)));
+  const n = (s1 - s0) * align;
+  const fmtLen = fmt.byteLength + (fmt.byteLength & 1);
+  const out = new DataView(new ArrayBuffer(20 + fmtLen + 8));
+  const put = (o: number, t: string) => [...t].forEach((c, i) => out.setUint8(o + i, c.charCodeAt(0)));
+  put(0, "RIFF");
+  out.setUint32(4, 4 + 8 + fmtLen + 8 + n, true);
+  put(8, "WAVE");
+  put(12, "fmt ");
+  out.setUint32(16, fmt.byteLength, true);
+  new Uint8Array(out.buffer, 20, fmt.byteLength).set(new Uint8Array(fmt.buffer, fmt.byteOffset, fmt.byteLength));
+  put(20 + fmtLen, "data");
+  out.setUint32(24 + fmtLen, n, true);
+  return new Blob([out.buffer, file.slice(data[0] + s0 * align, data[0] + s1 * align)], { type: "audio/wav" });
+}
+
 // ------------------------------------------------------------------------------------------ kept files
 // a video overlay's frames, as overlays.py keeps them (VIDEO_SECONDS, VIDEO_FPS, VIDEO_SIDE), a bit smaller
 const VIDEO_SECONDS = 12;
@@ -353,7 +393,30 @@ export class Session {
     onProgress({ stage: "reading" });
     const out = await py.call<{ info: Info; plan: Plan }>("open", { project: this.project.flp, fps: FPS });
     this.check();
+    this.info = out.info;
     return out;
+  }
+
+  private info: Info | null = null;
+
+  /** bars a..b of the song, to hear in the section picker: straight from your master export when
+   *  it's a WAV (only those bytes are read), else the worker mixes them (decoding just those bars) */
+  section(plan: Plan, a: number, b: number, onLoading?: (p: Progress | null) => void): Promise<string> {
+    const spb = this.info?.sec_per_bar ?? 2;
+    const master = this.info?.master;
+    const file = master ? this.project.files.find((f) => f.path === master)?.file : undefined;
+    return (async () => {
+      if (file && /\.wav$/i.test(master!)) {
+        const cut = await wavSlice(file, a * spb, b * spb).catch(() => null);
+        if (cut) return URL.createObjectURL(cut);
+      }
+      return this.lock(async () => {
+        const listen = { ...plan, listen: [a, b] } as Plan;
+        await this.prepare(listen, onLoading);
+        const r = await this.workers[0].call<{ data: ArrayBuffer }>("section", { plan: listen, a, b });
+        return URL.createObjectURL(new Blob([r.data], { type: "audio/wav" }));
+      });
+    })();
   }
 
   /** the plan again, its scenes from `section` ([first bar, end bar)) */

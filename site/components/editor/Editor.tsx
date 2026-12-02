@@ -182,7 +182,7 @@ export function Editor({
         />
       )}
 
-      <div className="grid flex-1 lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[260px_minmax(0,1fr)_300px]">
+      <div className={`grid flex-1 lg:grid-cols-[260px_minmax(0,1fr)] ${pane === "song" ? "" : "xl:grid-cols-[260px_minmax(0,1fr)_300px]"}`}>
         <nav className="flex flex-col gap-1 border-b border-hair p-3 lg:col-start-1 lg:row-start-1 lg:border-r lg:border-b-0">
           <NavItem active={pane === "song"} onClick={() => onPane("song")} label="Part of the song" note={sectionNote(draft)} />
           <NavItem active={pane === "intro"} onClick={() => onPane("intro")} label="Intro" note={str(draft.intro, "intro_text") || "no hook"} />
@@ -362,7 +362,10 @@ export function Editor({
           ) : null}
         </main>
 
-        <aside className="border-t border-hair p-5 lg:col-start-1 lg:row-start-2 lg:border-t-0 lg:border-r lg:p-4 xl:col-start-3 xl:row-start-1 xl:border-r-0 xl:border-l">
+        {/* the song's part has the width to itself: its playlist is the picture there */}
+        <aside
+          className={`border-t border-hair p-5 lg:col-start-1 lg:row-start-2 lg:border-t-0 lg:border-r lg:p-4 xl:col-start-3 xl:row-start-1 xl:border-r-0 xl:border-l ${pane === "song" ? "hidden" : ""}`}
+        >
           <div className="mx-auto max-w-[300px] lg:sticky lg:top-24">
             <PreviewPane
               draft={draft}

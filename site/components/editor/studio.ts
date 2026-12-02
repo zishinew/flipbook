@@ -20,6 +20,8 @@ export type Studio = {
   /** your own mascot (every project, this browser): its name and a picture, or null for Ziova */
   mascot: () => Promise<{ name: string; url: string } | null>;
   setMascot: (file: File | null) => Promise<void>;
+  /** bars a..b of the whole song, to hear in the section picker */
+  section: (a: number, b: number) => Promise<string>;
 };
 
 export const StudioContext = createContext<Studio | null>(null);
@@ -57,6 +59,11 @@ export function stop() {
   if (!current.keep) URL.revokeObjectURL(current.url);
   current = null;
   changed();
+}
+
+/** how far into what's playing it is, in seconds, if `key` is what's playing */
+export function playingTime(key: string): number | null {
+  return current?.key === key ? current.a.currentTime : null;
 }
 
 /** the key of what's playing, kept current */

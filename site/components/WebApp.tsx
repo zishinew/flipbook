@@ -222,6 +222,7 @@ export function WebApp() {
         return m ? { name: m.name, url: URL.createObjectURL(new Blob([m.data])) } : null;
       },
       setMascot: (file) => session.current!.setMascot(file),
+      section: (a, b) => session.current!.section(plan(), a, b, setLoading),
     };
   }, []);
 

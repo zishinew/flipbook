@@ -3,7 +3,8 @@
 where you put them.
 
 On a scene: "overlays": [{...}]        on the hook (the first scene's intro): "intro_overlays": [{...}]
-  src      a preset's name (PRESETS) or a file: .gif .webp .png .apng .jpg, .mp4 .mov .m4v .webm
+  src      a preset's name (PRESETS, the visualizers among them: visualizers.py) or a file: .gif .webp
+           .png .apng .jpg, .mp4 .mov .m4v .webm
   x, y     its middle, as fractions of the frame (0.5, 0.5: the centre)
   w        its width, as a fraction of the frame's width (default: the preset's own)
   at       beats from the scene's music (from the hook's start, for the intro); default 0
@@ -19,6 +20,7 @@ On a scene: "overlays": [{...}]        on the hook (the first scene's intro): "i
   wobble   your file boils with the page (drawn under the page's hand-drawn wobble); the presets are
            drawn boiling already
   seed     another shuffle of a preset's petals, sparkles...
+  bars     a visualizer's bars (or columns)
   off      left out
 
 Files are decoded once: GIFs and pictures into memory, videos (their first VIDEO_SECONDS, looped, at
@@ -41,6 +43,7 @@ from PIL import Image, ImageDraw, ImageSequence
 from . import boil as B
 from . import motion as M
 from . import style as S
+from .visualizers import KINDS as VISUALIZERS
 
 W, H = 1080, 1920
 PINK = S.ACCENT                      # the plan's accent (see style.set_look)
@@ -761,6 +764,7 @@ PRESETS: dict[str, type[Preset]] = {
     "blossoms": _clip("48755-720.mp4", "Pink blossoms (clip)"),
     "white_blossoms": _clip("45342-720.mp4", "White blossoms (clip)"),
     "sakura_clip": _clip("48889-720.mp4", "Sakura branch (clip)"),
+    **VISUALIZERS,
 }
 
 
@@ -771,7 +775,7 @@ def presets() -> list[dict]:
         if issubclass(c, Clip) and not os.path.exists(_clip_path(c.file)):
             continue
         out.append({"name": k, "label": c.label, "w": c.w, "x": c.x, "y": c.y, "blend": c.blend, "enter": c.enter,
-                    "feather": c.feather})
+                    "feather": c.feather, "viz": bool(getattr(c, "listens", False))})
     return out
 
 
@@ -812,7 +816,9 @@ class Overlay:
         self.speed = float(spec.get("speed", 1) or 1)
         self.feather = min(0.5, max(0.0, float(spec.get("feather", base.feather) or 0)))
         self._fmask = None
-        self.under = bool(spec.get("wobble")) and self.preset is None    # boils with the page
+        self.listens = bool(getattr(cls, "listens", False))              # a visualizer: drawn from the music
+        self.bars = spec.get("bars")
+        self.under = (bool(spec.get("wobble")) and self.preset is None) or self.listens   # boils with the page
         rng = np.random.default_rng(seed)
         self.tilt = float(rng.choice([-1, 1]) * rng.uniform(3.0, 6.0))
 
@@ -872,7 +878,7 @@ class Overlay:
         Hf, Wf = f.shape[:2]
         dw = max(2, round(self.w * Wf * sc))
         dh = max(2, round(dw * self.aspect))
-        u = (lt - self.t0) * self.speed
+        u = lt if self.listens else (lt - self.t0) * self.speed      # (a visualizer: where the music is)
         if self.preset is not None:
             im = Image.fromarray(self.preset.frame(u, dw, dh, self.beat), "RGBA")
         else:
@@ -940,6 +946,8 @@ def attach(v, spec: dict, beat: float, log=print) -> None:
                 continue
             try:
                 ov = Overlay(o, i, t0, t1, beat, hook)
+                if ov.listens:
+                    ov.preset.listen(v, ov.bars)
             except Exception as e:                    # a missing or unreadable file mustn't stop the render
                 log(f"overlay {os.path.basename(str(o.get('src')))!r} left out: {e}")
                 continue

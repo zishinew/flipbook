@@ -23,6 +23,7 @@ export function SceneEditor({
   onListen,
   onDuplicate,
   onDelete,
+  visualizers,
   extras,
 }: {
   d: Dict;
@@ -37,6 +38,8 @@ export function SceneEditor({
   onListen: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
+  /** its visualizers (the ones laid over it, after the waveform box under the playlist) */
+  visualizers: React.ReactNode;
   /** its reactions and overlays */
   extras: React.ReactNode;
 }) {
@@ -103,15 +106,20 @@ export function SceneEditor({
           {tab === "transition" && <TransitionSection d={d} info={info} first={first} top={top} onChange={onChange} />}
           {tab === "extras" && (
             <div className="flex flex-col gap-10">
-              {kind === "playlist" && (
-                <Section title="Decorations">
-                  <Field label="Waveform box" help="A box under the playlist with the sound's waveform, moving with it.">
+              <Section title="Visualizers">
+                {kind === "playlist" && (
+                  <Field label="Waveform box" help="Under the playlist, dropping in with it.">
                     <div className="flex h-10 items-center">
                       <Check checked={flag(d, "visualizer")} onChange={(v) => onChange(set(d, "visualizer", v || undefined))}>
                         On
                       </Check>
                     </div>
                   </Field>
+                )}
+                {visualizers}
+              </Section>
+              {kind === "playlist" && (
+                <Section title="Decorations">
                   <Field label="Sakura flower" help="A flower spinning next to the title.">
                     <div className="flex h-10 items-center">
                       <Check checked={flag(d, "flower")} onChange={(v) => onChange(set(d, "flower", v || undefined))}>

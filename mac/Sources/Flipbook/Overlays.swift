@@ -19,6 +19,11 @@ struct OverlayPreset: Identifiable {
     var clip = false
     /// made of many little things placed at random: "Shuffle" places them again
     var particles = false
+    /// a visualizer (fltut/visualizers.py): drawn from the music
+    var viz = false
+    /// a visualizer's bars by default, and how many it can have (0: none to set)
+    var count = 0
+    var counts: ClosedRange<Double> = 2...128
     var id: String { name }
 
     static let all: [OverlayPreset] = [
@@ -39,6 +44,18 @@ struct OverlayPreset: Identifiable {
               blend: "multiply", enter: "fade", feather: 0.3, clip: true),
         .init(name: "sakura_clip", label: "Sakura branch", symbol: "film", w: 1.2, x: 0.5, y: 0.13, aspect: 406.0 / 720,
               blend: "multiply", enter: "fade", feather: 0.3, clip: true),
+        .init(name: "viz_wave", label: "Waveform box", symbol: "waveform", w: 560.0 / 1080, x: 0.5, y: 0.17, aspect: 170.0 / 560,
+              enter: "fade", viz: true),
+        .init(name: "viz_bars", label: "Bars", symbol: "chart.bar.fill", w: 0.62, x: 0.5, y: 0.17, aspect: 0.4,
+              enter: "fade", viz: true, count: 24, counts: 4...96),
+        .init(name: "viz_mirror", label: "Mirrored bars", symbol: "align.vertical.center.fill", w: 0.72, x: 0.5, y: 0.17, aspect: 0.32,
+              enter: "fade", viz: true, count: 32, counts: 6...128),
+        .init(name: "viz_line", label: "Waveform line", symbol: "waveform.path", w: 0.72, x: 0.5, y: 0.17, aspect: 0.26,
+              enter: "fade", viz: true),
+        .init(name: "viz_ring", label: "Ring", symbol: "sun.max", w: 0.34, x: 0.5, y: 0.16, aspect: 1,
+              viz: true, count: 48, counts: 12...128),
+        .init(name: "viz_blocks", label: "Blocks", symbol: "square.grid.3x3.fill", w: 0.46, x: 0.5, y: 0.17, aspect: 0.6,
+              enter: "fade", viz: true, count: 12, counts: 3...32),
     ]
 
     static func named(_ src: String) -> OverlayPreset? { all.first { $0.name == src } }
@@ -85,7 +102,7 @@ func round3(_ v: Double) -> Double { (v * 1000).rounded() / 1000 }
 // MARK: the tab
 
 /// GIFs, videos and the presets over a scene (or the hook): pick one to set where it goes and when;
-/// drag it about on the preview
+/// drag it about on the preview. The visualizers are in the same list, shown in their own section
 struct OverlaysSection: View {
     @Environment(Studio.self) private var studio
     let d: Binding<Dict>
@@ -94,26 +111,29 @@ struct OverlaysSection: View {
     /// what the preview calls it: "intro" or the scene's id
     let target: String
     var hook = false
+    /// the visualizers (true) or everything else
+    var viz = false
     private let stills = Stills.shared
 
     var body: some View {
         let list = OverlayList(d: d, key: key)
-        let items = list.items
+        let items = Array(list.items.enumerated()).filter { $0.element.overlayBase.viz == viz }
         EditorSection(title: "") {
             if items.isEmpty {
-                Text(hook ? "GIFs, videos and drawn loops over the hook. Add one, then drag it about on the preview."
+                Text(viz ? "Bars, rings and waves that move with the music. Add as many as you like, then drag them about on the preview."
+                     : hook ? "GIFs, videos and drawn loops over the hook. Add one, then drag it about on the preview."
                      : "GIFs, videos and drawn loops over this scene, like the sakura. Add one, then drag it about on the preview.")
                     .font(Theme.font(12)).foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(items.enumerated()), id: \.offset) { i, o in
+                ForEach(items, id: \.offset) { i, o in
                     OverlayRow(list: list, i: i, o: o, target: target, hook: hook)
                     Rectangle().fill(Theme.hair).frame(height: 1)
                 }
             }
             .animation(Motion.snappy, value: stills.picked[target])
-            AddOverlayMenu(empty: items.isEmpty) { add(list, $0) }
+            AddOverlayMenu(empty: items.isEmpty, viz: viz) { add(list, $0) }
                 .padding(.top, items.isEmpty ? 0 : 4)
         }
     }
@@ -125,35 +145,64 @@ struct OverlaysSection: View {
         if OverlayPreset.named(src) == nil, let n = all.last?.num("x"), all.last?.overlayBase.name == "" {
             o["x"] = .number(round4(min(0.8, n + 0.08)))           // (a second file doesn't land exactly on the first)
         }
+        if base.viz {
+            let s = d.wrappedValue
+            o["y"] = .number(vizSpot(all, base, under: !hook && (s.str("kind") ?? "playlist") == "playlist" && s.flag("visualizer") == true))
+        }
         all.append(o)
         list.store(all)
         withAnimation(Motion.snappy) { stills.picked[target] = all.count - 1 }
     }
 }
 
-/// "Add an overlay": the presets, the clips, and a file of your own
+/// where a new visualizer goes: its own spot over the title, else under the playlist, unless another
+/// visualizer (or the waveform box under the playlist: under) is there; else just under the last one
+func vizSpot(_ items: [Dict], _ base: OverlayPreset, under: Bool) -> Double {
+    func tall(_ w: Double, _ p: OverlayPreset) -> Double { w * p.aspect * 1080 / 1920 }
+    let h = tall(base.w, base)
+    var boxes: [(x: Double, y: Double, w: Double, h: Double)] = items.compactMap { o in
+        let p = o.overlayBase
+        guard p.viz, o.flag("off") != true else { return nil }
+        let w = o.num("w") ?? p.w
+        return (o.num("x") ?? p.x, o.num("y") ?? p.y, w, tall(w, p))
+    }
+    let lastY = boxes.last?.y ?? base.y
+    if under { boxes.append((0.5, 0.85, 560.0 / 1080, 170.0 / 1920)) }
+    let free = { (y: Double) in boxes.allSatisfy { abs($0.y - y) >= ($0.h + h) / 2 || abs($0.x - base.x) >= ($0.w + base.w) / 2 } }
+    for y in [base.y, 0.86] where free(y) { return y }
+    return round4(min(0.95, lastY + 0.04))
+}
+
+/// "Add an overlay": the presets, the clips, and a file of your own. viz: "Add a visualizer": the kinds
 struct AddOverlayMenu: View {
     var empty: Bool
+    var viz = false
     let add: (String) -> Void
 
     var body: some View {
         Menu {
-            Section("Drawn in the pink") {
-                ForEach(OverlayPreset.all.filter { !$0.clip }) { p in
+            if viz {
+                ForEach(OverlayPreset.all.filter(\.viz)) { p in
                     Button { add(p.name) } label: { Label(p.label, systemImage: p.symbol) }
                 }
-            }
-            Section("Clips") {
-                ForEach(OverlayPreset.all.filter(\.clip)) { p in
-                    Button { add(p.name) } label: { Label(p.label, systemImage: p.symbol) }
+            } else {
+                Section("Drawn in the pink") {
+                    ForEach(OverlayPreset.all.filter { !$0.clip && !$0.viz }) { p in
+                        Button { add(p.name) } label: { Label(p.label, systemImage: p.symbol) }
+                    }
                 }
-            }
-            Divider()
-            Button { if let p = chooseOverlayFile() { add(p) } } label: {
-                Label("Your own GIF, video or picture…", systemImage: "folder")
+                Section("Clips") {
+                    ForEach(OverlayPreset.all.filter(\.clip)) { p in
+                        Button { add(p.name) } label: { Label(p.label, systemImage: p.symbol) }
+                    }
+                }
+                Divider()
+                Button { if let p = chooseOverlayFile() { add(p) } } label: {
+                    Label("Your own GIF, video or picture…", systemImage: "folder")
+                }
             }
         } label: {
-            Label(empty ? "Add an overlay" : "Add another", systemImage: "plus")
+            Label(empty ? (viz ? "Add a visualizer" : "Add an overlay") : "Add another", systemImage: "plus")
         }
         .menuStyle(.borderlessButton).fixedSize().font(Theme.font(13))
     }
@@ -207,7 +256,7 @@ private struct OverlayRow: View {
                 .help(off ? "Show it again" : "Leave it out of the video (it stays here)")
                 Button { remove() } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)) }
                     .buttonStyle(.quiet).opacity(hover || picked ? 1 : 0)
-                    .help("Remove this overlay")
+                    .help(o.overlayBase.viz ? "Remove this visualizer" : "Remove this overlay")
             }
             .padding(.vertical, 9).padding(.horizontal, 10)
             .background { Rectangle().fill(picked ? Theme.field : hover ? Theme.rail : Color.white.opacity(0.001)) }
@@ -275,6 +324,19 @@ private struct OverlayControls: View {
         let file = OverlayPreset.named(src) == nil
         let beat = studio.info?.beatSeconds ?? 0.5
         VStack(alignment: .leading, spacing: 14) {
+            if base.viz {
+                Field(label: "Kind") {
+                    FlatPicker(selection: Binding(get: { src }, set: { v in
+                        list.update(i) { $0["src"] = .string(v); $0.removeValue(forKey: "bars") }
+                    }), options: OverlayPreset.all.filter(\.viz).map { ($0.name, $0.label) }, width: 200)
+                }
+                if base.count > 0 {
+                    Field(label: base.name == "viz_blocks" ? "Columns" : "Bars", help: "How many") {
+                        ValueSlider(value: count(base), range: base.counts, step: 1, defaultValue: Double(base.count),
+                                    format: { "\(Int($0))" })
+                    }
+                }
+            }
             Field(label: "Left – right", help: "Slide it across the frame. Or drag it on the preview.") {
                 ValueSlider(value: num("x", base.x, scale: 100), range: -25...125, step: 0.5, defaultValue: base.x * 100,
                             format: { where_($0, "left", "right") })
@@ -324,8 +386,10 @@ private struct OverlayControls: View {
             Field(label: "Comes in", help: "How it comes in and goes: pops in with a bounce, fades, slides in from the nearest side, or just cuts") {
                 Segments(selection: text("enter", base.enter), options: [("pop", "Pop"), ("fade", "Fade"), ("slide", "Slide"), ("cut", "Cut")])
             }
-            Field(label: "Blend", help: "Multiply: white goes see-through (drawings on white paper). Screen: black goes see-through (sparkles and light on black).") {
-                Segments(selection: text("blend", base.blend), options: [("normal", "Normal"), ("multiply", "Multiply"), ("screen", "Screen")])
+            if !base.viz {
+                Field(label: "Blend", help: "Multiply: white goes see-through (drawings on white paper). Screen: black goes see-through (sparkles and light on black).") {
+                    Segments(selection: text("blend", base.blend), options: [("normal", "Normal"), ("multiply", "Multiply"), ("screen", "Screen")])
+                }
             }
             Field(label: "Opacity") {
                 ValueSlider(value: num("opacity", 1, scale: 100), range: 0...100, step: 1, defaultValue: 100, unit: "%")
@@ -339,11 +403,13 @@ private struct OverlayControls: View {
                     .toggleStyle(.square).font(Theme.font(12)).foregroundStyle(Theme.muted)
                 }
             }
-            Field(label: "Speed", help: "How fast it plays") {
-                ValueSlider(value: num("speed", 1), range: 0.25...3, step: 0.05, defaultValue: 1, format: { String(format: "%.2g×", $0) })
-            }
-            Field(label: "Soft edges", help: "Its edges fade into the page over this much of its shorter side") {
-                ValueSlider(value: num("feather", base.feather, scale: 100), range: 0...50, step: 1, defaultValue: base.feather * 100, unit: "%")
+            if !base.viz {
+                Field(label: "Speed", help: "How fast it plays") {
+                    ValueSlider(value: num("speed", 1), range: 0.25...3, step: 0.05, defaultValue: 1, format: { String(format: "%.2g×", $0) })
+                }
+                Field(label: "Soft edges", help: "Its edges fade into the page over this much of its shorter side") {
+                    ValueSlider(value: num("feather", base.feather, scale: 100), range: 0...50, step: 1, defaultValue: base.feather * 100, unit: "%")
+                }
             }
             if file {
                 Field(label: "Wobble", help: "Drawn under the page's hand-drawn wobble, so it boils like everything else") {
@@ -392,6 +458,14 @@ private struct OverlayControls: View {
         Binding(get: { (o.num(k) ?? def) * scale }, set: { v in
             let x = v / scale
             list.update(i) { if abs(x - def) < 1e-9 && !["x", "y", "w"].contains(k) { $0.removeValue(forKey: k) } else { $0[k] = .number(round4(x)) } }
+        })
+    }
+
+    /// a visualizer's bars; its kind's own number leaves the key out
+    private func count(_ base: OverlayPreset) -> Binding<Double> {
+        Binding(get: { o.num("bars") ?? Double(base.count) }, set: { v in
+            let n = v.rounded()
+            list.update(i) { if Int(n) == base.count { $0.removeValue(forKey: "bars") } else { $0["bars"] = .number(n) } }
         })
     }
 

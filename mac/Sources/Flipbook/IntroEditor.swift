@@ -43,6 +43,7 @@ struct IntroEditor: View {
                         case .drop:
                             if let info = studio.info { DropSection(d: d, info: info) } else { ProjectMissing() }
                         case .extras:
+                            EditorSection(title: "Visualizers") { OverlaysSection(d: d, key: "intro_overlays", target: "intro", hook: true, viz: true) }
                             EditorSection(title: "Overlays") { OverlaysSection(d: d, key: "intro_overlays", target: "intro", hook: true) }
                         }
                     }

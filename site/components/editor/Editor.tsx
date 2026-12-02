@@ -350,17 +350,31 @@ export function Editor({
               onChange={(intro) => onDraft({ ...draft, intro })}
               extrasCount={overlayItems(draft.intro, "intro_overlays").length}
               extras={
-                <Section title="Overlays">
-                  <OverlaysSection
-                    d={draft.intro}
-                    dKey="intro_overlays"
-                    hook
-                    info={info}
-                    picked={picked.intro ?? null}
-                    onPick={pick("intro", overlayItems(draft.intro, "intro_overlays"))}
-                    onChange={(intro) => onDraft({ ...draft, intro })}
-                  />
-                </Section>
+                <>
+                  <Section title="Visualizers">
+                    <OverlaysSection
+                      d={draft.intro}
+                      dKey="intro_overlays"
+                      hook
+                      viz
+                      info={info}
+                      picked={picked.intro ?? null}
+                      onPick={pick("intro", overlayItems(draft.intro, "intro_overlays"))}
+                      onChange={(intro) => onDraft({ ...draft, intro })}
+                    />
+                  </Section>
+                  <Section title="Overlays">
+                    <OverlaysSection
+                      d={draft.intro}
+                      dKey="intro_overlays"
+                      hook
+                      info={info}
+                      picked={picked.intro ?? null}
+                      onPick={pick("intro", overlayItems(draft.intro, "intro_overlays"))}
+                      onChange={(intro) => onDraft({ ...draft, intro })}
+                    />
+                  </Section>
+                </>
               }
             />
           ) : pane === "settings" ? (
@@ -403,6 +417,18 @@ export function Editor({
               onChange={(d) => setScene(scene.id, d)}
               onPlay={() => preview.current?.play()}
               onListen={() => listenNow(scene.id)}
+              visualizers={
+                <OverlaysSection
+                  d={scene.d}
+                  dKey="overlays"
+                  hook={false}
+                  viz
+                  info={info}
+                  picked={picked[scene.id] ?? null}
+                  onPick={pick(scene.id, overlayItems(scene.d, "overlays"))}
+                  onChange={(d) => setScene(scene.id, d)}
+                />
+              }
               extras={
                 <>
                   <Section title="Reactions">

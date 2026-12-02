@@ -1,16 +1,34 @@
 "use client";
 /* Overlays over a scene or the hook (as Overlays.swift): GIFs, videos and pictures of your own, or the
    presets drawn in the colour (fltut/overlays.py). Pick one to set where and when it's up; drag it
-   about on the preview. */
+   about on the preview. The visualizers (fltut/visualizers.py) are in the same list, shown in their own
+   section. */
 import { friendly } from "@/lib/friendly";
 import { useEffect, useRef, useState } from "react";
 import type { Dict, Info } from "@/lib/web-render";
 import { flag, num, str } from "@/lib/plan";
-import { Check, Field, NumberInput, Segments, Slider, textButton } from "./ui";
+import { Check, Field, NumberInput, Segments, Select, Slider, textButton } from "./ui";
 import { useStudio } from "./studio";
 
 /** a preset and where it starts out (keep in step with PRESETS in fltut/overlays.py) */
-export type OverlayPreset = { name: string; label: string; w: number; x: number; y: number; aspect: number; blend?: string; enter?: string; feather?: number; particles?: boolean };
+export type OverlayPreset = {
+  name: string;
+  label: string;
+  w: number;
+  x: number;
+  y: number;
+  aspect: number;
+  blend?: string;
+  enter?: string;
+  feather?: number;
+  particles?: boolean;
+  /** a visualizer: drawn from the music */
+  viz?: boolean;
+  /** a visualizer's bars by default, and how many it can have */
+  count?: number;
+  lo?: number;
+  hi?: number;
+};
 
 export const PRESETS: OverlayPreset[] = [
   { name: "sakura", label: "Sakura", w: 0.3, x: 0.8, y: 0.14, aspect: 1 },
@@ -27,7 +45,14 @@ export const PRESETS: OverlayPreset[] = [
   { name: "blossoms", label: "Pink blossoms", w: 1.2, x: 0.5, y: 0.13, aspect: 406 / 720, blend: "multiply", enter: "fade", feather: 0.3 },
   { name: "white_blossoms", label: "White blossoms", w: 1.2, x: 0.5, y: 0.13, aspect: 406 / 720, blend: "multiply", enter: "fade", feather: 0.3 },
   { name: "sakura_clip", label: "Sakura branch", w: 1.2, x: 0.5, y: 0.13, aspect: 406 / 720, blend: "multiply", enter: "fade", feather: 0.3 },
+  { name: "viz_wave", label: "Waveform box", w: 560 / 1080, x: 0.5, y: 0.17, aspect: 170 / 560, enter: "fade", viz: true },
+  { name: "viz_bars", label: "Bars", w: 0.62, x: 0.5, y: 0.17, aspect: 0.4, enter: "fade", viz: true, count: 24, lo: 4, hi: 96 },
+  { name: "viz_mirror", label: "Mirrored bars", w: 0.72, x: 0.5, y: 0.17, aspect: 0.32, enter: "fade", viz: true, count: 32, lo: 6, hi: 128 },
+  { name: "viz_line", label: "Waveform line", w: 0.72, x: 0.5, y: 0.17, aspect: 0.26, enter: "fade", viz: true },
+  { name: "viz_ring", label: "Ring", w: 0.34, x: 0.5, y: 0.16, aspect: 1, viz: true, count: 48, lo: 12, hi: 128 },
+  { name: "viz_blocks", label: "Blocks", w: 0.46, x: 0.5, y: 0.17, aspect: 0.6, enter: "fade", viz: true, count: 12, lo: 3, hi: 32 },
 ];
+const VIZ = PRESETS.filter((p) => p.viz);
 const FILE: OverlayPreset = { name: "", label: "", w: 0.5, x: 0.5, y: 0.5, aspect: 1 };
 
 export const presetOf = (src: string) => PRESETS.find((p) => p.name === src) ?? FILE;
@@ -50,12 +75,32 @@ export function storeOverlays(d: Dict, key: string, list: Dict[]): Dict {
 }
 
 const r4 = (v: number) => Math.round(v * 10000) / 10000;
+
+/** where a new visualizer goes: its own spot over the title, else under the playlist, unless another
+    visualizer (or the waveform box under the playlist) is there; else just under the last one */
+function vizSpot(items: Dict[], base: OverlayPreset, underTaken: boolean): number {
+  const tall = (w: number, p: OverlayPreset) => (w * p.aspect * 1080) / 1920;
+  const h = tall(base.w, base);
+  const boxes = items
+    .filter((o) => !flag(o, "off") && presetOf(str(o, "src")).viz)
+    .map((o) => {
+      const p = presetOf(str(o, "src"));
+      const w = num(o, "w", p.w);
+      return { x: num(o, "x", p.x), y: num(o, "y", p.y), w, h: tall(w, p) };
+    });
+  const lastY = boxes.length ? boxes[boxes.length - 1].y : base.y;
+  if (underTaken) boxes.push({ x: 0.5, y: 0.85, w: 560 / 1080, h: 170 / 1920 });
+  const free = (y: number) => boxes.every((b) => Math.abs(b.y - y) >= (b.h + h) / 2 || Math.abs(b.x - base.x) >= (b.w + base.w) / 2);
+  for (const y of [base.y, 0.86]) if (free(y)) return y;
+  return r4(Math.min(0.95, lastY + 0.04));
+}
 const ACCEPT = "image/gif,image/png,image/jpeg,image/webp,image/apng,video/mp4,video/quicktime,video/webm,.gif,.png,.jpg,.jpeg,.webp,.apng,.mp4,.mov,.m4v,.webm";
 
 export function OverlaysSection({
   d,
   dKey,
   hook,
+  viz = false,
   info,
   picked,
   onPick,
@@ -65,6 +110,8 @@ export function OverlaysSection({
   /** "overlays", or "intro_overlays" on the hook */
   dKey: string;
   hook: boolean;
+  /** the visualizers, or everything else */
+  viz?: boolean;
   info: Info;
   picked: number | null;
   onPick: (i: number | null) => void;
@@ -80,13 +127,15 @@ export function OverlaysSection({
   const file = useRef<HTMLInputElement>(null);
   const replacing = useRef<number | null>(null);
   const have = new Set((info.overlay_presets ?? []).map((p) => p.name));
-  const presets = PRESETS.filter((p) => have.has(p.name));
+  const presets = PRESETS.filter((p) => have.has(p.name) && !!p.viz === viz);
+  const shown = items.map((o, i) => [o, i] as const).filter(([o]) => !!presetOf(str(o, "src")).viz === viz);
 
   const add = (src: string) => {
     const base = presetOf(src);
     const o: Dict = { src, x: base.x, y: base.y, w: base.w };
     const last = items[items.length - 1];
     if (base === FILE && last && presetOf(str(last, "src")) === FILE) o.x = r4(Math.min(0.8, num(last, "x", 0.5) + 0.08));
+    if (base.viz) o.y = vizSpot(items, base, !hook && str(d, "kind", "playlist") === "playlist" && flag(d, "visualizer"));
     store([...items, o]);
     onPick(items.length);
     setAdding(false);
@@ -110,14 +159,16 @@ export function OverlaysSection({
 
   return (
     <div className="flex flex-col gap-4">
-      {!items.length && (
+      {!shown.length && (
         <p className="text-[14px] text-muted">
-          {hook ? "GIFs, videos and drawn loops over the hook." : "GIFs, videos and drawn loops over this scene, like the sakura."} Add one, then drag it about on the preview.
+          {viz
+            ? "Bars, rings and waves that move with the music. Add as many as you like, then drag them about on the preview."
+            : `${hook ? "GIFs, videos and drawn loops over the hook." : "GIFs, videos and drawn loops over this scene, like the sakura."} Add one, then drag it about on the preview.`}
         </p>
       )}
-      {items.length > 0 && (
+      {shown.length > 0 && (
         <div className="overflow-hidden rounded-[16px] shadow-[0_0_0_1px_var(--color-hair)]">
-          {items.map((o, i) => (
+          {shown.map(([o, i]) => (
             <OverlayRow
               key={i}
               o={o}
@@ -147,14 +198,14 @@ export function OverlaysSection({
       )}
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" className={textButton} onClick={() => setAdding(!adding)} disabled={!!busy}>
-          {adding ? "Cancel" : items.length ? "+ Add another" : "+ Add an overlay"}
+          {adding ? "Cancel" : shown.length ? "+ Add another" : viz ? "+ Add a visualizer" : "+ Add an overlay"}
         </button>
         {busy && <span className="text-[13px] text-muted">{busy}</span>}
         {error && <span className="text-[13px] text-pink-deep">{error}</span>}
       </div>
       {adding && (
         <div className="flex flex-col gap-3 rounded-[16px] bg-field p-4">
-          <span className="text-[11px] font-semibold tracking-[0.1em] text-muted uppercase">Drawn in the colour</span>
+          {!viz && <span className="text-[11px] font-semibold tracking-[0.1em] text-muted uppercase">Drawn in the colour</span>}
           <div className="flex flex-wrap gap-1.5">
             {presets.map((p) => (
               <button key={p.name} type="button" className="flex h-9 items-center gap-2 rounded-full bg-white px-3 text-[13px] font-medium text-ink hover:bg-black/[0.04]" onClick={() => add(p.name)}>
@@ -163,16 +214,18 @@ export function OverlaysSection({
               </button>
             ))}
           </div>
-          <button
-            type="button"
-            className="h-9 self-start rounded-full bg-ink px-4 text-[13px] font-semibold text-white hover:bg-[#333]"
-            onClick={() => {
-              replacing.current = null;
-              file.current?.click();
-            }}
-          >
-            Your own GIF, video or picture…
-          </button>
+          {!viz && (
+            <button
+              type="button"
+              className="h-9 self-start rounded-full bg-ink px-4 text-[13px] font-semibold text-white hover:bg-[#333]"
+              onClick={() => {
+                replacing.current = null;
+                file.current?.click();
+              }}
+            >
+              Your own GIF, video or picture…
+            </button>
+          )}
         </div>
       )}
       <input
@@ -249,7 +302,7 @@ function OverlayRow({
         </button>
         <button
           type="button"
-          aria-label="Remove this overlay"
+          aria-label={presetOf(str(o, "src")).viz ? "Remove this visualizer" : "Remove this overlay"}
           className={`grid size-7 place-items-center rounded-full text-muted hover:bg-black/[0.06] hover:text-ink ${picked ? "" : "opacity-0 group-hover:opacity-100"}`}
           onClick={(e) => {
             e.stopPropagation();
@@ -314,8 +367,45 @@ function OverlayControls({
     const d = v - 50;
     return Math.abs(d) < 0.25 ? "middle" : `${d < 0 ? lo : hi} ${Math.round(Math.abs(d))}`;
   };
+  const count = base.count ?? 0;
   return (
     <div className="flex flex-col gap-4 px-3 pt-3 pb-5">
+      {base.viz && (
+        <Field label="Kind">
+          <Select
+            value={src}
+            options={VIZ.map((p) => [p.name, p.label] as [string, string])}
+            onChange={(v) =>
+              update((x) => {
+                const y: Dict = { ...x, src: v };
+                delete y.bars;
+                return y;
+              })
+            }
+          />
+        </Field>
+      )}
+      {count > 0 && (
+        <Field label={src === "viz_blocks" ? "Columns" : "Bars"} help="How many">
+          <Slider
+            value={num(o, "bars", count)}
+            min={base.lo ?? 2}
+            max={base.hi ?? 128}
+            step={1}
+            def={count}
+            format={(v) => String(Math.round(v))}
+            onChange={(v) =>
+              update((x) => {
+                const y = { ...x };
+                const n = Math.round(v ?? count);
+                if (n === count) delete y.bars;
+                else y.bars = n;
+                return y;
+              })
+            }
+          />
+        </Field>
+      )}
       <Field label="Left – right" help="Or drag it on the preview.">
         <Slider value={num(o, "x", base.x) * 100} min={-25} max={125} step={0.5} def={base.x * 100} format={(v) => where(v, "left", "right")} onChange={(v) => setNum("x", base.x)(v === undefined ? undefined : v / 100)} />
       </Field>
@@ -371,17 +461,19 @@ function OverlayControls({
           onChange={setText("enter", base.enter ?? "pop")}
         />
       </Field>
-      <Field label="Blend" help="Multiply: white goes see-through (drawings on white paper). Screen: black goes see-through (sparkles and light on black).">
-        <Segments
-          value={str(o, "blend", base.blend ?? "normal")}
-          options={[
-            ["normal", "Normal"],
-            ["multiply", "Multiply"],
-            ["screen", "Screen"],
-          ]}
-          onChange={setText("blend", base.blend ?? "normal")}
-        />
-      </Field>
+      {!base.viz && (
+        <Field label="Blend" help="Multiply: white goes see-through (drawings on white paper). Screen: black goes see-through (sparkles and light on black).">
+          <Segments
+            value={str(o, "blend", base.blend ?? "normal")}
+            options={[
+              ["normal", "Normal"],
+              ["multiply", "Multiply"],
+              ["screen", "Screen"],
+            ]}
+            onChange={setText("blend", base.blend ?? "normal")}
+          />
+        </Field>
+      )}
       <Field label="Opacity">
         <Slider value={num(o, "opacity", 1) * 100} min={0} max={100} step={1} def={100} unit="%" onChange={(v) => setNum("opacity", 1)(v === undefined ? undefined : v / 100)} />
       </Field>
@@ -405,12 +497,16 @@ function OverlayControls({
           </Check>
         </div>
       </Field>
-      <Field label="Speed" help="How fast it plays">
-        <Slider value={num(o, "speed", 1)} min={0.25} max={3} step={0.05} def={1} format={(v) => `${+v.toFixed(2)}×`} onChange={setNum("speed", 1)} />
-      </Field>
-      <Field label="Soft edges" help="Its edges fade into the page over this much of its shorter side.">
-        <Slider value={num(o, "feather", base.feather ?? 0) * 100} min={0} max={50} step={1} def={(base.feather ?? 0) * 100} unit="%" onChange={(v) => setNum("feather", base.feather ?? 0)(v === undefined ? undefined : v / 100)} />
-      </Field>
+      {!base.viz && (
+        <>
+          <Field label="Speed" help="How fast it plays">
+            <Slider value={num(o, "speed", 1)} min={0.25} max={3} step={0.05} def={1} format={(v) => `${+v.toFixed(2)}×`} onChange={setNum("speed", 1)} />
+          </Field>
+          <Field label="Soft edges" help="Its edges fade into the page over this much of its shorter side.">
+            <Slider value={num(o, "feather", base.feather ?? 0) * 100} min={0} max={50} step={1} def={(base.feather ?? 0) * 100} unit="%" onChange={(v) => setNum("feather", base.feather ?? 0)(v === undefined ? undefined : v / 100)} />
+          </Field>
+        </>
+      )}
       {file && (
         <Field label="Wobble" help="Drawn under the page's hand-drawn wobble, so it boils like everything else.">
           <div className="flex h-10 items-center">
@@ -555,6 +651,44 @@ export function PresetIcon({ name, className = "" }: { name: string; className?:
         <svg {...p}>
           <circle cx="8" cy="8" r="6" />
           <circle cx="8" cy="8" r="1.5" />
+        </svg>
+      );
+    case "viz_wave":
+      return (
+        <svg {...p}>
+          <rect x="1.5" y="4" width="13" height="8" rx="1" />
+          <path d="M4 8h1l1-2 1.2 4 1.3-5 1.2 4.5L11 7l.6 1H12" strokeWidth="1.1" />
+        </svg>
+      );
+    case "viz_bars":
+      return (
+        <svg {...p}>
+          <path d="M3 13.5V8M6.3 13.5V3.5M9.7 13.5V6.5M13 13.5V9.5" strokeWidth="2" strokeLinecap="butt" />
+        </svg>
+      );
+    case "viz_mirror":
+      return (
+        <svg {...p}>
+          <path d="M3 10V6M6.3 12.5v-9M9.7 11V5M13 9.5v-3" strokeWidth="2" strokeLinecap="butt" />
+        </svg>
+      );
+    case "viz_line":
+      return (
+        <svg {...p}>
+          <path d="M1.5 8h2l1.5-4 2 8 2-7 1.5 5 1.2-2h2.8" />
+        </svg>
+      );
+    case "viz_ring":
+      return (
+        <svg {...p}>
+          <circle cx="8" cy="8" r="3" />
+          <path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M12.6 3.4l-1.4 1.4M4.8 11.2l-1.4 1.4" />
+        </svg>
+      );
+    case "viz_blocks":
+      return (
+        <svg {...p} fill="currentColor" stroke="none">
+          {[2, 3, 1].flatMap((lit, c) => Array.from({ length: lit }, (_, r) => <rect key={`${c}${r}`} x={2 + c * 4.3} y={10.8 - r * 4.3} width="3.2" height="3.2" rx="0.6" />))}
         </svg>
       );
     default:

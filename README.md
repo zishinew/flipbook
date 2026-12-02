@@ -90,14 +90,15 @@ decoding the audio and video and encoding the MP4. On a Mac, the app:
      play in the scene's bars are greyed, with the bar they first play at on hover; ticking one moves the
      bars to where it first plays (the start of its 4-bar phrase). `fltut sounds <flp> [--stems DIR]`
      makes the same previews and prints them as JSON. **In & out:** build / drop / cut, silence, fade,
-     carrying straight on from the scene before, drop FX and build-up FX. **Extras:** the playlist's
-     waveform box and sakura, reactions (memes with their sound) and overlays (GIFs, videos and drawn
-     loops over the scene; see Overlays below). The whole scene as JSON is in the scene's ⋯ menu.
+     carrying straight on from the scene before, drop FX and build-up FX. **Extras:** visualizers (the
+     playlist's waveform box, and any number more of six kinds; see Visualizers below), the playlist's
+     sakura, reactions (memes with their sound) and overlays (GIFs, videos and drawn loops over the
+     scene; see Overlays below). The whole scene as JSON is in the scene's ⋯ menu.
    - **Intro:** the hook, then tabs: **Words**, a table of its words (when each appears, the key word, the
      word the picture pops in on), then the key word's font and colour and the picture and its size;
      **Voice**, the line (with play), its volume and effects, and the EQ folded under them; **Into the
-     drop**, how many beats the beat fades in for before the drop; **Extras**, overlays over the hook
-     (until the drop unless you give it a length).
+     drop**, how many beats the beat fades in for before the drop; **Extras**, visualizers and overlays
+     over the hook (until the drop unless you give it a length).
    - **Look & settings:** anything wrong first (missing samples), then the look (colour: six to pick from
      or any colour; style: Filled, Outline, Tint or Mono; hand-drawn wobble; the mascot), the sound (master
      chain, the silence between scenes, fades folded), the video file (where it saves, 30/60 fps, final or
@@ -149,7 +150,7 @@ channel indexes), `tracks`, `visible_bars` (zoom), `flower`, `visualizer`, `ente
 `fade_out`, `skip`, `style` (`"cam"`, `"3d"`), `shot_bars`, `playhead`, `title_gap`, `ring_out`, `seamless`,
 `drop_fx`, `drop_fx_bar`, `gain_db` (the scene's volume on top of the automatic level match), `master` (false: skip the master chain),
 `reactions` (`[{"name", "at", "db", "where", "image", "sound", "size", "duck"}]`, see below; `"reaction": "name"` for one, a bar in),
-`overlays` (`[{"src", "x", "y", "w", "at", "beats", "enter", "blend", "opacity", "rotate", "flip", "speed", "feather", "wobble", "seed", "off"}]`, see below); on the first scene `intro_overlays` (the same, over the hook), `hook_accent` (the key word, or a list of them; `[]` for none; unset: the word after "make"), `hook_images` (`[{"word", "path",
+`overlays` (`[{"src", "x", "y", "w", "at", "beats", "enter", "blend", "opacity", "rotate", "flip", "speed", "feather", "wobble", "seed", "bars", "off"}]`, see below; the visualizers are in it too); on the first scene `intro_overlays` (the same, over the hook), `hook_accent` (the key word, or a list of them; `[]` for none; unset: the word after "make"), `hook_images` (`[{"word", "path",
 "size"}]`: a picture that pops in beside a word as it's sung), `intro_word_times` (seconds into the voice file
 each word starts, when the automatic timing isn't exact; automatic timing listens to the line with the Mac's own on-device
 dictation model, so each word appears when it's actually said and spoken words that aren't in the hook show nothing;
@@ -232,6 +233,16 @@ presets made of many little things, the eye to leave one out. Clicking one on th
 over the page after its boil (under the peeking mascot and the reactions) and fade out with the scene. Videos are
 decoded once into `~/.cache/fltut/overlays` (their first 12 seconds, looped, at most 30 fps and 720 px; the cache
 keeps under 4 GB). See `fltut/overlays.py`.
+
+**Visualizers**: drawings that move with the scene's music (not the reactions' sounds), in the page's colour and
+look, boiling with the page. Each scene's **Extras** tab has them first: the playlist's **Waveform box** under it,
+dropping in with the scene, then **Add a visualizer**, as many as you like, of six kinds: **Waveform box** (the
+same box, anywhere), **Bars** (the spectrum, lows on the left), **Mirrored bars** (both ways from a middle line,
+lows in the middle), **Waveform line** (the wave itself, like a scope), **Ring** (bars round a circle that swells
+on the kick) and **Blocks** (columns of squares that light up). They're overlays (`"src": "viz_bars"`...), so they're
+placed, sized, timed, turned and dragged about the same way; on top, their **Kind** and how many **Bars**
+(columns for the blocks, `"bars"`). A new one goes over the title, else under the playlist, wherever another
+isn't. See `fltut/visualizers.py`.
 
 **The peeking mascot, Ziova**: the eye from your logo (yearofziova's `eye-lids-2` over `eye-iris-3`, in
 `fltut/assets/eye/`) is a watermark that turns up now and then (every 11 to 19 seconds): it peeks in from an edge, blinks (the site's blink), bobs and boils. It

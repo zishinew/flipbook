@@ -486,7 +486,7 @@ struct PictureSection: View {
 
 // MARK: extras
 
-/// what's added on top of a scene: the playlist's two decorations, reactions and overlays
+/// what's added on top of a scene: visualizers, the playlist's sakura, reactions and overlays
 struct ExtrasSection: View {
     let d: Binding<Dict>
     let info: ProjectInfo
@@ -494,11 +494,16 @@ struct ExtrasSection: View {
     let id: UUID
 
     var body: some View {
-        if kind == "playlist" {
-            EditorSection(title: "Decorations") {
-                Field(label: "Waveform box", help: "A box under the playlist with the sound's waveform, moving with it.") {
+        EditorSection(title: "Visualizers") {
+            if kind == "playlist" {
+                Field(label: "Waveform box", help: "Under the playlist, dropping in with it.") {
                     Toggle("On", isOn: d.flag("visualizer", false)).toggleStyle(.square).font(Theme.font(13))
                 }
+            }
+            OverlaysSection(d: d, key: "overlays", target: id.uuidString, viz: true)
+        }
+        if kind == "playlist" {
+            EditorSection(title: "Decorations") {
                 Field(label: "Sakura flower", help: "A flower spinning next to the title.") {
                     Toggle("On", isOn: d.flag("flower", false)).toggleStyle(.square).font(Theme.font(13))
                 }

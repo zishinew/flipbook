@@ -15,7 +15,7 @@ export function Field({ label, help, children }: { label: string; help?: React.R
       <div className="pt-2.5 text-[14px] font-medium text-muted">{label}</div>
       <div className="min-w-0">
         {children}
-        {help && <p className="mt-2 text-[13px] leading-[1.45] text-faint">{help}</p>}
+        {help && <p className="mt-2 text-[13px] leading-[1.45] text-muted">{help}</p>}
       </div>
     </div>
   );

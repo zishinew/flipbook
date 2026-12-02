@@ -9,7 +9,7 @@ enum Theme {
     static let pinkWash = Color(red: 1, green: 45 / 255, blue: 111 / 255).opacity(0.08)
     static let ink = Color(white: 0.09)
     static let muted = Color(white: 0.46)
-    static let faint = Color(white: 0.68)
+    static let faint = Color(white: 0.58)
     static let hair = Color(white: 0.9)
     static let rail = Color(white: 0.972)
     static let clip = Color(white: 0.8)

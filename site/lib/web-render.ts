@@ -688,14 +688,43 @@ export class Session {
 
   /** make the video: an MP4 (H.264 + AAC), 1080x1920 at 60 fps */
   render(plan: Plan, onProgress: (p: Progress) => void): Promise<Blob> {
-    return this.lock(() => this.make(plan, onProgress));
+    const me = { cancelled: false };
+    this.rendering = me;
+    return this.lock(async () => {
+      const builder = this.workers[0];
+      try {
+        return await this.make(plan, onProgress, me);
+      } catch (e) {
+        if (!me.cancelled) throw e;
+        // stopped: the helpers go, the first worker stays with the project, ready for the editor
+        for (const w of this.workers.slice(1)) w.kill();
+        this.workers = [builder];
+        await builder.call("free").catch(() => {});
+        throw new Error("stopped");
+      } finally {
+        if (this.rendering === me) this.rendering = null;
+      }
+    });
   }
 
-  private async make(plan: Plan, onProgress: (p: Progress) => void): Promise<Blob> {
+  private rendering: { cancelled: boolean } | null = null;
+
+  /** stop the video being made; the project stays open */
+  cancelRender() {
+    if (!this.rendering) return;
+    this.rendering.cancelled = true;
+    for (const w of this.workers.slice(1)) w.kill();
+  }
+
+  private async make(plan: Plan, onProgress: (p: Progress) => void, me: { cancelled: boolean }): Promise<Blob> {
     const builder = this.workers[0];
+    const stopped = () => {
+      this.check();
+      if (me.cancelled) throw new Error("stopped");
+    };
     onProgress({ stage: "decoding" });
     const needs = await builder.call<Needs>("needs", { plan });
-    this.check();
+    stopped();
 
     // every other worker starts loading now, while the audio is decoded and the scenes built
     const on: Events = {};
@@ -707,11 +736,12 @@ export class Session {
     const whole = await this.feed(builder, needs, (done, total) => onProgress({ stage: "decoding", done, total }));
 
     // 2. the scenes, and the video's sound, built once
-    this.check();
+    stopped();
     onProgress({ stage: "building" });
     const built = await builder.call<Built>("build", { plan });
+    stopped();
 
-    const blob = await this.film(plan, built, built.nframes, whole, on, helpers, FULL, onProgress);
+    const blob = await this.film(plan, built, built.nframes, whole, on, helpers, FULL, onProgress, me);
     await builder.call("free");
     onProgress({ stage: "done" });
     return blob;

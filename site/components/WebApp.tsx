@@ -187,8 +187,18 @@ export function WebApp() {
       const blob = await s.render(toPlan(back.draft), (progress) => setState({ kind: "rendering", back, progress }));
       setState({ kind: "done", back, url: URL.createObjectURL(blob), size: blob.size, seconds: (performance.now() - t) / 1000 });
     } catch (e) {
-      fail(e);
+      // Cancel: back to the editor, everything as it was
+      if ((e instanceof Error ? e.message : String(e)) === "stopped") {
+        if (session.current === s) setState((st) => (st.kind === "rendering" ? { kind: "editing", ...back } : st));
+      } else fail(e);
     }
+  }
+
+  // Cancel: the editor's back at once; the workers finish stopping behind it (the preview waits for them)
+  function cancelRender() {
+    if (state.kind !== "rendering") return;
+    session.current?.cancelRender();
+    setState({ kind: "editing", ...state.back });
   }
 
   function backToEditing() {
@@ -314,7 +324,7 @@ export function WebApp() {
               </LoadingContext.Provider>
             </StudioContext.Provider>
           ) : state.kind === "rendering" ? (
-            <Rendering name={state.back.info.name} progress={state.progress} onStop={reset} />
+            <Rendering name={state.back.info.name} progress={state.progress} onStop={cancelRender} />
           ) : state.kind === "done" ? (
             <Done state={state} onEdit={backToEditing} onAgain={reset} />
           ) : (
@@ -357,6 +367,7 @@ export function WebApp() {
 }
 
 function Rendering({ name, progress, onStop }: { name: string; progress: Progress; onStop: () => void }) {
+  const [stopping, setStopping] = useState(false);
   const drawing = progress.stage === "drawing" && progress.total;
   const frac = drawing ? (progress.done ?? 0) / progress.total! : progress.stage === "joining" ? 1 : null;
   return (
@@ -377,8 +388,15 @@ function Rendering({ name, progress, onStop }: { name: string; progress: Progres
             : name}
       </Note>
       <p className="mt-1 text-[13px] text-faint">Keep this tab open.</p>
-      <button className="mt-6 text-[14px] font-medium text-muted hover:text-ink" onClick={onStop}>
-        Cancel
+      <button
+        className="mt-6 text-[14px] font-medium text-muted hover:text-ink disabled:text-faint"
+        disabled={stopping}
+        onClick={() => {
+          setStopping(true);
+          onStop();
+        }}
+      >
+        {stopping ? "Stopping…" : "Cancel"}
       </button>
     </Center>
   );

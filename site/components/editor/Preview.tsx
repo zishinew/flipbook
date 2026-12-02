@@ -83,9 +83,12 @@ export function PreviewPane({
     shotSeen.current = onShot;
   });
   const waiting = useRef(false);
-  const queued = useRef<{ target: string; req: StillRequest } | null>(null);
+  const queued = useRef<{ target: string; req: StillRequest; key: string } | null>(null);
   const shown = useRef<string | null>(null);
-  const url = useRef<string | null>(null);
+  // the last picture of each scene ("intro" or its id): going back to one shows it at once, and
+  // asks for nothing if it hasn't changed
+  const shots = useRef(new Map<string, { key: string; still: Still }>());
+  const want = useRef<string | null>(null);
   const still = useRef(studio.still);
 
   // one picture at a time; only the newest edit waits behind it
@@ -101,8 +104,11 @@ export function PreviewPane({
         .current(q.req)
         .then(
           (s) => {
-            if (url.current) URL.revokeObjectURL(url.current);
-            url.current = s.url;
+            const old = shots.current.get(q.target);
+            if (old && old.still.url !== s.url) URL.revokeObjectURL(old.still.url);
+            shots.current.set(q.target, { key: q.key, still: s });
+            // (only if it's still what you're looking at: you may have moved on while it drew)
+            if (want.current !== q.target) return;
             shown.current = q.target;
             setShot({ target: q.target, still: s });
             shotSeen.current?.(q.target, s.overlays);
@@ -121,12 +127,10 @@ export function PreviewPane({
         });
     };
   }, []);
-  useEffect(
-    () => () => {
-      if (url.current) URL.revokeObjectURL(url.current);
-    },
-    [],
-  );
+  useEffect(() => {
+    const all = shots.current;
+    return () => all.forEach((v) => URL.revokeObjectURL(v.still.url));
+  }, []);
 
   // a moment after each edit, so typing doesn't ask for a picture per key
   const at = target ? chosen[target] : undefined;
@@ -134,12 +138,18 @@ export function PreviewPane({
   useEffect(() => {
     if (!key) return;
     const a = JSON.parse(key)[0] as Ask;
+    want.current = a.target;
+    const had = shots.current.get(a.target);
+    if (had && shown.current !== a.target) {
+      shown.current = a.target;
+      setShot({ target: a.target, still: had.still });
+      shotSeen.current?.(a.target, had.still.overlays);
+      setError(null);
+    }
+    if (had?.key === key) return;
     const t = setTimeout(
       () => {
-        queued.current = {
-          target: a.target,
-          req: { ...a.req, at: at ?? null },
-        };
+        queued.current = { target: a.target, req: { ...a.req, at: at ?? null }, key };
         pump.current();
       },
       shown.current === a.target ? 160 : 20,

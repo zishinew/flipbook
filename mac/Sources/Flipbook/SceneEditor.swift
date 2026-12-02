@@ -67,7 +67,7 @@ struct SceneEditor: View {
                     .toggleStyle(.square).font(Theme.font(12)).foregroundStyle(Theme.muted)
                     .help("Untick to leave this scene out of the video (it stays in the plan)")
                 Menu {
-                    Button("Play in Preview") { studio.playInPane(id.uuidString) }.disabled(studio.busy)
+                    Button("Play in Preview") { studio.playInPane(id.uuidString) }.disabled(studio.clipBusy)
                     Button("Listen From Here") { studio.listenNow(from: id) }.disabled(studio.busy)
                     Divider()
                     Button("Duplicate") { studio.duplicate(id) }

@@ -140,7 +140,7 @@ struct PanePlayButton: View {
         let making = studio.makingPreview(target)
         let playing = pp.showing && pp.playing && pp.target == target
         Button {
-            if making != nil { studio.stopJob() }
+            if making != nil { studio.stopClip() }
             else if playing { pp.pause() }
             else { studio.playInPane(target) }
         } label: {
@@ -165,7 +165,7 @@ struct PanePlayButton: View {
         }
         .buttonStyle(.plain)
         .onHover { h in withAnimation(Motion.quick) { hover = h } }
-        .disabled(making == nil && !playing && studio.busy && !(pp.target == target && pp.showing))
+        .disabled(making == nil && !playing && studio.clipBusy && !(pp.target == target && pp.showing))
         .help(making != nil ? "Stop making the preview"
               : playing ? "Pause"
               : target == "intro" ? "Play the intro into the drop, with sound" : "Play this scene, with sound")

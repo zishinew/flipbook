@@ -47,7 +47,10 @@ final class Studio {
     var replanning = false
     var saved = Data()
     var alert: String?
+    /// the video being made, or the soundtrack being mixed
     var job: Job?
+    /// the preview pane's clip, made by the preview's own process (so it can be made while the video is)
+    var clipJob: Job?
     var listen: Listen?
     var preview: VideoItem?
     /// a project on its way in: the loading screen shows this until the editor's ready
@@ -326,7 +329,7 @@ final class Studio {
         guard hasPlan else { return true }
         if busy {
             let a = NSAlert()
-            a.messageText = "\(job?.title ?? "A job") is still running."
+            a.messageText = job?.kind == .render ? "Your video is still being made." : "The soundtrack is still being mixed."
             a.informativeText = "Closing the project stops it."
             a.addButton(withTitle: "Keep Going")
             a.addButton(withTitle: "Stop and Close")
@@ -364,7 +367,9 @@ final class Studio {
         listen = nil
         Audition.shared.stop()
         stopJob()
+        stopClip()
         job = nil
+        clipJob = nil
         preview = nil
         Stills.shared.reset()
         Recents.shared.dropPending()
@@ -651,6 +656,7 @@ final class Studio {
     // MARK: jobs
 
     var busy: Bool { job.map { !$0.finished } ?? false }
+    var clipBusy: Bool { clipJob.map { !$0.finished } ?? false }
 
     private func writeTemp(_ d: Dict, _ name: String) throws -> URL {
         let u = FileManager.default.temporaryDirectory.appendingPathComponent("fltut-\(name)-\(UUID().uuidString).json")
@@ -666,7 +672,9 @@ final class Studio {
             let plan = try writeTemp(planDict(), "render")
             let out = defaultVideoURL
             videoURL = out
-            run(.render, "Rendering video", ["render", plan.path, "--out", out.path, "--progress"], output: out)
+            let snap = encoded()
+            run(.render, "Making your video", ["render", plan.path, "--out", out.path, "--progress"], output: out)
+            job?.snapshot = snap
         } catch { alert = error.localizedDescription }
     }
 
@@ -707,7 +715,7 @@ final class Studio {
             pp.play()
             return
         }
-        guard !busy else { return }
+        guard !clipBusy else { return }
         let out = FileManager.default.temporaryDirectory.appendingPathComponent("fltut-preview-\(UUID().uuidString).mp4")
         pp.halt()
         // made by the preview's own process, which already has the project and its audio loaded
@@ -719,13 +727,13 @@ final class Studio {
         let job = Job(kind: .preview, title: "Making a preview of \(name)", output: out)
         job.target = target
         job.cancel = { Stills.shared.stopClip() }
-        self.job = job
+        clipJob = job
         Stills.shared.clip(request, progress: { p in job.progress = p }, done: { [weak self] err in
             job.finished = true
             job.error = err
             guard let self else { return }
             if err == nil || err == "Stopped." {                 // (stopped from the pane: nothing to say)
-                if self.job === job { self.job = nil }
+                if self.clipJob === job { self.clipJob = nil }
             }
             guard err == nil else { return }
             // (only if you're still on it: the clip is kept either way)
@@ -743,7 +751,7 @@ final class Studio {
 
     /// the preview being made, if it's for this
     func makingPreview(_ target: String) -> Job? {
-        guard let j = job, j.kind == .preview, !j.finished, j.target == target else { return nil }
+        guard let j = clipJob, !j.finished, j.target == target else { return nil }
         return j
     }
 
@@ -790,8 +798,14 @@ final class Studio {
         })
     }
 
+    /// stop the video (or the mix); with neither running, the preview clip
     func stopJob() {
-        if let c = job?.cancel { c() } else { job?.process?.terminate() }
+        guard busy else { return stopClip() }
+        job?.process?.terminate()
+    }
+
+    func stopClip() {
+        if clipBusy { clipJob?.cancel?() }
     }
 }
 
@@ -804,13 +818,18 @@ final class Job {
     let started = Date()
     var progress: Double?
     var status = "Starting…"
-    var finished = false
+    var finished = false { didSet { if finished, ended == nil { ended = Date() } } }
+    @ObservationIgnored private var ended: Date?
+    /// how long it ran (so far, while it's running)
+    var took: TimeInterval { (ended ?? Date()).timeIntervalSince(started) }
     var error: String?
     var process: Process?
     /// how to stop it when it isn't a process of its own (a preview clip)
     @ObservationIgnored var cancel: (() -> Void)?
     /// a preview's: what it's of ("intro" or a scene's id)
     var target: String?
+    /// a video's: the plan it was made from (to tell when it's been edited since)
+    @ObservationIgnored var snapshot: Data?
 
     init(kind: Kind, title: String, output: URL) {
         self.kind = kind

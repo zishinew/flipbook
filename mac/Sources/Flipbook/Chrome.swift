@@ -103,7 +103,7 @@ struct TopBar: View {
                 }
                 .buttonStyle(BarButtonStyle(on: showPreview))
                 .help(showPreview ? "Hide the preview (⌥⌘P)" : "Show the preview: the scene as it looks, to play with sound (⌥⌘P)")
-                Button("Make my video") { renderVideo(studio) }
+                Button(studio.busy && studio.job?.kind == .render ? "Making\u{2026}" : "Make my video") { renderVideo(studio) }
                     .buttonStyle(PinkButtonStyle(compact: true))
                     .disabled(studio.busy)
                     .help(studio.chosenVideoURL.map { "Render the whole video to \(($0.path as NSString).abbreviatingWithTildeInPath). Saves the plan first. Right-click to render somewhere else. (⌘R)" }

@@ -80,14 +80,14 @@ struct FlipbookApp: App {
                 Button("Listen") { studio.listenNow() }.keyboardShortcut("l").disabled(!studio.hasPlan || studio.busy)
                 Button("Play in Preview") { studio.playInPane(studio.stillTarget) }
                     .keyboardShortcut("p", modifiers: [.command, .shift])
-                    .disabled(!studio.hasPlan || studio.busy)
+                    .disabled(!studio.hasPlan || studio.clipBusy)
                 Button(showPreview ? "Hide Preview" : "Show Preview") { withAnimation(Motion.snappy) { showPreview.toggle() } }
                     .keyboardShortcut("p", modifiers: [.command, .option]).disabled(!studio.hasPlan)
                 Button("Make Video") { renderVideo(studio) }.keyboardShortcut("r").disabled(!studio.hasPlan || studio.busy)
                 Button("Make Video As\u{2026}") { renderVideo(studio, choosing: true) }
                     .keyboardShortcut("r", modifiers: [.command, .shift]).disabled(!studio.hasPlan || studio.busy)
                 Divider()
-                Button("Stop") { studio.stopJob() }.keyboardShortcut(".").disabled(!studio.busy)
+                Button("Stop") { studio.stopJob() }.keyboardShortcut(".").disabled(!studio.busy && !studio.clipBusy)
             }
         }
     }
@@ -122,7 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let studio = Studio.shared
         if studio.busy {
             let a = NSAlert()
-            a.messageText = "A render is still running."
+            a.messageText = studio.job?.kind == .render ? "Your video is still being made." : "The soundtrack is still being mixed."
             a.informativeText = "Quitting stops it."
             a.addButton(withTitle: "Keep Going")
             a.addButton(withTitle: "Stop and Quit")

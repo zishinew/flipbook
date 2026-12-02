@@ -228,7 +228,7 @@ struct Sidebar: View {
     }
 
     @ViewBuilder private func sceneMenu(_ id: UUID) -> some View {
-        Button("Play in Preview") { studio.pane = .scene(id); studio.playInPane(id.uuidString) }.disabled(studio.busy)
+        Button("Play in Preview") { studio.pane = .scene(id); studio.playInPane(id.uuidString) }.disabled(studio.clipBusy)
         Button("Listen From Here") { studio.listenNow(from: id) }.disabled(studio.busy)
         Divider()
         Button(studio.included(id) ? "Leave Out of Video" : "Put Back in Video") {
@@ -498,11 +498,17 @@ struct BottomBar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            let job = studio.job.flatMap { $0.kind == .preview && $0.error == nil ? nil : $0 }
-            if job != nil || studio.listen != nil {
+            let job = studio.job
+            // (a preview clip only shows here when it failed: making it shows on the play button)
+            let clip = studio.clipJob.flatMap { $0.error == nil ? nil : $0 }
+            if job != nil || clip != nil || studio.listen != nil {
                 VStack(spacing: 0) {
                     Rectangle().fill(Theme.hair).frame(height: 1)
                     if let job { JobRow(job: job).transition(.opacity) }
+                    if let clip {
+                        if job != nil { Rectangle().fill(Theme.hair).frame(height: 1) }
+                        JobRow(job: clip).transition(.opacity)
+                    }
                     if let l = studio.listen {
                         if job != nil { Rectangle().fill(Theme.hair).frame(height: 1) }
                         ListenRow(listen: l).transition(.opacity)
@@ -513,6 +519,7 @@ struct BottomBar: View {
             }
         }
         .animation(Motion.snappy, value: studio.job == nil)
+        .animation(Motion.snappy, value: studio.clipJob?.error == nil)
         .animation(Motion.snappy, value: studio.listen == nil)
         .animation(Motion.fade, value: studio.job?.finished)
     }
@@ -539,7 +546,8 @@ struct JobRow: View {
                 Button("Stop") { studio.stopJob() }.buttonStyle(FlatButtonStyle())
             } else if let e = job.error {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.pinkDeep)
-                Text(e == "Stopped." ? "\(job.title): stopped" : "\(job.title) failed")
+                Text(e == "Stopped." ? "\(job.title): stopped"
+                     : job.kind == .render ? "Your video didn\u{2019}t finish" : "\(job.title) failed")
                     .font(Theme.font(13, .semibold))
                 if e != "Stopped." {
                     Text(plainError(e)).font(Theme.font(12)).foregroundStyle(Theme.muted).lineLimit(1).help(e)
@@ -556,8 +564,18 @@ struct JobRow: View {
                 Image(systemName: "checkmark").foregroundStyle(Theme.pink).fontWeight(.bold)
                 Text(job.kind == .render ? "Video ready" : "Preview ready").font(Theme.font(13, .semibold))
                 Text(job.output.lastPathComponent).font(Theme.font(12)).foregroundStyle(Theme.muted).lineLimit(1)
-                Text("in \(clock(Date().timeIntervalSince(job.started)))").font(Theme.font(12)).foregroundStyle(Theme.faint)
+                    .truncationMode(.middle)
+                Text("made in \(clock(job.took))").font(Theme.font(12)).foregroundStyle(Theme.faint)
+                    .fixedSize()
+                let edited = job.kind == .render && job.snapshot.map { $0 != studio.encoded() } == true
+                if edited {
+                    Text("\u{00B7} before your last edits").font(Theme.font(12)).foregroundStyle(Theme.faint)
+                        .fixedSize()
+                }
                 Spacer()
+                if edited {
+                    Button("Make it again") { renderVideo(studio) }.buttonStyle(FlatButtonStyle())
+                }
                 Button("Play") { studio.preview = VideoItem(url: job.output, temporary: job.kind == .preview) }
                     .buttonStyle(PinkButtonStyle())
                 if job.kind == .render {
@@ -571,7 +589,9 @@ struct JobRow: View {
     }
 
     private var closeButton: some View {
-        Button { studio.job = nil } label: { Image(systemName: "xmark") }
+        Button {
+            if studio.clipJob === job { studio.clipJob = nil } else { studio.job = nil }
+        } label: { Image(systemName: "xmark") }
             .buttonStyle(.borderless).foregroundStyle(Theme.muted).help("Dismiss")
     }
 }

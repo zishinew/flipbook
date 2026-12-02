@@ -37,6 +37,12 @@ final class Studio {
     var info: ProjectInfo?
     var infoError: String?
     var pane: Pane? = .intro
+    /// the simple screen (QuickView), or every setting ("More options": the Workspace)
+    var simple = true
+    /// the section picker over the simple screen, while it's open
+    var repicking: ProjectInfo?
+    /// new scenes are being planned from other bars
+    var replanning = false
     var saved = Data()
     var alert: String?
     var job: Job?
@@ -175,11 +181,18 @@ final class Studio {
                 let found = try JSONDecoder().decode(ProjectInfo.self, from: Data(try await Backend.run(["inspect", url.path, "--json"]).utf8))
                 finishStep("\(Int(found.tempo.rounded())) BPM · \(Int(found.song_bars.rounded(.up))) bars")
                 try? await Task.sleep(for: .milliseconds(260))
-                // which part of the song the instruments, loops and drums come from (the drop, say)
-                guard let section = await pickSection(found) else {
-                    reset()
-                    withAnimation(.easeOut(duration: 0.25)) { opening = nil }
-                    return
+                // which part of the song the instruments, loops and drums come from: the drop Flipbook
+                // finds (the simple screen changes it), else you pick it
+                let section: (Int, Int)
+                if let s = found.suggested_section, s.count == 2, s[1] > s[0] {
+                    section = (Int(s[0].rounded()), Int(s[1].rounded()))
+                } else {
+                    guard let picked = await pickSection(found) else {
+                        reset()
+                        withAnimation(.easeOut(duration: 0.25)) { opening = nil }
+                        return
+                    }
+                    section = picked
                 }
                 step("Planning from bars \(section.0 + 1)\u{2013}\(section.1)")
                 let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("fltut-new-\(UUID().uuidString).json")
@@ -241,7 +254,67 @@ final class Studio {
         guard let c = sectionWaiter else { return }
         sectionWaiter = nil
         withAnimation(.easeInOut(duration: 0.35)) { opening?.picking = nil }
+        repicking = nil
         c.resume(returning: s)
+    }
+
+    /// the bars the scenes come from: [first bar, end bar), as planned
+    var section: (Int, Int)? {
+        if let a = top["section"]?.array?.compactMap(\.double), a.count == 2 { return (Int(a[0]), Int(a[1])) }
+        if let s = info?.suggested_section, s.count == 2 { return (Int(s[0].rounded()), Int(s[1].rounded())) }
+        return nil
+    }
+
+    /// other bars for the scenes: the picker over the simple screen, then the scenes planned again
+    /// from them (the intro and the plan's settings stay)
+    @MainActor
+    func changeSection() async {
+        guard let found = info, let flp = projectPath, sectionWaiter == nil, !busy, !replanning else { return }
+        let picked: (Int, Int)? = await withCheckedContinuation { c in
+            sectionWaiter = c
+            repicking = found
+        }
+        guard let s = picked, s.0 != section?.0 || s.1 != section?.1 else { return }
+        replanning = true
+        defer { replanning = false }
+        do {
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("fltut-replan-\(UUID().uuidString).json")
+            _ = try await Backend.run(["plan", flp, "--out", tmp.path, "--section", "\(s.0 + 1)-\(s.1)"])
+            guard case .object(let d) = try JSONDecoder().decode(JSON.self, from: Data(contentsOf: tmp)) else { return }
+            try? FileManager.default.removeItem(at: tmp)
+            let raw = d["scenes"]?.array?.compactMap(\.object) ?? []
+            withAnimation(Motion.snappy) {
+                scenes = raw.map { SceneItem(d: $0.filter { !introKeys.contains($0.key) }) }
+                top["section"] = d["section"] ?? .array([.number(Double(s.0)), .number(Double(s.1))])
+                pane = .intro
+            }
+        } catch {
+            alert = "Couldn't plan from bars \(s.0 + 1)\u{2013}\(s.1):\n\(error.localizedDescription)"
+        }
+    }
+
+    /// The intro with new hook words. The word timings go (they were for the old words; typing the
+    /// old text back restores them), and the voice line that says the most of the new words is
+    /// picked: "how to make melodies like ken carson" gets the "how to make melodies like" line
+    /// (unless the voice is one of your own).
+    func hookEdit(_ intro: Dict, _ v: String) -> Dict {
+        var s = intro
+        s["intro_text"] = .string(v)
+        if let o = openedHook, o.text == v {
+            if let t = o.times { s["intro_word_times"] = t }
+        } else {
+            s.removeValue(forKey: "intro_word_times")
+        }
+        let voices = info?.voices ?? []
+        let norm = v.lowercased().filter { $0.isLetter || $0.isNumber || $0.isWhitespace }
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let own = intro.str("intro_voice")
+        let ours = own == nil || voices.contains { $0.path == own }
+        if ours, let voice = voices.filter({ norm == $0.text || norm.hasPrefix($0.text + " ") })
+            .max(by: { $0.text.count < $1.text.count }) {
+            s["intro_voice"] = .string(voice.path)
+        }
+        return s
     }
 
     /// before this project goes away: a running render and unsaved changes get a say
@@ -300,6 +373,12 @@ final class Studio {
         info = nil
         infoError = nil
         pane = .intro
+        simple = true
+        repicking = nil
+        if let c = sectionWaiter {                          // a picker still open: it's gone with the project
+            sectionWaiter = nil
+            c.resume(returning: nil)
+        }
         saved = Data()
         openedHook = nil
         voiceShape = nil

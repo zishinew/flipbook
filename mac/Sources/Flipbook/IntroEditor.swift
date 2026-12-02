@@ -57,20 +57,9 @@ struct IntroEditor: View {
     }
 
     /// editing the hook drops the word timings (they belong to the old words) and picks the voice
-    /// line that says the new text, if there is one; typing the old text back restores both
+    /// line that says the most of the new text; typing the old text back restores the timings
     private func hookText(_ d: Binding<Dict>) -> Binding<String> {
-        Binding(get: { d.wrappedValue.str("intro_text") ?? "" }, set: { v in
-            var s = d.wrappedValue
-            s["intro_text"] = .string(v)
-            if let o = studio.openedHook, o.text == v {
-                if let t = o.times { s["intro_word_times"] = t }
-            } else {
-                s.removeValue(forKey: "intro_word_times")
-            }
-            let norm = v.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            if let voice = studio.info?.voices.first(where: { $0.text == norm }) { s["intro_voice"] = .string(voice.path) }
-            d.wrappedValue = s
-        })
+        Binding(get: { d.wrappedValue.str("intro_text") ?? "" }, set: { v in d.wrappedValue = studio.hookEdit(d.wrappedValue, v) })
     }
 }
 

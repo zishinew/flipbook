@@ -59,10 +59,14 @@ struct ContentView: View {
             .preferredColorScheme(.light)
     }
 
-    /// home, or the editor: the editor settles in from a touch larger, home from a touch smaller
+    /// home, the simple screen, or every setting: each settles in from a touch larger, home from a touch smaller
     @ViewBuilder private var screens: some View {
         ZStack {
-            if studio.hasPlan {
+            if studio.hasPlan && studio.simple {
+                QuickView()
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 1.012)),
+                                            removal: .opacity))
+            } else if studio.hasPlan {
                 Workspace()
                     .onAppear { if showPreview { roomForPreview() } }
                     .onChange(of: window) { if showPreview { roomForPreview() } }

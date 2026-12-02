@@ -66,14 +66,14 @@ struct TopBar: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            Button { studio.closeProject() } label: {
-                HStack(spacing: 7) {
-                    FlipbookMark(size: 13)
-                    Text("Projects")
+            Button { withAnimation(Motion.snappy) { studio.simple = true } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold))
+                    Text("Back")
                 }
             }
             .buttonStyle(BarButtonStyle())
-            .help("Back to your projects (⇧⌘W)")
+            .help("Back to the simple screen")
             Text("/").font(Theme.font(13)).foregroundStyle(Color(white: 0.8))
                 .padding(.trailing, 6)
             HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -102,13 +102,13 @@ struct TopBar: View {
                 }
                 .buttonStyle(BarButtonStyle(on: showPreview))
                 .help(showPreview ? "Hide the picture of the scene (⌥⌘P)" : "Show a picture of the scene that redraws as you edit (⌥⌘P)")
-                Button("Render video") { renderVideo(studio) }
+                Button("Make my video") { renderVideo(studio) }
                     .buttonStyle(PinkButtonStyle(compact: true))
                     .disabled(studio.busy)
                     .help(studio.chosenVideoURL.map { "Render the whole video to \(($0.path as NSString).abbreviatingWithTildeInPath). Saves the plan first. Right-click to render somewhere else. (⌘R)" }
                           ?? "Render the whole video. The first time, you choose where it goes. Saves the plan first. (⌘R)")
                     .contextMenu {
-                        Button("Render To\u{2026}") { renderVideo(studio, choosing: true) }
+                        Button("Make Video As\u{2026}") { renderVideo(studio, choosing: true) }
                         if let v = studio.chosenVideoURL, FileManager.default.fileExists(atPath: v.path) {
                             Button("Show the Video in Finder") { NSWorkspace.shared.activateFileViewerSelecting([v]) }
                         }

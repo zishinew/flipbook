@@ -73,16 +73,16 @@ private struct GuideStep {
                   art: .stems),
         GuideStep(eyebrow: "IN FLIPBOOK \u{00B7} 1 OF 3", short: "Start a project",
                   title: "Start a project from the .flp.",
-                  body: "**New project** (\u{2318}N) and choose the .flp, or drop it on the window. Pick the part of the song with everything playing (usually the drop) and Flipbook plans the scenes from it: the hook and a preview of the beat, the loop, each instrument, the drums, then the whole beat.",
+                  body: "**New project** (\u{2318}N) and choose the .flp, or drop it on the window. Flipbook finds the drop and plans the scenes from it: the hook and a preview of the beat, the loop, each instrument, the drums, then the whole beat.",
                   art: .start),
         GuideStep(eyebrow: "IN FLIPBOOK \u{00B7} 2 OF 3", short: "Write the hook",
                   title: "Write the hook.",
-                  body: "The video opens on a line spoken over a white screen, like \u{201C}how to make beats like\u{2026}\u{201D}. Type it at the top of the **Intro**, pick its recording under **Voice**, and give the key word a picture under **Key word & picture**.",
+                  body: "The video opens on a line spoken over a white screen, like \u{201C}how to make beats like\u{2026}\u{201D}. Type it in **Opening line**: the recording that says it is picked for you. **More options** has its voice, effects and the key word\u{2019}s picture.",
                   note: "Voice lines live in fltut/voices, or choose any audio file with Other file\u{2026}",
                   art: .hook),
-        GuideStep(eyebrow: "IN FLIPBOOK \u{00B7} 3 OF 3", short: "Shape it, render it",
-                  title: "Shape the scenes, then render.",
-                  body: "Click a scene to choose its bars and the sounds it plays; the preview on the right redraws as you go. **Listen** (\u{2318}L) to check it, then **Render video** (\u{2318}R) and choose where the MP4 goes. Later renders go to the same place; **Render Video As\u{2026}** (\u{21E7}\u{2318}R) picks another.",
+        GuideStep(eyebrow: "IN FLIPBOOK \u{00B7} 3 OF 3", short: "Make the video",
+                  title: "Check it, then make the video.",
+                  body: "Untick any scene you don\u{2019}t want and click one to see it in the preview. **Hear it** (\u{2318}L) to check the sound, then **Make my video** (\u{2318}R) and choose where the MP4 goes. Every other setting is under **More options**.",
                   art: .render),
     ]
 }
@@ -757,7 +757,7 @@ private struct RenderArt: View {
                 Text("Projects  /  my beat").font(Theme.font(10, .medium)).foregroundStyle(Theme.muted)
                 Spacer()
                 Label("Listen", systemImage: "headphones").font(Theme.font(10, .medium)).foregroundStyle(Theme.muted)
-                Text("Render video").font(Theme.font(10, .semibold)).foregroundStyle(.white)
+                Text("Make my video").font(Theme.font(10, .semibold)).foregroundStyle(.white)
                     .padding(.horizontal, 9).frame(height: 20).background(Theme.pink)
                     .modifier(ComeIn(index: 0, delay: 0.8))
             }
@@ -852,8 +852,8 @@ struct EditorTour: View {
         Stop(id: "preview", title: "See it as you go",
              body: "A still of the scene as it will look in the video, redrawn a moment after each change. Drag the line under it to move through the scene.",
              side: .left),
-        Stop(id: "actions", title: "Hear it, then render it",
-             body: "Listen (\u{2318}L) plays the soundtrack from the selected scene. Render video (\u{2318}R) makes the MP4: the first time, you choose where it goes. Right-click it to pick another place.",
+        Stop(id: "actions", title: "Hear it, then make it",
+             body: "Listen (\u{2318}L) plays the soundtrack from the selected scene. Make my video (\u{2318}R) makes the MP4: the first time, you choose where it goes. Right-click it to pick another place. Back returns to the simple screen.",
              side: .below),
     ]
 

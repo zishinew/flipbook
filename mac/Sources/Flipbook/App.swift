@@ -69,8 +69,11 @@ struct FlipbookApp: App {
             }
             CommandGroup(replacing: .help) {
                 Button("Flipbook Guide") { GuideModel.shared.showGuide() }
-                Button("Tour the Editor") { GuideModel.shared.startTour() }
-                    .disabled(!studio.hasPlan || studio.opening != nil)
+                Button("Tour the Editor") {
+                    if studio.hasPlan { studio.simple = false }
+                    GuideModel.shared.startTour()
+                }
+                .disabled(!studio.hasPlan || studio.opening != nil)
             }
             CommandMenu("Video") {
                 Button("Listen") { studio.listenNow() }.keyboardShortcut("l").disabled(!studio.hasPlan || studio.busy)
@@ -79,8 +82,8 @@ struct FlipbookApp: App {
                     .disabled(studio.selectedSceneID == nil || studio.busy)
                 Button(showPreview ? "Hide Preview" : "Show Preview") { withAnimation(Motion.snappy) { showPreview.toggle() } }
                     .keyboardShortcut("p", modifiers: [.command, .option]).disabled(!studio.hasPlan)
-                Button("Render Video") { renderVideo(studio) }.keyboardShortcut("r").disabled(!studio.hasPlan || studio.busy)
-                Button("Render Video As\u{2026}") { renderVideo(studio, choosing: true) }
+                Button("Make Video") { renderVideo(studio) }.keyboardShortcut("r").disabled(!studio.hasPlan || studio.busy)
+                Button("Make Video As\u{2026}") { renderVideo(studio, choosing: true) }
                     .keyboardShortcut("r", modifiers: [.command, .shift]).disabled(!studio.hasPlan || studio.busy)
                 Divider()
                 Button("Stop") { studio.stopJob() }.keyboardShortcut(".").disabled(!studio.busy)

@@ -30,10 +30,12 @@ the arrangement, or per-channel audio, so it can't build these scenes. This tool
 ## Use it
 
 **In a browser** (Windows or Mac, in Chrome or Edge): open the site's `/app` page and drop your project
-folder, or FL's *File ▸ Export ▸ Project data files* zip. It suggests the scenes from the drop, and you edit
-the plan much as in the Mac app: scenes, sounds, pictures, transitions, the hook and its voice, overlays
-(not the footage clips), reactions, your own mascot, the look, with a live preview and Listen. The plan is
-kept in the browser, and saves and opens as JSON. Then it makes the MP4 right there; nothing is uploaded.
+folder, or FL's *File ▸ Export ▸ Project data files* zip. It opens on the video it planned from the drop: a
+preview, **Make my video**, and the few things people change (the opening line, which scenes are in, the
+colour, the part of the song). **More options** has every setting, much as in the Mac app: scenes, sounds,
+pictures, transitions, the hook and its voice, overlays (not the footage clips), reactions, your own
+mascot, the look, with Listen. The plan is kept in the browser, and saves and opens as JSON (More options ▸
+Look & feel). Then it makes the MP4 right there; nothing is uploaded.
 It's this same renderer, run by Pyodide in the page (`fltut/web.py`; the page side is
 `site/lib/web-render.ts`, `site/public/flipbook-worker.js` and `site/components/editor/`), with the browser
 decoding the audio and video and encoding the MP4. On a Mac, the app:
@@ -50,25 +52,28 @@ decoding the audio and video and encoding the MP4. On a Mac, the app:
    gets a short tour of the editor; both show once, and *Help ▸ Flipbook Guide* / *Tour the Editor* bring
    them back. It opens on **Projects**: your recent plans as covers (the hook as the preview
    last drew it, else a frame of the rendered video, which plays when you rest the pointer on it). **New
-   project** (⌘N) takes an `.flp`, asks **which part of the song** the scenes come from (the whole
-   playlist with a pink window over the bars, suggested on the drop; drag it or its edges, and play it with
-   space to hear just those bars), then plans the scenes: each instrument, loop and the drums from those
-   bars. Four instruments are in the video; the rest of the ones in those bars come too, left out (click
+   project** (⌘N) takes an `.flp` and plans the scenes from the drop it finds: each instrument, loop and
+   the drums from those bars. Four instruments are in the video; the rest of the ones in those bars come too, left out (click
    their eye to put one in). **Open…** (⌘O) takes a saved plan (`.json`);
    dropping either anywhere on the window or on the icon works too. Search (⌘F, Return opens the first
    match), sort by Recent or Name, arrow keys and Return to open, Delete to take one off the list,
    right-click for Show in Finder / Play the Video. A plan that moved asks you to find it. *File ▸ Open
    Recent* has the same list. **Projects** in the top bar (or ⇧⌘W) closes the plan and goes back there,
    asking to save first if it changed.
-3. Edit it:
+3. It opens on the simple screen: the preview, **Make my video** (⌘R), **Hear it** (⌘L), the opening line
+   (the voice line that says the most of it is picked for you), the scenes (tick to keep one, click to see
+   it, type to rename it), the colour, and **the part of the song**: *Change…* shows the whole playlist with a
+   pink window over the bars (drag it or its edges, play it with space), and plans the scenes again from the
+   bars you pick, keeping the opening line and colour. **More options** (top right) opens the full editor;
+   **Back** returns. In More options:
    - **Sidebar** (left): the project at the top (click it for settings), then the intro and the scenes;
      the one you're on turns white with a pink edge. ↑ ↓ move through them, Delete removes a scene.
      Drag to reorder, **Add scene** at the bottom for a playlist, piano roll or sample scene, right-click to
      duplicate, delete, preview or listen from there. Hover a scene for its eye to leave it out of the
      video (a scene left out stays dimmed with a crossed-out eye). Hover any setting for what it does.
      Drag the hairlines between the columns to resize them.
-   - **Top bar:** Listen (⌘L), Preview video of the selected scene (⇧⌘P), the preview column (⌥⌘P) and
-     Render video (⌘R).
+   - **Top bar:** Back to the simple screen, Listen (⌘L), Preview video of the selected scene (⇧⌘P), the
+     preview column (⌥⌘P) and Make my video (⌘R).
    - **Each scene:** title and credit, the part of the song (drag the pink window over a mini FL playlist,
      drag its edge for the length), then tabs. **Sound:** **volume** (dB on top of the automatic level match: by perceived loudness (LUFS), the full beat at
      -19 and a single sound, an instrument, the drums or a sample, 2.5 LU under it); what it plays
@@ -100,10 +105,10 @@ decoding the audio and video and encoding the MP4. On a Mac, the app:
      `fltut stills` stays running and answers JSON requests on stdin (see `fltut/preview.py`).
 4. **Listen** (⌘L) mixes the whole soundtrack in a few seconds and plays it from the selected scene, with
    the scenes laid out under it to click through. **Preview scene** (⇧⌘P) renders just the selected scene
-   quickly (30 fps). **Render video** (⌘R) saves the plan and renders the full video with a progress bar.
+   quickly (30 fps). **Make my video** (⌘R) saves the plan and renders the full video with a progress bar.
    The first time, it asks where to save the MP4; the plan remembers it, so later renders go to the same
-   file. **Render Video As…** (⇧⌘R, or right-click Render video) picks another place, and so does
-   *Render to* in Settings. ⌘S saves the plan.
+   file. **Make Video As…** (⇧⌘R, or right-click Make my video in More options) picks another place, and so does
+   *Saves to* in Settings. ⌘S saves the plan.
 
 The old Tk window is still there as `python3 -m fltut gui` if the Mac app can't be built.
 

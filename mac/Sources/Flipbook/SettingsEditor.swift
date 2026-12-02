@@ -29,7 +29,7 @@ struct SettingsEditor: View {
                         Task { await studio.inspect() }
                     }) { chooseStems(studio) }
                 }
-                Field(label: "Render to", help: "Where Render video saves the MP4. You choose it the first time you render; change it here, with Video \u{25B8} Render Video As\u{2026} (\u{21E7}\u{2318}R), or by right-clicking Render video.") {
+                Field(label: "Saves to", help: "Where Make my video saves the MP4. You choose it the first time; change it here, with Video \u{25B8} Make Video As\u{2026} (\u{21E7}\u{2318}R), or by right-clicking Make my video.") {
                     PathRow(path: studio.chosenVideoURL?.path, empty: "Asked the first time you render") { chooseVideo(studio) }
                 }
                 if let m = studio.info?.missing_samples, !m.isEmpty {
@@ -161,6 +161,8 @@ private extension Int {
 /// a few accent colours as flat squares (the chosen one framed in ink), then any colour
 struct AccentPicker: View {
     @Binding var hex: String?
+    /// each square's side
+    var size: CGFloat = 18
     @State private var hovered: String?
 
     var body: some View {
@@ -170,7 +172,7 @@ struct AccentPicker: View {
             ForEach(VideoLook.presets, id: \.0) { p in
                 let on = p.0 == current
                 Button { withAnimation(Motion.quick) { hex = p.0 } } label: {
-                    Rectangle().fill(VideoLook.color(p.0)).frame(width: 18, height: 18)
+                    Rectangle().fill(VideoLook.color(p.0)).frame(width: size, height: size)
                         .padding(3)
                         .overlay(Rectangle().strokeBorder(on ? Theme.ink : hovered == p.0 ? Color(white: 0.78) : .clear,
                                                           lineWidth: 1.5))
@@ -182,7 +184,7 @@ struct AccentPicker: View {
                 .accessibilityLabel(p.1)
                 .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
             }
-            Rectangle().fill(Theme.hair).frame(width: 1, height: 18).padding(.horizontal, 6)
+            Rectangle().fill(Theme.hair).frame(width: 1, height: size).padding(.horizontal, 6)
             Button {
                 ColorPanelLink.shared.open(NSColor(VideoLook.color(current))) { c in
                     if let h = VideoLook.hex(Color(nsColor: c)) { hex = h }
@@ -194,7 +196,7 @@ struct AccentPicker: View {
                         Image(systemName: "eyedropper").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.muted)
                     }
                 }
-                .frame(width: 18, height: 18)
+                .frame(width: size, height: size)
                 .padding(3)
                 .overlay(Rectangle().strokeBorder(custom ? Theme.ink : hovered == "custom" ? Color(white: 0.78) : .clear,
                                                   lineWidth: 1.5))
@@ -398,7 +400,7 @@ func chooseVideo(_ studio: Studio, rendering: Bool = false) -> Bool {
     p.allowedContentTypes = [.mpeg4Movie]
     p.canCreateDirectories = true
     p.isExtensionHidden = false
-    p.title = rendering ? "Render Video" : "Render To"
+    p.title = rendering ? "Make Video" : "Save Video To"
     p.message = "Choose where to save the video."
     p.prompt = rendering ? "Render" : "Choose"
     p.nameFieldStringValue = studio.defaultVideoURL.lastPathComponent

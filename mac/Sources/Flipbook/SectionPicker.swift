@@ -9,15 +9,18 @@ struct SectionPicker: View {
     @Environment(Studio.self) private var studio
     let info: ProjectInfo
     let name: String
+    /// changing the bars of a plan (over the simple screen), not starting one
+    let changing: Bool
     @State private var start: Double
     @State private var end: Double
     @State private var player = SongPlayer()
 
-    init(info: ProjectInfo, name: String) {
+    init(info: ProjectInfo, name: String, section: (Int, Int)? = nil) {
         self.info = info
         self.name = name
+        changing = section != nil
         let n = max(1, ceil(info.song_bars))
-        let s = info.suggested_section ?? []
+        let s = section.map { [Double($0.0), Double($0.1)] } ?? info.suggested_section ?? []
         let a = max(0, min((s.first ?? 0).rounded(), n - 1))
         _start = State(initialValue: a)
         _end = State(initialValue: min(n, max(a + 1, (s.count > 1 ? s[1] : min(n, a + 16)).rounded())))
@@ -28,10 +31,12 @@ struct SectionPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("NEW PROJECT \u{00B7} \(name)").font(Theme.font(11, .semibold)).tracking(1.4)
+                Text(changing ? "PART OF THE SONG" : "NEW PROJECT \u{00B7} \(name)").font(Theme.font(11, .semibold)).tracking(1.4)
                     .foregroundStyle(Theme.pink).lineLimit(1).truncationMode(.middle)
                 Text("Which part of the song?").font(Theme.font(30, .medium)).foregroundStyle(Theme.ink)
-                Text("Each instrument, loop and the drums gets its scene from these bars, so pick where everything plays: usually the drop. Drag the pink window or its edges, and play it to check.")
+                Text(changing
+                     ? "The scenes come from these bars, so pick where everything plays: usually the drop. Drag the pink window or its edges, and play it to check. Your opening line and colour stay."
+                     : "Each instrument, loop and the drums gets its scene from these bars, so pick where everything plays: usually the drop. Drag the pink window or its edges, and play it to check.")
                     .font(Theme.font(14)).foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: 600, alignment: .leading)

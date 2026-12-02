@@ -34,7 +34,7 @@ export function Hero() {
         </FadeUp>
         <FadeUp delay={0.18}>
           <p className="mx-auto mt-6 max-w-[600px] text-[18px] text-balance leading-[1.45] text-muted sm:text-[20px]">
-            Open your project, pick the drop, hit render. Flipbook does all the editing.
+            Open your project. The video edits itself.
           </p>
         </FadeUp>
         <FadeUp delay={0.28} className="mt-9 flex flex-wrap items-center justify-center gap-3">

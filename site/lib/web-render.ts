@@ -27,27 +27,32 @@ export type Project = {
   files: ProjectFile[];
 };
 
-export type Scene = { title: string; on: boolean };
+export type Dict = Record<string, unknown>;
 
-/** The plan, as the page shows it. Bars count from 0; a section is [first bar, end bar). */
-export type Summary = {
+/** A plan: what fltut renders (fltut/plan.py makes one; the editor changes it). */
+export type Plan = Dict & { project: string; scenes: Dict[]; missing_samples?: string[]; section?: [number, number] };
+
+export type Channel = { index: number; name: string; kind: string; role: string; available: boolean; plays?: [number, number][] };
+export type Track = { index: number; name: string; channels: number[]; clips: [number, number, string, number][] };
+export type Pattern = { id: number; name: string; channels: number[]; notes?: number };
+export type Voice = { text: string; path: string };
+export type Reaction = { name: string; sound: string; image: string | null; seconds: number };
+
+/** The project, as the editor offers it (fltut's `inspect`). Bars count from 0. */
+export type Info = {
   name: string;
   tempo: number;
-  bars: number;
+  song_bars: number;
+  sec_per_bar: number;
+  channels: Channel[];
+  tracks: Track[];
+  patterns: Pattern[];
+  voices: Voice[];
+  reactions: Reaction[];
+  missing_samples: string[];
+  suggested_section: [number, number];
   busy: number[]; // tracks playing, per bar
-  section: [number, number];
-  suggested: [number, number];
-  scenes: Scene[];
-  hook: string;
-  credits: string;
-  voices: string[]; // what the voice lines say
-  stems: number;
-  samples: number;
-  missing: string[];
 };
-
-/** What the page changes: the hook, the credits, and which scenes are in. */
-export type Edits = { hook: string; credits: string; on: boolean[] };
 
 export type Stage = "loading" | "reading" | "decoding" | "building" | "drawing" | "joining" | "done";
 
@@ -124,17 +129,6 @@ export function findProject(files: ProjectFile[]): Project | null {
   const name = pick.path.slice(pick.path.lastIndexOf("/") + 1).replace(/\.flp$/i, "");
   // only the .flp being opened: other projects' files would just sit in memory
   return { name, flp: pick.path, files: files.filter((f) => f === pick || !/\.flp$/i.test(f.path)) };
-}
-
-/** The voice line that says this hook, as fltut/web.py voice_for finds it: the line itself, one
- *  ending the same way, or the longest one the hook starts with ("how to make beats like slayr"). */
-export function voiceFor(hook: string, voices: string[]): string | null {
-  const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-  const h = norm(hook);
-  if (!h) return null;
-  const exact = voices.find((v) => v === h) ?? voices.find((v) => v.endsWith(h) || h.endsWith(v));
-  if (exact) return exact;
-  return voices.filter((v) => h.startsWith(v + " ")).sort((x, y) => y.length - x.length)[0] ?? null;
 }
 
 // ------------------------------------------------------------------------------------------ support
@@ -242,8 +236,6 @@ let bundle: Promise<ArrayBuffer> | null = null;
 const fltutZip = () => (bundle ??= fetch("/fltut.zip", { cache: "no-cache" }).then((r) => r.arrayBuffer()));
 
 // ------------------------------------------------------------------------------------------ audio
-type PlanScene = { kind: string; title: string; audio?: unknown; subtitle?: string; intro_text?: string; skip?: boolean };
-type Plan = Record<string, unknown> & { scenes: PlanScene[]; missing_samples?: string[]; web: Record<string, unknown> };
 type Needs = { song: string[]; whole: string[]; windows: [number, number][] };
 
 /** The browser's decoding of one file: float32 stereo at 48 kHz, only `windows` of it laid end to
@@ -278,8 +270,7 @@ async function decode(bytes: ArrayBuffer, windows: [number, number][] | null): P
 export class Session {
   private workers: Py[] = [];
   private stopped = false;
-  private plan: Plan | null = null;
-  private needs: Needs | null = null;
+  private uploads = new Map<string, ArrayBuffer>(); // files the page added, by their path in the renderer
 
   constructor(private project: Project) {}
 
@@ -309,41 +300,55 @@ export class Session {
     await py.call("boot", { zip }, [zip]);
     const { files, transfer } = await this.standIns();
     await py.call("files", { files }, transfer);
+    if (this.uploads.size) {
+      const up = [...this.uploads].map(([path, data]) => ({ path, data: data.slice(0) }));
+      await py.call("upload", { files: up }, up.map((u) => u.data));
+    }
   }
 
   /** read the project and suggest the video (scenes from the drop) */
-  async open(onProgress: (p: Progress) => void): Promise<Summary> {
+  async open(onProgress: (p: Progress) => void): Promise<{ info: Info; plan: Plan }> {
     onProgress({ stage: "loading" });
     const py = this.spawn();
     await this.boot(py);
     this.check();
     onProgress({ stage: "reading" });
-    return this.replan({});
+    const out = await py.call<{ info: Info; plan: Plan }>("open", { project: this.project.flp, fps: FPS });
+    this.check();
+    return out;
   }
 
-  /** plan again: the scenes from `section` (the drop without one), keeping the hook and credits */
-  async replan(args: { section?: [number, number]; hook?: string; credits?: string }): Promise<Summary> {
-    const { plan, needs } = await this.workers[0].call<{ plan: Plan; needs: Needs }>("plan", {
-      project: this.project.flp,
-      fps: FPS,
-      ...args,
-    });
-    this.check();
-    this.plan = plan;
-    this.needs = needs;
-    const web = plan.web as Pick<Summary, "name" | "tempo" | "bars" | "busy" | "section" | "suggested" | "voices">;
-    const intro = plan.scenes.find((s) => s.intro_text !== undefined);
-    const credited = plan.scenes.find((s) => s.kind === "playlist" && s.audio === "mix");
-    return {
-      ...web,
-      name: web.name || this.project.name,
-      scenes: plan.scenes.map((s) => ({ title: s.title.replace(/\s*\n\s*/g, " "), on: !s.skip })),
-      hook: intro?.intro_text ?? "",
-      credits: credited?.subtitle ?? "",
-      stems: needs.song.length,
-      samples: needs.whole.filter((p) => p.startsWith(ROOT)).length,
-      missing: plan.missing_samples ?? [],
-    };
+  /** the plan again, its scenes from `section` ([first bar, end bar)) */
+  async replan(section: [number, number]): Promise<Plan> {
+    return this.workers[0].call<Plan>("plan", { project: this.project.flp, section, fps: FPS });
+  }
+
+  private urls = new Map<string, Promise<string>>();
+
+  /** a file the renderer has (a voice line in the bundle, the project's audio, an upload), as a URL
+   *  the page can play or show */
+  url(path: string): Promise<string> {
+    let u = this.urls.get(path);
+    if (!u) {
+      u = (async () => {
+        const up = this.uploads.get(path);
+        const f = this.project.files.find((x) => x.path === path);
+        const data = up ? up.slice(0) : f ? await f.file.arrayBuffer() : (await this.workers[0].call<{ data: ArrayBuffer }>("read", { path })).data;
+        return URL.createObjectURL(new Blob([data]));
+      })();
+      u.catch(() => this.urls.delete(path));
+      this.urls.set(path, u);
+    }
+    return u;
+  }
+
+  /** a file of the page's (a voice line, a picture) for the renderer; returns its path there */
+  async upload(name: string, file: Blob): Promise<string> {
+    const data = await file.arrayBuffer();
+    const path = `/uploads/${this.uploads.size}/${name.replace(/[\\/]/g, "_")}`;
+    this.uploads.set(path, data);
+    await this.workers[0].call("upload", { files: [{ path, data: data.slice(0) }] });
+    return path;
   }
 
   private check() {
@@ -356,19 +361,12 @@ export class Session {
     this.workers = [];
   }
 
-  /** make the video with the page's edits: an MP4 (H.264 + AAC), 1080×1920 at 60 fps */
-  async render(edits: Edits, onProgress: (p: Progress) => void): Promise<Blob> {
+  /** make the video: an MP4 (H.264 + AAC), 1080x1920 at 60 fps */
+  async render(plan: Plan, onProgress: (p: Progress) => void): Promise<Blob> {
     const builder = this.workers[0];
     onProgress({ stage: "decoding" });
-    const { plan, needs } = await builder.call<{ plan: Plan; needs: Needs }>("edit", {
-      plan: this.plan,
-      hook: edits.hook,
-      credits: edits.credits,
-      skip: edits.on.map((on) => !on),
-    });
+    const needs = await builder.call<Needs>("needs", { plan });
     this.check();
-    this.plan = plan;
-    this.needs = needs;
     const bytesOf = new Map(this.project.files.map((f) => [f.path, f.file]));
     const config = await videoConfig();
 
@@ -544,7 +542,10 @@ export class Session {
     onProgress({ stage: "joining" });
     video.close();
     await output.finalize();
-    this.stop();
+    // the helpers go; the first worker stays, for the next render
+    for (const w of this.workers.slice(1)) w.kill();
+    this.workers = [builder];
+    await builder.call("free");
     onProgress({ stage: "done" });
     return new Blob([(output.target as MB.BufferTarget).buffer!], { type: "video/mp4" });
   }

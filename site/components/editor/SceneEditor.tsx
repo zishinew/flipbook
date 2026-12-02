@@ -1,0 +1,513 @@
+"use client";
+/* One scene: its title, part of the song, and the Sound / Picture / Transition tabs (as the Mac app's
+   SceneEditor.swift). Every change goes through `settle`, so a piano roll follows its sounds. */
+import { useState } from "react";
+import type { Dict, Info } from "@/lib/web-render";
+import { channelName, flag, ints, kindName, num, scenePatterns, set, storePatterns, str } from "@/lib/plan";
+import { ChannelPicker, SongMap, TrackPicker } from "./Pickers";
+import { Check, Field, NumberInput, Section, Segments, Select, Slider, Tabs, TextInput, textButton } from "./ui";
+
+export type SceneTab = "sound" | "picture" | "transition";
+
+export function SceneEditor({
+  d,
+  n,
+  first,
+  info,
+  top,
+  tab,
+  onTab,
+  onChange,
+  onDuplicate,
+  onDelete,
+  extraTabs = [],
+  renderExtra,
+}: {
+  d: Dict;
+  n: number;
+  first: boolean;
+  info: Info;
+  top: Dict;
+  tab: string;
+  onTab: (t: string) => void;
+  onChange: (d: Dict) => void;
+  onDuplicate: () => void;
+  onDelete: () => void;
+  extraTabs?: [string, string][];
+  renderExtra?: (tab: string) => React.ReactNode;
+}) {
+  const kind = str(d, "kind", "playlist");
+  const [json, setJson] = useState<string | null>(null);
+  const [jsonError, setJsonError] = useState("");
+  const setKey = (k: string, v: unknown) => onChange(set(d, k, v));
+
+  return (
+    <div className="flex flex-col gap-9">
+      <div>
+        <div className="flex items-center gap-4">
+          <span className="text-[11px] font-semibold tracking-[0.12em] text-pink uppercase">
+            {n ? `Scene ${n}` : "Left out"} · {kindName[kind] ?? kind}
+          </span>
+          <span className="flex-1" />
+          <Check checked={!d.skip} onChange={(on) => setKey("skip", on ? undefined : true)}>
+            In the video
+          </Check>
+        </div>
+        <textarea
+          className="mt-3 w-full resize-none bg-transparent text-[30px] leading-[1.15] font-semibold tracking-[-0.02em] text-ink outline-none placeholder:text-faint"
+          rows={Math.min(3, str(d, "title").split("\n").length)}
+          value={str(d, "title")}
+          placeholder="Title"
+          onChange={(e) => setKey("title", e.target.value)}
+        />
+        <input
+          className="mt-1 w-full bg-transparent text-[16px] text-muted outline-none placeholder:text-faint"
+          value={str(d, "subtitle")}
+          placeholder="Subtitle or credit, e.g. @yourname"
+          onChange={(e) => setKey("subtitle", e.target.value)}
+        />
+        <div className="mt-4 flex flex-wrap gap-5">
+          <button type="button" className={textButton} onClick={onDuplicate}>
+            Duplicate
+          </button>
+          <button type="button" className={textButton} onClick={() => setJson(JSON.stringify(d, null, 2))}>
+            Edit as JSON
+          </button>
+          <button type="button" className={textButton} onClick={onDelete}>
+            Delete
+          </button>
+        </div>
+      </div>
+
+      {json !== null && (
+        <Section title="Scene as JSON" aside="Every setting, including the ones not shown here.">
+          <textarea
+            className="h-[360px] w-full rounded-[16px] bg-field p-4 font-mono text-[12.5px] leading-[1.5] text-ink outline-none"
+            value={json}
+            spellCheck={false}
+            onChange={(e) => setJson(e.target.value)}
+          />
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              className="h-9 rounded-full bg-ink px-4 text-[14px] font-semibold text-white"
+              onClick={() => {
+                try {
+                  const v = JSON.parse(json);
+                  if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("Needs to be a JSON object { … }");
+                  onChange(v);
+                  setJson(null);
+                  setJsonError("");
+                } catch (e) {
+                  setJsonError(e instanceof Error ? e.message : String(e));
+                }
+              }}
+            >
+              Apply
+            </button>
+            <button type="button" className={textButton} onClick={() => setJson(null)}>
+              Cancel
+            </button>
+            {jsonError && <span className="text-[13px] text-pink-deep">{jsonError}</span>}
+          </div>
+        </Section>
+      )}
+
+      <SongSection d={d} info={info} onChange={onChange} />
+
+      <div className="flex flex-col gap-7">
+        <Tabs
+          value={tab}
+          onChange={onTab}
+          tabs={[["sound", "Sound"], ["picture", "Picture"], ["transition", "Transition"], ...extraTabs]}
+        />
+        <div className="flex flex-col gap-6">
+          {tab === "sound" && <SoundSection d={d} info={info} kind={kind} top={top} onChange={onChange} />}
+          {tab === "picture" && <PictureSection d={d} info={info} kind={kind} onChange={onChange} />}
+          {tab === "transition" && <TransitionSection d={d} info={info} first={first} top={top} onChange={onChange} />}
+          {renderExtra?.(tab)}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------------------------------ part of the song
+function SongSection({ d, info, onChange }: { d: Dict; info: Info; onChange: (d: Dict) => void }) {
+  const sample = d.audio === "sample";
+  const song = Math.max(1, Math.ceil(info.song_bars));
+  const lit = (() => {
+    let heard: Set<number>;
+    if (d.audio === "mix" || d.audio === undefined) heard = new Set(info.channels.map((c) => c.index));
+    else if (sample) heard = new Set([num(d, "channel", -1)]);
+    else heard = new Set(ints(d, "audio") ?? []);
+    return new Set(info.tracks.filter((t) => t.channels.some((c) => heard.has(c))).map((t) => t.index));
+  })();
+  const bars = num(d, "bars", 4);
+  return (
+    <Section title="Part of the song">
+      {sample ? (
+        <>
+          <Field label="Starts" help="Plays the sample file itself, from this many seconds in.">
+            <NumberInput value={num(d, "sample_offset", 0)} min={0} max={600} step={0.5} unit="s" onChange={(v) => onChange(set(d, "sample_offset", v || undefined))} />
+          </Field>
+          <Field label="Length">
+            <NumberInput value={bars} min={1} max={128} unit="bars" onChange={(v) => onChange(set(d, "bars", v))} />
+          </Field>
+        </>
+      ) : (
+        <>
+          <SongMap
+            info={info}
+            start={num(d, "start_bar", 0)}
+            bars={bars}
+            lit={lit}
+            marker={typeof d.drop_fx_bar === "number" ? d.drop_fx_bar : undefined}
+            onChange={(s, b) => onChange({ ...d, start_bar: s, bars: b })}
+          />
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+            <span className="flex items-center gap-2 text-[14px] text-muted">
+              From bar
+              <NumberInput value={num(d, "start_bar", 0) + 1} min={1} max={song} onChange={(v) => onChange(set(d, "start_bar", Math.max(0, v - 1)))} />
+            </span>
+            <span className="flex items-center gap-2 text-[14px] text-muted">
+              for
+              <NumberInput value={bars} min={1} max={song} unit="bars" onChange={(v) => onChange(set(d, "bars", v))} />
+            </span>
+            <span className="text-[13px] text-faint tabular-nums">{(bars * info.sec_per_bar).toFixed(1)} s</span>
+          </div>
+        </>
+      )}
+    </Section>
+  );
+}
+
+// ------------------------------------------------------------------------------------------ sound
+function SoundSection({ d, info, kind, top, onChange }: { d: Dict; info: Info; kind: string; top: Dict; onChange: (d: Dict) => void }) {
+  type Source = "mix" | "sounds" | "sample";
+  const source: Source = d.audio === "mix" || d.audio === undefined ? "mix" : d.audio === "sample" ? "sample" : "sounds";
+  const chosen = ints(d, "audio") ?? [];
+  const setSource = (v: Source) => {
+    if (v === "mix") return onChange(set(d, "audio", "mix"));
+    if (v === "sample") return onChange(set(d, "audio", "sample"));
+    let chans: number[] = [];
+    if (kind === "pianoroll") chans = ints(d, "channels") ?? [];
+    else if (kind === "waveform" && typeof d.channel === "number") chans = [d.channel];
+    else {
+      const tr = ints(d, "tracks");
+      if (tr) chans = [...new Set(info.tracks.filter((t) => tr.includes(t.index)).flatMap((t) => t.channels))].sort((a, b) => a - b);
+    }
+    onChange(set(d, "audio", chans));
+  };
+  return (
+    <>
+      <Field label="Volume" help="On top of the automatic level matching.">
+        <Slider value={num(d, "gain_db", 0)} min={-18} max={12} step={0.5} def={0} unit="dB" onChange={(v) => onChange(set(d, "gain_db", v || undefined))} />
+      </Field>
+      <Field label="Plays">
+        <Segments<Source>
+          value={source}
+          onChange={setSource}
+          options={[["mix", "Full mix"], ["sounds", "Chosen sounds"], ...(kind === "waveform" ? [["sample", "Raw sample"] as [Source, string]] : [])]}
+        />
+      </Field>
+      {source !== "mix" && (
+        <Field label="Master chain">
+          <Check checked={flag(d, "master", flag(top, "master", true))} onChange={(v) => onChange(set(d, "master", v))}>
+            Through my master chain
+          </Check>
+        </Field>
+      )}
+      {source === "sounds" && (
+        <div className="sm:pl-[174px]">
+          <div className="mb-3 flex items-center gap-4 text-[13px] text-muted">
+            {chosen.length} of {info.channels.length} sounds
+            {kind === "playlist" && (ints(d, "tracks") ?? []).length > 0 && (
+              <button
+                type="button"
+                className={textButton}
+                onClick={() => {
+                  const tr = ints(d, "tracks")!;
+                  onChange(set(d, "audio", [...new Set(info.tracks.filter((t) => tr.includes(t.index)).flatMap((t) => t.channels))].sort((a, b) => a - b)));
+                }}
+              >
+                Match the tracks shown
+              </button>
+            )}
+          </div>
+          <ChannelPicker value={chosen} onChange={(v) => onChange(set(d, "audio", v))} channels={info.channels} window={[num(d, "start_bar", 0), num(d, "bars", 4)]} />
+        </div>
+      )}
+    </>
+  );
+}
+
+// ------------------------------------------------------------------------------------------ picture
+function PictureSection({ d, info, kind, onChange }: { d: Dict; info: Info; kind: string; onChange: (d: Dict) => void }) {
+  const setKind = (k: string) => {
+    if (k === kind) return;
+    let s: Dict = { ...d, kind: k };
+    if (k === "pianoroll" && s.pattern === undefined && info.patterns[0]) s = { ...s, pattern: info.patterns[0].id, channels: info.patterns[0].channels };
+    else if (k === "waveform" && s.channel === undefined) {
+      const c = info.channels.find((x) => x.role === "loop") ?? info.channels[0];
+      if (c) s = { ...s, channel: c.index, label: c.name };
+    } else if (k === "playlist" && s.tracks === undefined) s.tracks = "all";
+    if (s.audio === "sample" && k !== "waveform") s.audio = "mix";
+    onChange(s);
+  };
+  return (
+    <>
+      <Field label="Screen">
+        <Segments value={kind} onChange={setKind} options={[["playlist", "Playlist"], ["pianoroll", "Piano roll"], ["waveform", "Sample waveform"]]} />
+      </Field>
+      {kind === "pianoroll" ? <PianoRoll d={d} info={info} onChange={onChange} /> : kind === "waveform" ? <Waveform d={d} info={info} onChange={onChange} /> : <Playlist d={d} info={info} onChange={onChange} />}
+    </>
+  );
+}
+
+function Playlist({ d, info, onChange }: { d: Dict; info: Info; onChange: (d: Dict) => void }) {
+  const style = str(d, "style", "flat");
+  const all = d.tracks === undefined || d.tracks === "all";
+  const heard = ints(d, "audio");
+  return (
+    <>
+      <Field
+        label="Look"
+        help={style === "cam" ? "Filmed by a camera: close angles that punch on the kick and tilt on the clap." : "The flat FL playlist sliding in."}
+      >
+        <Segments value={style === "3d" ? "cam" : style} onChange={(v) => onChange(set(d, "style", v === "flat" ? undefined : v))} options={[["flat", "Flat"], ["cam", "Camera"]]} />
+      </Field>
+      {style !== "flat" && (
+        <Field label="New angle every">
+          <NumberInput value={num(d, "shot_bars", 2)} min={0.5} max={16} step={0.5} unit="bars" onChange={(v) => onChange(set(d, "shot_bars", v))} />
+        </Field>
+      )}
+      <Field label="Tracks shown">
+        <Segments
+          value={all}
+          onChange={(v) => {
+            if (v) return onChange(set(d, "tracks", "all"));
+            const h = new Set(heard ?? []);
+            const p = info.tracks.filter((t) => t.channels.some((c) => h.has(c))).map((t) => t.index);
+            onChange(set(d, "tracks", p.length ? p : info.tracks.map((t) => t.index)));
+          }}
+          options={[[true, "All tracks"], [false, "Chosen tracks"]]}
+        />
+      </Field>
+      {!all && (
+        <div className="sm:pl-[174px]">
+          {heard && (
+            <button
+              type="button"
+              className={`mb-3 ${textButton}`}
+              onClick={() => onChange(set(d, "tracks", info.tracks.filter((t) => t.channels.some((c) => heard.includes(c))).map((t) => t.index)))}
+            >
+              Match the sounds playing
+            </button>
+          )}
+          <TrackPicker value={ints(d, "tracks") ?? []} onChange={(v) => onChange(set(d, "tracks", v))} info={info} />
+        </div>
+      )}
+      <Field label="Extras">
+        <div className="flex h-10 flex-wrap items-center gap-6">
+          <Check checked={flag(d, "visualizer")} onChange={(v) => onChange(set(d, "visualizer", v))}>
+            Waveform box
+          </Check>
+          <Check checked={flag(d, "flower")} onChange={(v) => onChange(set(d, "flower", v))}>
+            Sakura flower
+          </Check>
+        </div>
+      </Field>
+      <Field label="Playhead at">
+        <Slider
+          value={num(d, "playhead", 0.33)}
+          min={0}
+          max={0.6}
+          step={0.01}
+          def={0.33}
+          format={(v) => (v < 0.08 ? "far left" : v < 0.25 ? "left" : v < 0.42 ? "a third in" : "middle")}
+          onChange={(v) => onChange(set(d, "playhead", v))}
+        />
+      </Field>
+      <Field label="Bars on screen">
+        <NumberInput value={num(d, "visible_bars", 3)} min={1} max={16} step={0.5} unit="bars" onChange={(v) => onChange(set(d, "visible_bars", v === 3 ? undefined : v))} />
+      </Field>
+      <Field label="Room under title">
+        <Slider value={num(d, "title_gap", 26)} min={0} max={160} step={2} def={26} unit="px" onChange={(v) => onChange(set(d, "title_gap", v))} />
+      </Field>
+    </>
+  );
+}
+
+function PianoRoll({ d, info, onChange }: { d: Dict; info: Info; onChange: (d: Dict) => void }) {
+  const list = scenePatterns(d);
+  const pat = (id: number) => info.patterns.find((p) => p.id === id);
+  const chans = (xs: number[]) => new Set(xs.flatMap((id) => pat(id)?.channels ?? []));
+  // shows these patterns instead: the sounds (and notes) of the ones that went go too, new ones' come in
+  const show = (next: number[], title?: string) => {
+    const before = scenePatterns(d);
+    const gone = [...chans(before)].filter((c) => !chans(next).has(c));
+    const added = next.filter((id) => !before.includes(id)).flatMap((id) => pat(id)?.channels ?? []);
+    const update = (l: number[]) => [...l.filter((c) => !gone.includes(c)), ...added.filter((c) => !l.includes(c))];
+    let s = storePatterns(d, next);
+    s = set(s, "channels", update(ints(d, "channels") ?? [...chans(before)].sort((a, b) => a - b)));
+    const a = ints(d, "audio");
+    if (a) s = set(s, "audio", update(a));
+    if (title !== undefined) s = set(s, "title", title);
+    onChange(s);
+  };
+  const several = [...chans(list)];
+  return (
+    <>
+      <Field
+        label={list.length > 1 ? "Patterns" : "Pattern"}
+        help={ints(d, "audio") ? "Follows the sounds this scene plays. Two or more stack, one above the other." : "Two or more stack, one above the other."}
+      >
+        <div className="flex flex-col gap-2">
+          {list.map((id, i) => (
+            <div key={`${i}-${id}`} className="flex items-center gap-3">
+              <Select
+                value={id}
+                options={info.patterns.map((p) => [p.id, p.name] as [number, string])}
+                onChange={(v) => {
+                  const next = list.map((x, k) => (k === i ? v : x));
+                  const o = pat(id);
+                  const title = next.length === 1 && o && str(d, "title").toLowerCase() === o.name.toLowerCase() ? pat(v)?.name.toLowerCase() : undefined;
+                  show(next, title);
+                }}
+              />
+              {list.length > 1 && (
+                <button type="button" className="text-[13px] text-faint hover:text-ink" onClick={() => show(list.filter((_, k) => k !== i))}>
+                  Remove
+                </button>
+              )}
+            </div>
+          ))}
+          {info.patterns.some((p) => !list.includes(p.id)) && (
+            <Select
+              value={-1}
+              options={[[-1, "Show another pattern…"] as [number, string], ...info.patterns.filter((p) => !list.includes(p.id)).map((p) => [p.id, p.name] as [number, string])]}
+              onChange={(v) => v >= 0 && show([...list, v])}
+            />
+          )}
+        </div>
+      </Field>
+      {list.some((id) => (pat(id)?.channels.length ?? 0) > 1) && (
+        <Field label="Notes from">
+          <ChannelPicker value={ints(d, "channels") ?? []} onChange={(v) => onChange(set(d, "channels", v))} channels={info.channels.filter((c) => several.includes(c.index))} />
+        </Field>
+      )}
+      <Field label="Bars on screen">
+        <NumberInput value={num(d, "visible_bars", 2)} min={1} max={16} step={0.5} unit="bars" onChange={(v) => onChange(set(d, "visible_bars", v === 2 ? undefined : v))} />
+      </Field>
+    </>
+  );
+}
+
+function Waveform({ d, info, onChange }: { d: Dict; info: Info; onChange: (d: Dict) => void }) {
+  const ch = num(d, "channel", -1);
+  return (
+    <>
+      <Field label="Sample">
+        <Select
+          value={ch}
+          options={info.channels.filter((c) => c.kind !== "plugin").map((c) => [c.index, c.name] as [number, string])}
+          onChange={(i) => {
+            const c = info.channels.find((x) => x.index === i);
+            if (!c) return;
+            const old = info.channels.find((x) => x.index === ch);
+            let s = set(d, "channel", i);
+            if (d.label === undefined || d.label === old?.name) s = set(s, "label", c.name);
+            if (Array.isArray(d.audio)) s = set(s, "audio", [i]);
+            onChange(s);
+          }}
+        />
+      </Field>
+      <Field label="Label">
+        <TextInput className="max-w-[340px]" value={str(d, "label")} placeholder="Name shown on the waveform" onChange={(v) => onChange(set(d, "label", v))} />
+      </Field>
+    </>
+  );
+}
+
+// ------------------------------------------------------------------------------------------ transition
+function TransitionSection({ d, info, first, top, onChange }: { d: Dict; info: Info; first: boolean; top: Dict; onChange: (d: Dict) => void }) {
+  const seamless = flag(d, "seamless") && !first;
+  const enter = str(d, "enter", "build");
+  const fx = info.channels.filter((c) => c.role === "fx" || c.role === "drums" || c.role === "melodic");
+  const [open, setOpen] = useState<"drop" | "ring" | null>(null);
+  const names = (l: number[]) => (l.length ? l.map((i) => channelName(info, i)).join(", ") : "None");
+  const dropFx = ints(d, "drop_fx") ?? [];
+  const ring = ints(d, "ring_out") ?? [];
+  return (
+    <>
+      {!first && (
+        <Field label="Flow" help={seamless ? "No gap, no fade: the music never stops between the two scenes." : undefined}>
+          <div className="flex h-10 items-center">
+            <Check checked={seamless} onChange={(v) => onChange(set(d, "seamless", v || undefined))}>
+              Carry straight on from the scene before
+            </Check>
+          </div>
+        </Field>
+      )}
+      <Field
+        label="Comes in"
+        help={enter === "drop" ? "Lands whole on the first beat, with a zoom punch." : enter === "cut" ? "Appears at once, no build." : "Pieces slide in one after another."}
+      >
+        <Segments value={enter} onChange={(v) => onChange(set(d, "enter", v))} options={[["build", "Builds in"], ["drop", "Drop"], ["cut", "Cut"]]} />
+      </Field>
+      {!seamless && !first && (
+        <Field label="Silence before">
+          <Slider value={num(d, "gap", num(top, "gap", 0.4))} min={0} max={2} step={0.05} def={num(top, "gap", 0.4)} unit="s" onChange={(v) => onChange(set(d, "gap", v))} />
+        </Field>
+      )}
+      <Field label="Fade out">
+        <Slider value={num(d, "fade_out", num(top, "fade", 0.3))} min={0} max={4} step={0.05} def={num(top, "fade", 0.3)} unit="s" onChange={(v) => onChange(set(d, "fade_out", v))} />
+      </Field>
+      <Field label="Drop FX" help="Sounds from the song (risers, crashes) that land on this scene's first beat.">
+        <div className="flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1">
+          <span className={`text-[14px] ${dropFx.length ? "text-ink" : "text-faint"}`}>{names(dropFx)}</span>
+          <button type="button" className={textButton} onClick={() => setOpen(open === "drop" ? null : "drop")}>
+            {open === "drop" ? "Done" : "Choose"}
+          </button>
+        </div>
+        {open === "drop" && (
+          <div className="mt-3 flex flex-col gap-4">
+            <span className="flex items-center gap-2 text-[14px] text-muted">
+              Taken from bar
+              <NumberInput
+                value={num(d, "drop_fx_bar", num(d, "start_bar", 0)) + 1}
+                min={1}
+                max={Math.max(1, Math.ceil(info.song_bars))}
+                onChange={(v) => onChange(set(d, "drop_fx_bar", Math.max(0, v - 1)))}
+              />
+            </span>
+            <ChannelPicker
+              value={dropFx}
+              channels={fx}
+              roles={["fx", "drums", "melodic"]}
+              onChange={(v) => {
+                let s = set(d, "drop_fx", v.length ? [...v].sort((a, b) => a - b) : undefined);
+                if (v.length && s.drop_fx_bar === undefined) s = set(s, "drop_fx_bar", num(d, "start_bar", 0));
+                onChange(s);
+              }}
+            />
+          </div>
+        )}
+      </Field>
+      <Field label="Build-up out" help="Sounds that keep ringing into the next scene when it carries straight on.">
+        <div className="flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1">
+          <span className={`text-[14px] ${ring.length ? "text-ink" : "text-faint"}`}>{names(ring)}</span>
+          <button type="button" className={textButton} onClick={() => setOpen(open === "ring" ? null : "ring")}>
+            {open === "ring" ? "Done" : "Choose"}
+          </button>
+        </div>
+        {open === "ring" && (
+          <div className="mt-3">
+            <ChannelPicker value={ring} channels={fx} roles={["fx", "drums", "melodic"]} onChange={(v) => onChange(set(d, "ring_out", v.length ? [...v].sort((a, b) => a - b) : undefined))} />
+          </div>
+        )}
+      </Field>
+    </>
+  );
+}

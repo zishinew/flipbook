@@ -176,6 +176,8 @@ def letter_mask(m: np.ndarray, size: float) -> np.ndarray:
 
 @lru_cache(maxsize=64)
 def accent_font(name: str, size: int):
+    if name and name not in ACCENT_FONTS and os.path.isfile(os.path.expanduser(name)):   # a font file of your own
+        return ImageFont.truetype(os.path.expanduser(name), size)
     path, idx = ACCENT_FONTS.get(name, ACCENT_FONTS[ACCENT_FONT])
     path = os.path.expanduser(path)
     if not os.path.exists(path):                 # not installed here: fall back to the page's type

@@ -332,16 +332,27 @@ def plan_project(project: str, hook: str = HOOK, fps: int = 60, section=None, cr
     """the plan the Mac app would suggest: the scenes from `section` ([first bar, end bar), from 0),
     or from the drop without one"""
     proj = flp.load(project)
-    suggested = planmod.suggest_section(proj)
-    sec = (int(section[0]), int(section[1])) if section else suggested
+    sec = (int(section[0]), int(section[1])) if section else planmod.suggest_section(proj)
     pl = planmod.make_plan(proj, hook=hook, credits=credits, fps=fps, section=sec if sec[1] > sec[0] else None)
-    edit(pl, hook=hook)
-    pl["web"] = {"name": proj.name, "tempo": proj.tempo, "bars": round(float(proj.song_bars), 2),
-                 "section": [int(x) for x in pl.get("section", sec)],
-                 "suggested": [int(x) for x in suggested],
-                 "busy": [len(a) for a in planmod._active_matrix(proj)],     # tracks playing, per bar
-                 "voices": sorted(A.voice_lines())}
-    return pl
+    return edit(pl, hook=hook)
+
+
+def project_info(project: str) -> dict:
+    """everything the editor offers as choices (the Mac app's `fltut inspect`), plus how busy each
+    bar is (tracks playing) for the section picker"""
+    from .__main__ import inspect
+    info = inspect(project)
+    info["busy"] = [len(a) for a in planmod._active_matrix(flp.load(project))]
+    return info
+
+
+def reset() -> None:
+    """forget the last render's decoded audio and windows, so the next plan decodes its own"""
+    import shutil
+    shutil.rmtree(DECODED, ignore_errors=True)
+    A._cache.clear()
+    WINDOWS.clear()
+    SONG_FILES.clear()
 
 
 def edit(plan: dict, hook: str | None = None, credits: str | None = None, skip: list | None = None) -> dict:

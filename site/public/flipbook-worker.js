@@ -17,17 +17,18 @@ const PY = `
 import json, os
 from fltut import web
 
+def open_project(args):
+    a = json.loads(args)
+    return json.dumps({"info": web.project_info(a["project"]),
+                       "plan": web.plan_project(a["project"], fps=int(a.get("fps") or 60))})
+
 def plan(args):
     a = json.loads(args)
-    hook = a.get("hook")
-    p = web.plan_project(a["project"], web.HOOK if hook is None else hook, int(a.get("fps") or 60),
-                         a.get("section"), a.get("credits") or "")
-    return json.dumps({"plan": p, "needs": web.needs(p)})
+    return json.dumps(web.plan_project(a["project"], fps=int(a.get("fps") or 60), section=a.get("section")))
 
-def edit(args):
-    a = json.loads(args)
-    p = web.edit(a["plan"], a.get("hook"), a.get("credits"), a.get("skip"))
-    return json.dumps({"plan": p, "needs": web.needs(p)})
+def needs(plan_json):
+    web.reset()
+    return json.dumps(web.needs(json.loads(plan_json)))
 
 JOB = None
 
@@ -52,6 +53,11 @@ def build(plan_json, memo_path):
         JOB.track.tofile("/tmp/track.f32")
         JOB.track = None
     return json.dumps(out)
+
+def free():
+    global JOB
+    JOB = None
+    web.reset()
 
 def warm(f):
     JOB.warm(int(f))
@@ -105,14 +111,31 @@ const handlers = {
     return {};
   },
 
-  // the suggested plan, from `section` ([first bar, end bar)) when given, else from the drop
-  plan({ project, hook, credits, section, fps }) {
-    return { result: JSON.parse(api.get("plan")(JSON.stringify({ project, hook, credits, section, fps }))) };
+  // the project's sounds, tracks, patterns and voice lines, and the plan it suggests
+  open({ project, fps }) {
+    return { result: JSON.parse(api.get("open_project")(JSON.stringify({ project, fps }))) };
   },
 
-  // the page's edits on a plan: hook, credits, scenes left out
-  edit({ plan, hook, credits, skip }) {
-    return { result: JSON.parse(api.get("edit")(JSON.stringify({ plan, hook, credits, skip }))) };
+  // the suggested plan, with its scenes from `section` ([first bar, end bar))
+  plan({ project, section, fps }) {
+    return { result: JSON.parse(api.get("plan")(JSON.stringify({ project, section, fps }))) };
+  },
+
+  // the audio a plan plays (forgetting the last render's)
+  needs({ plan }) {
+    return { result: JSON.parse(api.get("needs")(JSON.stringify(plan))) };
+  },
+
+  // files the page adds (a voice line, pictures), where the plan points at them
+  upload({ files }) {
+    for (const f of files) write(f.path, new Uint8Array(f.data));
+    return {};
+  },
+
+  // done with a render: free the scenes, keep Flipbook loaded for the next one
+  free() {
+    api.get("free")();
+    return {};
   },
 
   build({ plan, memo }) {

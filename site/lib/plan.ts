@@ -1,0 +1,200 @@
+/* The plan, as the editor holds it: the same split the Mac app makes (mac/Sources/Flipbook/Studio.swift).
+   The intro's keys live apart from the scenes and go on the first scene in the video when the plan is
+   rendered; the plan's own settings ("top") are everything but the scenes. */
+import type { Dict, Info, Plan } from "./web-render";
+
+export const INTRO_KEYS = new Set([
+  "intro_text", "intro_voice", "pre_roll", "intro_word_times", "hook_accent", "hook_images", "hook_font",
+  "hook_color", "voice_gain", "voice_db", "intro_seconds", "voice_crush", "voice_crush_on", "voice_stutter",
+  "voice_stutter_beats", "voice_pitch", "voice_pitch_tape", "voice_eq", "drop_gap", "pre_curve", "pre_db",
+  "pre_duck", "intro_overlays",
+  // older plans' voice EQ
+  "voice_low_db", "voice_mid_db", "voice_mid_hz", "voice_high_db", "voice_low_cut", "voice_high_cut",
+]);
+
+export type SceneItem = { id: string; d: Dict };
+export type Draft = { top: Dict; intro: Dict; scenes: SceneItem[] };
+
+let ids = 0;
+const newId = () => `s${++ids}`;
+
+const pick = (d: Dict, keep: (k: string) => boolean): Dict =>
+  Object.fromEntries(Object.entries(d).filter(([k]) => keep(k)));
+
+export function fromPlan(plan: Plan): Draft {
+  const { scenes, ...top } = plan;
+  const raw = scenes ?? [];
+  let first = raw.findIndex((s) => s.intro_text !== undefined);
+  if (first < 0) first = raw.findIndex((s) => !s.skip);
+  return {
+    top,
+    intro: first >= 0 ? pick(raw[first], (k) => INTRO_KEYS.has(k)) : {},
+    scenes: raw.map((s) => ({ id: newId(), d: pick(s, (k) => !INTRO_KEYS.has(k)) })),
+  };
+}
+
+export function toPlan(draft: Draft): Plan {
+  const sc = draft.scenes.map((s) => pick(s.d, (k) => !INTRO_KEYS.has(k)));
+  let i = sc.findIndex((s) => !s.skip);
+  if (i < 0 && sc.length) i = 0;
+  if (i >= 0) sc[i] = { ...sc[i], ...draft.intro };
+  return { ...draft.top, scenes: sc } as Plan;
+}
+
+// ------------------------------------------------------------------------------------------ reading
+export const num = (d: Dict, k: string, def: number): number => (typeof d[k] === "number" ? (d[k] as number) : def);
+export const str = (d: Dict, k: string, def = ""): string => (typeof d[k] === "string" ? (d[k] as string) : def);
+export const ints = (d: Dict, k: string): number[] | null =>
+  Array.isArray(d[k]) ? (d[k] as unknown[]).filter((x): x is number => typeof x === "number") : null;
+export const flag = (d: Dict, k: string, def = false): boolean => (typeof d[k] === "boolean" ? (d[k] as boolean) : def);
+
+/** d with k set; undefined removes it */
+export function set(d: Dict, k: string, v: unknown): Dict {
+  const out = { ...d };
+  if (v === undefined) delete out[k];
+  else out[k] = v;
+  return out;
+}
+
+export const kindName: Record<string, string> = { playlist: "Playlist", pianoroll: "Piano roll", waveform: "Sample" };
+
+export const sceneTitle = (d: Dict) => str(d, "title").replace(/\s*\n\s*/g, " ") || "untitled";
+
+// ------------------------------------------------------------------------------------------ the scene list
+export function newScene(kind: string, info: Info, startBar = 0): SceneItem {
+  let d: Dict = { kind, title: "new scene", subtitle: "", start_bar: startBar, bars: kind === "playlist" ? 8 : 4 };
+  if (kind === "pianoroll") {
+    const p = info.patterns[0];
+    d = { ...d, pattern: p?.id ?? 1, channels: p?.channels ?? [], audio: p?.channels ?? [] };
+    if (p) d.title = p.name.toLowerCase();
+  } else if (kind === "waveform") {
+    const ch = info.channels.find((c) => c.role === "loop") ?? info.channels[0];
+    d = { ...d, channel: ch?.index ?? 0, label: ch?.name ?? "", audio: ch ? [ch.index] : [], title: "the loop" };
+  } else {
+    d = { ...d, audio: "mix", tracks: "all", visualizer: true, flower: false };
+  }
+  return { id: newId(), d };
+}
+
+export function duplicate(s: SceneItem): SceneItem {
+  return { id: newId(), d: { ...structuredClone(s.d), title: `${str(s.d, "title")} copy` } };
+}
+
+/** rough running time of the video, before rendering */
+export function estimateSeconds(draft: Draft, info: Info): number {
+  const gap = num(draft.top, "gap", 0.4);
+  let t = 0;
+  draft.scenes
+    .filter((s) => !s.d.skip)
+    .forEach((s, n) => {
+      t += num(s.d, "bars", 4) * info.sec_per_bar;
+      if (n === 0 && draft.intro.intro_text !== undefined) t += 3;
+      else if (!s.d.seamless) t += num(s.d, "gap", gap);
+    });
+  return t;
+}
+
+// ------------------------------------------------------------------------------------------ project helpers
+export const channelName = (info: Info, i: number) => info.channels.find((c) => c.index === i)?.name ?? `Channel ${i + 1}`;
+
+/** a playlist track's name, or (FL's default "Track 7") what plays on it */
+export function trackLabel(info: Info, t: Info["tracks"][number]): string {
+  if (!/^Track \d+$/.test(t.name)) return t.name;
+  const names = t.channels.map((c) => channelName(info, c));
+  return names.length ? names.join(" + ") : t.name;
+}
+
+export const playsIn = (c: Info["channels"][number], start: number, bars: number) =>
+  (c.plays ?? []).some(([a, b]) => b > start && a < start + bars);
+
+/** how many bars of start..start+bars the playlist plays pattern `id` in */
+export function playing(info: Info, id: number, start: number, bars: number): number {
+  let n = 0;
+  for (const t of info.tracks)
+    for (const [a, b, , p] of t.clips) if (p === id) n += Math.max(0, Math.min(b, start + bars) - Math.max(a, start));
+  return n;
+}
+
+/** the patterns a piano roll scene shows, top to bottom ("patterns", else the one "pattern") */
+export function scenePatterns(d: Dict): number[] {
+  const a = ints(d, "patterns");
+  if (a && a.length) return a;
+  return typeof d.pattern === "number" ? [d.pattern] : [];
+}
+
+/** writes them back: "pattern" is always the first (older plans read that), "patterns" only for several */
+export function storePatterns(d: Dict, list: number[]): Dict {
+  const seen = new Set<number>();
+  const u = list.filter((x) => !seen.has(x) && seen.add(x));
+  if (!u.length) return d;
+  return set(set(d, "pattern", u[0]), "patterns", u.length > 1 ? u : undefined);
+}
+
+/** A sound just ticked that plays nowhere in the scene's bars moves the bars to the first place it
+ *  plays (onto the start of the 4-bar phrase it falls in, when that still holds it). */
+export function moveToNewSounds(d: Dict, before: number[], info: Info): Dict {
+  const now = ints(d, "audio");
+  if (!now) return d;
+  const added = now.filter((x) => !before.includes(x)).map((i) => info.channels.find((c) => c.index === i)!).filter(Boolean);
+  const start = num(d, "start_bar", 0);
+  const bars = num(d, "bars", 4);
+  if (!added.length || added.some((c) => playsIn(c, start, bars))) return d;
+  const firsts = added.map((c) => c.plays?.[0]?.[0]).filter((x): x is number => x !== undefined);
+  if (!firsts.length) return d;
+  const first = Math.min(...firsts);
+  const phrase = Math.floor(first / 4) * 4;
+  let to = first < phrase + bars ? phrase : Math.floor(first);
+  to = Math.max(0, Math.min(to, Math.max(0, Math.ceil(info.song_bars) - bars)));
+  return to === start ? d : set(d, "start_bar", to);
+}
+
+/** A piano roll scene's patterns follow the sounds it plays: each one with notes shows the pattern of
+ *  its the playlist plays most in the scene's bars (else its busiest); patterns none of whose sounds
+ *  play any more go. A pattern already showing a sound stays, unless the bars moved off it. */
+export function followSounds(d: Dict, info: Info, barsMoved: boolean): Dict {
+  const chosen = ints(d, "audio");
+  if (str(d, "kind") !== "pianoroll" || !chosen || !chosen.length) return d;
+  const start = num(d, "start_bar", 0);
+  const bars = num(d, "bars", 4);
+  const pat = (id: number) => info.patterns.find((p) => p.id === id);
+  const plays = (id: number) => playing(info, id, start, bars);
+  const before = scenePatterns(d);
+  const list = before.filter((id) => pat(id)?.channels.some((c) => chosen.includes(c)));
+  for (const ch of chosen) {
+    const mine = info.patterns.filter((p) => p.channels.includes(ch));
+    if (!mine.length) continue;
+    const better = (b: (typeof mine)[number], a: (typeof mine)[number]) =>
+      plays(b.id) > plays(a.id) || (plays(b.id) === plays(a.id) && (b.notes ?? 0) > (a.notes ?? 0));
+    const best = mine.reduce((a, b) => (better(b, a) ? b : a));
+    const i = list.findIndex((id) => pat(id)?.channels.includes(ch));
+    if (i >= 0) {
+      if (barsMoved && list[i] !== best.id && plays(list[i]) === 0 && plays(best.id) > 0) list[i] = best.id;
+    } else list.push(best.id);
+  }
+  if (!list.length) return d;
+  let out = storePatterns(d, list);
+  const shown = new Set(scenePatterns(out).flatMap((id) => pat(id)?.channels ?? []));
+  const notes = chosen.filter((c) => shown.has(c));
+  if (notes.length) out = set(out, "channels", notes);
+  // a title that was just the old pattern's name follows it
+  const after = scenePatterns(out);
+  if (before.length === 1 && after.length === 1 && before[0] !== after[0]) {
+    const o = pat(before[0]);
+    const n = pat(after[0]);
+    if (o && n && str(out, "title").toLowerCase() === o.name.toLowerCase()) out = set(out, "title", n.name.toLowerCase());
+  }
+  return out;
+}
+
+/** a scene changed by the editor: a piano roll's patterns follow its sounds and bars, as in the Mac app */
+export function settle(before: Dict, after: Dict, info: Info): Dict {
+  const moved0 = before.start_bar !== after.start_bar || before.bars !== after.bars;
+  let d = after;
+  let moved = moved0;
+  if (JSON.stringify(before.audio) !== JSON.stringify(after.audio)) {
+    const m = moveToNewSounds(d, ints(before, "audio") ?? [], info);
+    if (m !== d) moved = true;
+    d = m;
+  } else if (!moved0) return after;
+  return followSounds(d, info, moved);
+}

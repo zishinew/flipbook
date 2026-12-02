@@ -6,6 +6,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -460,12 +461,34 @@ X264_THREADS = 2            # per part: the drawing is the slow side, the encode
 _JOB = None                 # what the forked workers draw from, set just before they fork
 
 
+_FAST = None
+
+
+def _fast_cores() -> int:
+    """a Mac's performance cores (0 where that can't be told: one kind of core, or not a Mac)"""
+    global _FAST
+    if _FAST is None:
+        _FAST = 0
+        if sys.platform == "darwin":
+            try:
+                q = lambda k: subprocess.run(["/usr/sbin/sysctl", "-n", k], capture_output=True, text=True, timeout=2).stdout.strip()
+                if int(q("hw.nperflevels") or 0) > 1:
+                    _FAST = int(q("hw.perflevel0.physicalcpu") or 0)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass
+    return _FAST
+
+
 def _workers(plan: dict, nframes: int, fps: int) -> int:
-    """how many processes draw the video: plan "workers", else all but two cores (max 8). Short
-    renders, and runs where the fork wouldn't be safe, draw in this process."""
+    """how many processes draw the video: plan "workers", else all but two cores (max 8). A quick
+    preview draws on a Mac's performance cores only: its first part, which it waits on to start
+    playing, comes in about twice as soon, and the whole clip no later. Short renders, and runs where
+    the fork wouldn't be safe, draw in this process."""
     from . import FORK_SAFE
     w = plan.get("workers")
     w = int(w) if w is not None else max(1, min(8, (os.cpu_count() or 2) - 2))
+    if plan.get("workers") is None and plan.get("quick") and _fast_cores():
+        w = min(w, max(2, _fast_cores()))
     short = fps * (2 if plan.get("quick") else 6)       # (a quick preview splits sooner: it's waited for)
     if w <= 1 or nframes < short or not FORK_SAFE:
         return 1

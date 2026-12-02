@@ -7,7 +7,6 @@ import { AppWindow } from "./AppWindow";
 import { Speaker } from "./Icons";
 import { IPhone } from "./IPhone";
 import { Mark } from "./Mark";
-import { Scribble } from "./Scribble";
 import { useAnalyser, Visualizer } from "./Visualizer";
 
 /** The hero's product shot, working: Flipbook's editor with the glacier tutorial open, and an iPhone
@@ -180,14 +179,6 @@ export function Stage() {
         >
           {phone}
         </motion.div>
-        <div className="pointer-events-none absolute right-[calc(3%+330px)] bottom-[6px] hidden items-end gap-1 lg:flex">
-          <span className="boil-soft pb-1 text-right text-[15px] leading-tight font-medium text-pink">
-            the actual render.
-            <br />
-            not a mock-up.
-          </span>
-          <Scribble shape="arrow" className="h-[58px] w-[86px]" delay={0.9} />
-        </div>
 
         {/* phones: the scene it's on, under it */}
         <div className="mt-8 flex h-12 w-full max-w-[340px] items-center justify-between border-y border-hair lg:hidden">

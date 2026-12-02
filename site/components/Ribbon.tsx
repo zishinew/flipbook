@@ -54,15 +54,11 @@ export function Ribbon() {
           Built from the project.
           <span className="text-faint"> Not a screen recording.</span>
         </h2>
-        <p className="hidden max-w-[330px] pb-1.5 text-[15px] leading-[1.55] text-muted md:block">
-          It reads the tempo, channels, patterns, notes, the arrangement and the mixer straight from the .flp, then draws every
-          scene fresh at 60 frames a second.
-        </p>
       </div>
 
       <div className="relative left-1/2 w-[112vw] -translate-x-1/2 -rotate-[2.5deg]">
         <Drift speed={2.2}>
-          {FRAMES.map(([title, note], i) => (
+          {FRAMES.map(([title], i) => (
             <figure key={title} className="mr-4 w-[180px] shrink-0 sm:mr-5 sm:w-[220px]">
               <div className="relative aspect-[9/16] overflow-hidden bg-white outline outline-hair">
                 <Image
@@ -76,13 +72,12 @@ export function Ribbon() {
               <figcaption className="mt-3 flex items-baseline gap-2 text-[13px]">
                 <span className="text-pink tabular-nums">{String(i + 1).padStart(2, "0")}</span>
                 <span className="font-medium text-ink">{title}</span>
-                <span className="truncate text-muted">{note}</span>
               </figcaption>
             </figure>
           ))}
         </Drift>
         <Drift speed={-1.4} className="mt-10">
-          {["playlist", "piano roll", "the drop", "drums", "your colour", "60 fps", "1080 × 1920", "the hook"].map((w) => (
+          {["the hook", "piano roll", "the drop", "drums", "your colour", "playlist"].map((w) => (
             <span
               key={w}
               className="boil mr-10 flex shrink-0 items-center gap-10 text-[64px] leading-none font-semibold tracking-[-0.05em] whitespace-nowrap text-ink sm:text-[104px]"

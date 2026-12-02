@@ -60,7 +60,6 @@ export function Closing() {
               <Chevron className="size-3.5 transition-transform group-hover:translate-x-0.5" />
             </a>
           </motion.div>
-          <p className="mt-6 text-[13px] text-faint">For macOS 14 and later. Needs Python 3.10+ and ffmpeg.</p>
         </div>
       </section>
 

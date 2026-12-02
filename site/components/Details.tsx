@@ -6,32 +6,27 @@ import { useRef, useState } from "react";
 const ROWS = [
   {
     title: "A hook that hits",
-    body: "Type the line, add a voice. Pitch, bitcrush, a stutter on the beat, a graph EQ. Each word shows up as it's said.",
+    body: "Type a line, pick a voice.",
     img: 0,
   },
   {
     title: "Lands like a drop",
-    body: "The beat rises under the hook and hits full on the preview's first frame, with your song's own risers and crashes on it.",
+    body: "The beat hits on the first frame.",
     img: 1,
   },
   {
-    title: "Filmed, not screenshotted",
-    body: "Close, angled shots, a new one every two bars. A punch on every kick, a tilt on every clap, timed from the notes.",
+    title: "Moves to the music",
+    body: "A punch on every kick.",
     img: 7,
   },
   {
-    title: "Your master chain",
-    body: "Soloed sounds go through a fit of your master's clipper and ceiling, so the drums sound like the drums in your mix.",
-    img: 6,
-  },
-  {
     title: "Boils like it's hand-drawn",
-    body: "Every frame is redrawn three ways and cycled at 10 fps, with dry-brush specks in the ink. Like the headlines here.",
+    body: "Like the headlines here.",
     img: 3,
   },
   {
-    title: "Reactions and overlays",
-    body: "A meme and its sound, popped in on the beat, in the empty space under the notes. GIFs, petals, sparkles, arrows.",
+    title: "Memes on the beat",
+    body: "With their sounds.",
     img: 2,
   },
 ];
@@ -54,9 +49,6 @@ export function Details() {
             <br />
             spend all night on.
           </h2>
-          <p className="max-w-[440px] text-[17px] leading-[1.55] text-muted lg:justify-self-end lg:pb-2">
-            None of it needs keyframes. It&apos;s worked out from the project, and you can change any of it.
-          </p>
         </div>
 
         <div

@@ -58,7 +58,6 @@ const LINKS = [
   ["Demo", "#top"],
   ["How it works", "#how"],
   ["Looks", "#looks"],
-  ["Ziova", "#ziova"],
 ];
 
 function Nav({ ready }: { ready: boolean }) {

@@ -15,10 +15,10 @@ const COLOURS = [
 ] as const;
 
 const STYLES = [
-  ["filled", "Filled", "Solid blocks, with what's in them cut out in white."],
-  ["outline", "Outline", "Just the edges, with what's in them drawn in the colour."],
-  ["tint", "Tint", "Pale blocks, with what's in them in the colour."],
-  ["mono", "Mono", "Black ink. The colour only on what's playing."],
+  ["filled", "Filled"],
+  ["outline", "Outline"],
+  ["tint", "Tint"],
+  ["mono", "Mono"],
 ] as const;
 
 /** The same piano roll, drawn by the renderer in each colour and style. Picking a colour repaints
@@ -26,7 +26,6 @@ const STYLES = [
 export function Looks() {
   const [colour, setColour] = useState<string>("ff2d6f");
   const [style, setStyle] = useState<string>("filled");
-  const desc = STYLES.find((s) => s[0] === style)![2];
 
   useEffect(() => {
     document.documentElement.style.setProperty("--color-pink", `#${colour}`);
@@ -51,9 +50,8 @@ export function Looks() {
             );
           }),
         )}
-        <span className="absolute right-5 bottom-4 hidden text-[12px] text-faint sm:block">real frames from the renderer</span>
       </div>
-      <div className="flex flex-col gap-10 p-6 sm:p-8">
+      <div className="flex flex-col gap-8 p-6 sm:p-8">
         <div>
           <div className="flex items-baseline justify-between">
             <div className="text-[13px] font-medium text-ink">Colour</div>
@@ -81,7 +79,7 @@ export function Looks() {
               </motion.button>
             ))}
           </div>
-          <div className="relative mt-4 h-10">
+          <div className="relative mt-3 h-6">
             <AnimatePresence mode="wait">
               {colour !== "ff2d6f" ? (
                 <motion.div
@@ -98,7 +96,6 @@ export function Looks() {
                 </motion.div>
               ) : (
                 <motion.p key="hint" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="text-[13px] text-muted">
-                  Six to pick from, or any colour you like.
                 </motion.p>
               )}
             </AnimatePresence>
@@ -126,18 +123,6 @@ export function Looks() {
               </button>
             ))}
           </div>
-          <AnimatePresence mode="wait">
-            <motion.p
-              key={style}
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.2 }}
-              className="mt-3 min-h-[2.8em] text-[13px] leading-[1.5] text-muted"
-            >
-              {desc}
-            </motion.p>
-          </AnimatePresence>
         </div>
 
         <div className={`mt-auto hidden items-end gap-2 transition-opacity duration-500 lg:flex ${colour === "ff2d6f" && style === "filled" ? "" : "opacity-0"}`}>

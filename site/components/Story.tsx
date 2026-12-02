@@ -11,15 +11,15 @@ const EASE = [0.22, 1, 0.36, 1] as const;
 const STEPS = [
   {
     title: "Open the .flp",
-    body: "Drop the project on the window. For the real synth sounds, export split mixer tracks from FL first; Flipbook finds them next to the project on its own.",
+    body: "Drag your project onto the window.",
   },
   {
     title: "Pick the drop",
-    body: "It suggests the part where everything plays. Drag the window over the bars you want and hear just those bars. The plan follows: four instruments, the drums, the final beat.",
+    body: "Choose the bars to show. Play them to check.",
   },
   {
     title: "Hit render",
-    body: "Tweak any scene or don't. The video is cut into two-second parts that render side by side on your Mac's cores, then joined. A 1:40 video takes about three minutes on an M4.",
+    body: "That's it. Tweak a scene if you want to.",
   },
 ];
 
@@ -131,7 +131,7 @@ function StepArt({ step }: { step: number }) {
 
 /* ---------- 01: the project drops in, and what's read from it ticks off ---------- */
 
-const READ = ["Tempo", "Channels and their sounds", "Patterns and notes", "The playlist arrangement", "Mixer routing", "Stems, next to the .flp"];
+const READ = ["Tempo", "Sounds", "Notes", "Arrangement", "Mixer"];
 
 function OpenArt() {
   const [landed, setLanded] = useState(false);
@@ -152,7 +152,6 @@ function OpenArt() {
         <div className="text-center">
           <motion.div animate={{ opacity: landed ? 0 : 1 }} className="text-[14px] text-muted">
             Drop an .flp anywhere
-            <div className="mt-1 text-[12px] text-faint">or New Project, ⌘N</div>
           </motion.div>
         </div>
         <motion.div
@@ -260,11 +259,6 @@ function RenderArt() {
               </span>
             );
           })}
-        </div>
-        <div className="mt-6 flex flex-wrap gap-x-6 gap-y-1 text-[12.5px] text-muted">
-          <span>48 parts · 8 at a time</span>
-          <span>1080 × 1920 · 60 fps</span>
-          <span>joined without re-encoding</span>
         </div>
       </div>
       <motion.div

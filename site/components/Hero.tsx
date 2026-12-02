@@ -49,12 +49,7 @@ export function Hero() {
   return (
     <section id="top" className="relative px-5 pt-28 sm:px-8 sm:pt-32 lg:pt-36">
       <div className="mx-auto max-w-[1240px]">
-        <FadeUp delay={0} className="flex items-center gap-3 text-[13px] text-muted">
-          <span className="h-px w-8 bg-ink" />
-          Flipbook for Mac. FL Studio projects in, beat videos out.
-        </FadeUp>
-
-        <div className="mt-8 grid items-end gap-10 lg:grid-cols-[1.4fr_1fr] lg:gap-16">
+        <div className="grid items-end gap-10 lg:grid-cols-[1.4fr_1fr] lg:gap-16">
           <h1 className="boil text-[18vw] leading-[0.86] font-semibold tracking-[-0.06em] text-ink sm:text-[112px] lg:text-[136px]">
             <Line text="Your beat," />
             <span className="relative inline-block">
@@ -75,8 +70,7 @@ export function Hero() {
           <div className="max-w-[440px] lg:pb-5">
             <FadeUp delay={0.45}>
               <p className="text-[18px] leading-[1.5] text-muted sm:text-[19px]">
-                Open your <span className="text-ink">.flp</span> and Flipbook cuts the &ldquo;how I made this beat&rdquo; video for
-                you: the hook, every instrument soloed, the drums, the drop. Rendered at 1080 × 1920, ready to post.
+                Drop in your FL Studio project. Get the &ldquo;how I made this beat&rdquo; video, ready to post.
               </p>
             </FadeUp>
             <FadeUp delay={0.55} className="mt-8 flex flex-wrap items-center gap-x-7 gap-y-4">
@@ -89,11 +83,7 @@ export function Hero() {
                   <Arrow className="size-4 transition-transform duration-300 group-hover:translate-x-1" />
                 </a>
               </Magnetic>
-              <span className="text-[13px] leading-snug text-faint">
-                For macOS 14 and later.
-                <br />
-                Source on GitHub.
-              </span>
+              <span className="text-[13px] text-faint">For Mac</span>
             </FadeUp>
           </div>
         </div>

@@ -13,11 +13,11 @@ const geist = localFont({
 export const metadata: Metadata = {
   title: "Flipbook: your beat, as a video",
   description:
-    "Flipbook turns an FL Studio project into a vertical beat video: the hook, every instrument, the drums and the drop, cut and rendered for you. For Mac.",
+    "Drop in your FL Studio project. Get the how-I-made-this-beat video. For Mac.",
   openGraph: {
     title: "Flipbook: your beat, as a video",
     description:
-      "Drop in an FL Studio project. Get a 1080×1920 video of how you made the beat.",
+      "Drop in an FL Studio project. Get the video of how you made the beat.",
     type: "website",
   },
 };

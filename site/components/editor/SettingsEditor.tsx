@@ -6,8 +6,8 @@ import { flag, num, set, str } from "@/lib/plan";
 import { Check, Field, Section, Segments, Slider, light } from "./ui";
 import { useStudio } from "./studio";
 
-const DEFAULT_ACCENT = "#ff2d6f";
-const ACCENTS: [string, string][] = [
+export const DEFAULT_ACCENT = "#ff2d6f";
+export const ACCENTS: [string, string][] = [
   ["#ff2d6f", "Pink"],
   ["#e8262b", "Red"],
   ["#ff6a13", "Orange"],
@@ -89,7 +89,7 @@ export function SettingsEditor({ top, info, onChange }: { top: Dict; info: Info;
             </Check>
           </div>
         </Field>
-        <Field label="Hand-drawn boil" help="Every line wobbles a little, redrawn ten times a second.">
+        <Field label="Hand-drawn wobble" help="Every line wobbles a little, redrawn ten times a second.">
           <div className="flex h-10 items-center">
             <Check checked={flag(top, "boil", true)} onChange={(v) => onChange(set(top, "boil", v ? undefined : false))}>
               On

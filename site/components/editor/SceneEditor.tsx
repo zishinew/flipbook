@@ -37,8 +37,6 @@ export function SceneEditor({
   renderExtra?: (tab: string) => React.ReactNode;
 }) {
   const kind = str(d, "kind", "playlist");
-  const [json, setJson] = useState<string | null>(null);
-  const [jsonError, setJsonError] = useState("");
   const setKey = (k: string, v: unknown) => onChange(set(d, k, v));
 
   return (
@@ -70,48 +68,11 @@ export function SceneEditor({
           <button type="button" className={textButton} onClick={onDuplicate}>
             Duplicate
           </button>
-          <button type="button" className={textButton} onClick={() => setJson(JSON.stringify(d, null, 2))}>
-            Edit as JSON
-          </button>
           <button type="button" className={textButton} onClick={onDelete}>
             Delete
           </button>
         </div>
       </div>
-
-      {json !== null && (
-        <Section title="Scene as JSON" aside="Every setting, including the ones not shown here.">
-          <textarea
-            className="h-[360px] w-full rounded-[16px] bg-field p-4 font-mono text-[12.5px] leading-[1.5] text-ink outline-none"
-            value={json}
-            spellCheck={false}
-            onChange={(e) => setJson(e.target.value)}
-          />
-          <div className="flex items-center gap-4">
-            <button
-              type="button"
-              className="h-9 rounded-full bg-ink px-4 text-[14px] font-semibold text-white"
-              onClick={() => {
-                try {
-                  const v = JSON.parse(json);
-                  if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("Needs to be a JSON object { … }");
-                  onChange(v);
-                  setJson(null);
-                  setJsonError("");
-                } catch (e) {
-                  setJsonError(e instanceof Error ? e.message : String(e));
-                }
-              }}
-            >
-              Apply
-            </button>
-            <button type="button" className={textButton} onClick={() => setJson(null)}>
-              Cancel
-            </button>
-            {jsonError && <span className="text-[13px] text-pink-deep">{jsonError}</span>}
-          </div>
-        </Section>
-      )}
 
       <SongSection d={d} info={info} onChange={onChange} />
 
@@ -257,7 +218,7 @@ function PictureSection({ d, info, kind, onChange }: { d: Dict; info: Info; kind
   };
   return (
     <>
-      <Field label="Screen">
+      <Field label="Shows">
         <Segments value={kind} onChange={setKind} options={[["playlist", "Playlist"], ["pianoroll", "Piano roll"], ["waveform", "Sample waveform"]]} />
       </Field>
       {kind === "pianoroll" ? <PianoRoll d={d} info={info} onChange={onChange} /> : kind === "waveform" ? <Waveform d={d} info={info} onChange={onChange} /> : <Playlist d={d} info={info} onChange={onChange} />}
@@ -332,7 +293,7 @@ function Playlist({ d, info, onChange }: { d: Dict; info: Info; onChange: (d: Di
       <Field label="Bars on screen">
         <NumberInput value={num(d, "visible_bars", 3)} min={1} max={16} step={0.5} unit="bars" onChange={(v) => onChange(set(d, "visible_bars", v === 3 ? undefined : v))} />
       </Field>
-      <Field label="Room under title">
+      <Field label="Space under title">
         <Slider value={num(d, "title_gap", 26)} min={0} max={160} step={2} def={26} unit="px" onChange={(v) => onChange(set(d, "title_gap", v))} />
       </Field>
     </>
@@ -495,7 +456,7 @@ function TransitionSection({ d, info, first, top, onChange }: { d: Dict; info: I
           </div>
         )}
       </Field>
-      <Field label="Build-up out" help="Sounds that keep ringing into the next scene when it carries straight on.">
+      <Field label="Ring into next" help="Sounds that keep ringing into the next scene when it carries straight on.">
         <div className="flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1">
           <span className={`text-[14px] ${ring.length ? "text-ink" : "text-faint"}`}>{names(ring)}</span>
           <button type="button" className={textButton} onClick={() => setOpen(open === "ring" ? null : "ring")}>

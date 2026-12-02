@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Editor, type Pane } from "@/components/editor/Editor";
+import { Simple } from "@/components/editor/Simple";
 import { LoadingContext, StudioContext, type Studio } from "@/components/editor/studio";
-import { dark, light, Spinner } from "@/components/editor/ui";
+import { dark, Spinner } from "@/components/editor/ui";
 import { fromPlan, toPlan, type Draft } from "@/lib/plan";
 import * as kept from "@/lib/store";
 import {
@@ -21,7 +22,8 @@ import {
   type ProjectFile,
 } from "@/lib/web-render";
 
-type Editing = { project: Project; info: Info; draft: Draft; pane: Pane; planning: boolean; restored?: boolean };
+/** full: "More options" is open, instead of the simple screen */
+type Editing = { project: Project; info: Info; draft: Draft; pane: Pane; planning: boolean; restored?: boolean; full?: boolean };
 
 /** a plan kept in this browser, with what it was made for */
 type Kept = { plan: Plan; channels: number; tracks: number; at: number };
@@ -35,12 +37,12 @@ type State =
   | { kind: "error"; message: string };
 
 const STAGE: Record<Progress["stage"], string> = {
-  loading: "Loading Flipbook",
+  loading: "Getting ready",
   reading: "Reading your project",
-  decoding: "Reading the audio",
-  building: "Building the scenes",
-  drawing: "Drawing the video",
-  joining: "Finishing up",
+  decoding: "Listening to your beat",
+  building: "Setting up the scenes",
+  drawing: "Making your video",
+  joining: "Almost done",
   done: "Done",
 };
 
@@ -78,7 +80,7 @@ export function WebApp() {
     await kept.del(`plan:${state.project.name}`);
     await session.current?.forgetUploads();
     const draft = fromPlan(suggested.current);
-    edit((e) => ({ ...e, draft, pane: "song", restored: false }));
+    edit((e) => ({ ...e, draft, pane: "intro", restored: false, full: false }));
   }
 
   // a plan as a file: to keep, or to open again (a Mac app plan too: its own files are left out)
@@ -98,7 +100,7 @@ export function WebApp() {
       const raw = JSON.parse(await file.text());
       if (!raw || !Array.isArray(raw.scenes)) return "That isn't a Flipbook plan.";
       const { plan, dropped } = adopt(raw as Plan, state.project.flp, state.info);
-      edit((e) => ({ ...e, draft: fromPlan(plan), pane: "song", restored: false }));
+      edit((e) => ({ ...e, draft: fromPlan(plan), pane: "intro", restored: false }));
       return dropped ? `Opened. ${dropped} of its files ${dropped === 1 ? "isn't" : "aren't"} here: add ${dropped === 1 ? "it" : "them"} again.` : null;
     } catch {
       return "That isn't a Flipbook plan.";
@@ -139,8 +141,8 @@ export function WebApp() {
       if (k && k.channels === info.channels.length && k.tracks === info.tracks.length) {
         await s.restoreUploads();
         if (session.current === s)
-          setState({ kind: "editing", project, info, draft: fromPlan({ ...k.plan, project: plan.project }), pane: "song", planning: false, restored: true });
-      } else if (session.current === s) setState({ kind: "editing", project, info, draft: fromPlan(plan), pane: "song", planning: false });
+          setState({ kind: "editing", project, info, draft: fromPlan({ ...k.plan, project: plan.project }), pane: "intro", planning: false, restored: true });
+      } else if (session.current === s) setState({ kind: "editing", project, info, draft: fromPlan(plan), pane: "intro", planning: false });
     } catch (e) {
       if (session.current === s) fail(e);
     }
@@ -177,7 +179,7 @@ export function WebApp() {
 
   async function render() {
     if (state.kind !== "editing" || state.planning) return;
-    const back: Editing = { project: state.project, info: state.info, draft: state.draft, pane: state.pane, planning: false };
+    const back: Editing = { project: state.project, info: state.info, draft: state.draft, pane: state.pane, planning: false, full: state.full };
     const s = session.current!;
     const t = performance.now();
     setState({ kind: "rendering", back, progress: { stage: "decoding" } });
@@ -192,7 +194,7 @@ export function WebApp() {
   function backToEditing() {
     if (state.kind !== "done") return;
     URL.revokeObjectURL(state.url);
-    setState({ kind: "editing", ...state.back });
+    setState({ kind: "editing", ...state.back, full: false });
   }
 
   function reset() {
@@ -233,16 +235,15 @@ export function WebApp() {
     void open(await fromDrop(e.dataTransfer));
   }
 
-  const wide = state.kind === "editing";
+  const wide = state.kind === "editing" && state.full;
+  const step = state.kind === "idle" || state.kind === "error" || state.kind === "opening" ? 1 : state.kind === "editing" ? 2 : 3;
   return (
     <div className={`mx-auto ${wide ? "max-w-[1480px]" : "max-w-[1080px]"}`}>
       <h1 className="text-[36px] leading-[1.06] font-semibold tracking-[-0.025em] text-balance text-ink sm:text-[56px]">
         Make the video.{" "}
         <span className="text-soft sm:block">Right here in your browser.</span>
       </h1>
-      <p className="mt-5 max-w-[560px] text-[17px] leading-[1.5] text-muted sm:text-[19px]">
-        Drop your FL&nbsp;Studio project folder. Nothing gets uploaded.
-      </p>
+      <Steps at={step} />
 
       <div
         className="mt-10 rounded-[28px] bg-field p-2.5 sm:rounded-[36px] sm:p-3"
@@ -266,16 +267,14 @@ export function WebApp() {
           ) : state.kind === "idle" ? (
             <Center>
               <FolderIcon />
-              <Title>Drop your project folder</Title>
-              <Note>Or FL&apos;s &ldquo;Export project data files&rdquo; zip.</Note>
-              <div className="mt-7 flex flex-wrap justify-center gap-3">
-                <button className={dark} onClick={() => folder.current?.click()}>
-                  Choose folder
-                </button>
-                <button className={light} onClick={() => zip.current?.click()}>
-                  Choose .zip
-                </button>
-              </div>
+              <Title>Drop your FL&nbsp;Studio project here</Title>
+              <Note>The folder your .flp is saved in. It stays on your computer.</Note>
+              <button className={`${dark} mt-7 h-14 px-8 text-[17px]`} onClick={() => folder.current?.click()}>
+                Choose project folder
+              </button>
+              <button className="mt-4 text-[14px] font-medium text-muted hover:text-ink" onClick={() => zip.current?.click()}>
+                Or open a .zip from FL Studio
+              </button>
             </Center>
           ) : state.kind === "opening" ? (
             <Center>
@@ -288,21 +287,34 @@ export function WebApp() {
           ) : state.kind === "editing" ? (
             <StudioContext.Provider value={studio}>
               <LoadingContext.Provider value={loading}>
-                <Editor
-                  info={state.info}
-                  draft={state.draft}
-                  onDraft={(draft) => edit((e) => ({ ...e, draft }))}
-                  pane={state.pane}
-                  onPane={(pane) => edit((e) => ({ ...e, pane }))}
-                  planning={state.planning}
-                  onReplan={replan}
-                  onRender={render}
-                  onBack={reset}
-                  restored={!!state.restored}
-                  onStartOver={startOver}
-                  onSavePlan={savePlan}
-                  onOpenPlan={openPlan}
-                />
+                {state.full ? (
+                  <Editor
+                    info={state.info}
+                    draft={state.draft}
+                    onDraft={(draft) => edit((e) => ({ ...e, draft }))}
+                    pane={state.pane}
+                    onPane={(pane) => edit((e) => ({ ...e, pane }))}
+                    planning={state.planning}
+                    onReplan={replan}
+                    onRender={render}
+                    onSimple={() => edit((e) => ({ ...e, full: false }))}
+                    onSavePlan={savePlan}
+                    onOpenPlan={openPlan}
+                  />
+                ) : (
+                  <Simple
+                    info={state.info}
+                    draft={state.draft}
+                    onDraft={(draft) => edit((e) => ({ ...e, draft }))}
+                    planning={state.planning}
+                    onReplan={replan}
+                    onRender={render}
+                    onMore={() => edit((e) => ({ ...e, full: true }))}
+                    onNew={reset}
+                    restored={!!state.restored}
+                    onStartOver={startOver}
+                  />
+                )}
               </LoadingContext.Provider>
             </StudioContext.Provider>
           ) : state.kind === "rendering" ? (
@@ -311,7 +323,7 @@ export function WebApp() {
             <Done state={state} onEdit={backToEditing} onAgain={reset} />
           ) : (
             <Center>
-              <Title>That didn&apos;t work.</Title>
+              <Title>That didn&apos;t work</Title>
               <Note>{state.message}</Note>
               <button className={`${dark} mt-7`} onClick={reset}>
                 Try again
@@ -352,6 +364,7 @@ function Rendering({ name, progress, onStop }: { name: string; progress: Progres
   const frac = drawing ? (progress.done ?? 0) / progress.total! : progress.stage === "joining" ? 1 : null;
   return (
     <Center>
+      <Spinner className="mb-6 size-7" />
       <Title>{STAGE[progress.stage]}</Title>
       <div className="mt-6 h-1.5 w-full max-w-[420px] overflow-hidden rounded-full bg-black/[0.07]">
         <div
@@ -361,15 +374,14 @@ function Rendering({ name, progress, onStop }: { name: string; progress: Progres
       </div>
       <Note>
         {drawing
-          ? `${(progress.done ?? 0).toLocaleString()} of ${progress.total!.toLocaleString()} frames${
-              progress.eta !== undefined && (progress.done ?? 0) > 30 ? ` · ${eta(progress.eta)}` : ""
-            }`
+          ? `${Math.floor(frac! * 100)}%${progress.eta !== undefined && (progress.done ?? 0) > 30 ? ` · ${eta(progress.eta)}` : ""}`
           : progress.stage === "decoding" && progress.total
-            ? `${progress.done} of ${progress.total} files`
+            ? `${progress.done} of ${progress.total} sounds`
             : name}
       </Note>
-      <button className={`${light} mt-7`} onClick={onStop}>
-        Stop
+      <p className="mt-1 text-[13px] text-faint">Keep this tab open.</p>
+      <button className="mt-6 text-[14px] font-medium text-muted hover:text-ink" onClick={onStop}>
+        Cancel
       </button>
     </Center>
   );
@@ -386,21 +398,22 @@ function Done({ state, onEdit, onAgain }: { state: Extract<State, { kind: "done"
         className="aspect-[9/16] h-[min(64vh,600px)] rounded-[18px] bg-black object-contain"
       />
       <div className="flex flex-col items-center text-center sm:items-start sm:text-left">
-        <Title>Ready to post.</Title>
-        <p className="mt-2 text-[15px] text-muted">
-          {name} · {(state.size / 1e6).toFixed(0)} MB · made in {eta(state.seconds, true)}
-        </p>
-        <div className="mt-7 flex flex-wrap justify-center gap-3">
-          <a className={dark} href={state.url} download={`${name} tutorial.mp4`}>
-            Download MP4
-          </a>
-          <button className={light} onClick={onEdit}>
-            Keep editing
+        <Title>Your video is ready</Title>
+        <p className="mt-2 text-[15px] text-muted">Vertical, ready to post. {(state.size / 1e6).toFixed(0)}&nbsp;MB.</p>
+        <a className={`${dark} mt-7 h-14 px-8 text-[17px]`} href={state.url} download={`${name} tutorial.mp4`}>
+          <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M8 2v9M4 7l4 4 4-4M3 14h10" />
+          </svg>
+          Download video
+        </a>
+        <div className="mt-5 flex flex-wrap justify-center gap-x-6 gap-y-2">
+          <button className="text-[14px] font-medium text-muted hover:text-ink" onClick={onEdit}>
+            Change something
+          </button>
+          <button className="text-[14px] font-medium text-muted hover:text-ink" onClick={onAgain}>
+            Make another
           </button>
         </div>
-        <button className="mt-5 text-[14px] font-medium text-muted hover:text-ink" onClick={onAgain}>
-          Make another
-        </button>
       </div>
     </div>
   );
@@ -417,6 +430,30 @@ function friendly(msg: string) {
   if (/memory|allocation|RangeError/i.test(msg)) return "Ran out of memory. Close other tabs and try again.";
   if (/fetch|network|Failed to load/i.test(msg)) return "Couldn't load Flipbook. Check your connection.";
   return msg.length < 160 ? msg : "Something went wrong while rendering.";
+}
+
+/** where you are: 1 drop it in, 2 check it, 3 make and download it */
+function Steps({ at }: { at: number }) {
+  const steps = ["Drop your project", "Check it", "Get your video"];
+  return (
+    <ol className="mt-6 flex flex-wrap items-center gap-x-3 gap-y-2 text-[15px] sm:text-[17px]">
+      {steps.map((s, i) => (
+        <li key={s} className="flex items-center gap-3">
+          {i > 0 && <span className="h-px w-5 bg-black/15 sm:w-8" />}
+          <span className={`flex items-center gap-2 ${i + 1 === at ? "font-semibold text-ink" : i + 1 < at ? "text-muted" : "text-soft"}`}>
+            <span
+              className={`grid size-6 place-items-center rounded-full text-[12px] font-semibold tabular-nums ${
+                i + 1 === at ? "bg-pink text-white" : i + 1 < at ? "bg-ink text-white" : "bg-field text-soft"
+              }`}
+            >
+              {i + 1 < at ? "✓" : i + 1}
+            </span>
+            {s}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
 }
 
 const Center = ({ children }: { children: React.ReactNode }) => (

@@ -1,14 +1,15 @@
 "use client";
-/* The editor: the video's parts on the left (the song, the intro, the scenes, settings), the one
-   you're on to the right, as the Mac app lays it out. The plan is kept here as a Draft (lib/plan.ts). */
-import { useEffect, useRef, useState } from "react";
+/* More options: every setting, behind the simple screen (Simple.tsx). The video's parts on the left
+   (the song, the intro, the scenes, settings), the one you're on to the right, as the Mac app lays it
+   out. The plan is kept here as a Draft (lib/plan.ts). */
+import { useRef, useState } from "react";
 import type { Dict, Info, OverlayBox } from "@/lib/web-render";
-import { duplicate, estimateSeconds, kindName, newScene, sceneTitle, settle, str, toPlan, type Draft } from "@/lib/plan";
+import { duplicate, estimateSeconds, kindName, newScene, sceneTitle, settle, str, type Draft } from "@/lib/plan";
 import { IntroEditor } from "./IntroEditor";
-import { ListenBar, PreviewPane, loadingNote, type Handles, type Listening } from "./Preview";
+import { ListenBar, PreviewPane, loadingNote, useListen, type Handles } from "./Preview";
 import { OverlaysSection, overlayItems, storeOverlays } from "./Overlays";
 import { ReactionsSection } from "./Reactions";
-import { stop, useLoading, useStudio } from "./studio";
+import { stop, useLoading } from "./studio";
 import { SceneEditor } from "./SceneEditor";
 import { SettingsEditor } from "./SettingsEditor";
 import { SectionPane } from "./SectionPane";
@@ -25,9 +26,7 @@ export function Editor({
   planning,
   onReplan,
   onRender,
-  onBack,
-  restored,
-  onStartOver,
+  onSimple,
   onSavePlan,
   onOpenPlan,
 }: {
@@ -39,22 +38,16 @@ export function Editor({
   planning: boolean;
   onReplan: (section: [number, number]) => void;
   onRender: () => void;
-  onBack: () => void;
-  /** the plan is the one kept from your last visit */
-  restored: boolean;
-  onStartOver: () => void;
+  /** back to the simple screen */
+  onSimple: () => void;
   onSavePlan: () => void;
   /** an error to show, or null */
   onOpenPlan: (f: File) => Promise<string | null>;
 }) {
   const planFile = useRef<HTMLInputElement>(null);
   const [planNote, setPlanNote] = useState<string | null>(null);
-  const studio = useStudio();
   const loading = useLoading();
-  const [listen, setListen] = useState<Listening | null>(null);
-  const [mixing, setMixing] = useState(false);
-  const [listenError, setListenError] = useState<string | null>(null);
-  const snapshot = JSON.stringify(toPlan(draft));
+  const { listen, mixing, error: listenError, edited, start: listenFrom, close: closeListen } = useListen(draft);
   // the preview: where you scrubbed to and the overlay picked, per scene ("intro" or its id)
   const [chosen, setChosen] = useState<Record<string, number>>({});
   const [picked, setPicked] = useState<Record<string, number | null>>({});
@@ -79,27 +72,7 @@ export function Editor({
     setAdding(false);
   };
   // Listen: the soundtrack, from the scene you're on
-  const listenNow = async () => {
-    stop();
-    setMixing(true);
-    setListenError(null);
-    try {
-      const ids = draft.scenes.filter((s) => !s.d.skip).map((s) => s.id);
-      const r = await studio.soundtrack();
-      if (listen) URL.revokeObjectURL(listen.url);
-      const i = ids.indexOf(pane);
-      setListen({ ...r, ids, snapshot, from: i >= 0 ? r.starts[i] ?? 0 : 0 });
-    } catch (e) {
-      setListenError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setMixing(false);
-    }
-  };
-  const closeListen = () => {
-    if (listen) URL.revokeObjectURL(listen.url);
-    setListen(null);
-  };
-  useEffect(() => () => stop(), []);
+  const listenNow = () => void listenFrom(pane);
 
   // an overlay picked in its list or on the preview: the preview goes to a moment it's up, if it isn't
   const pick = (target: string, items: Dict[]) => (i: number | null) => {
@@ -139,15 +112,18 @@ export function Editor({
   return (
     <div className="flex flex-1 flex-col">
       <header className="flex flex-wrap items-center gap-x-5 gap-y-3 border-b border-hair px-5 py-4 sm:px-7">
-        <h2 className="text-[22px] font-semibold tracking-[-0.02em] text-ink">{info.name}</h2>
+        <button type="button" className={light} onClick={onSimple}>
+          <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M10 3 5 8l5 5" />
+          </svg>
+          Back
+        </button>
+        <h2 className="text-[22px] font-semibold tracking-[-0.02em] text-ink">More options</h2>
         <span className="text-[14px] text-muted tabular-nums">
-          {Math.round(info.tempo * 100) / 100} BPM · {included} {included === 1 ? "scene" : "scenes"} · about {clock(secs)}
+          {included} {included === 1 ? "scene" : "scenes"} · about {clock(secs)}
         </span>
         <span className="flex-1" />
         {listenError && <span className="text-[13px] text-pink-deep">{listenError}</span>}
-        <button className={light} onClick={onBack}>
-          Choose another
-        </button>
         <button className={light} onClick={listenNow} disabled={mixing || planning || included === 0} title="The soundtrack, from the scene you're on">
           {mixing ? (loading ? loadingNote(loading) : "Mixing…") : "Listen"}
         </button>
@@ -160,22 +136,14 @@ export function Editor({
           }}
           disabled={planning || included === 0}
         >
-          {planning ? "Planning…" : "Make the video"}
+          {planning ? "Planning…" : "Make my video"}
         </button>
       </header>
-      {restored && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-hair bg-field/50 px-5 py-2.5 text-[13px] text-muted sm:px-7">
-          Picked up where you left off.
-          <button type="button" className="font-medium text-pink hover:text-pink-deep" onClick={onStartOver}>
-            Start over
-          </button>
-        </div>
-      )}
       {listen && (
         <ListenBar
           listen={listen}
           draft={draft}
-          edited={listen.snapshot !== snapshot}
+          edited={edited}
           onAgain={listenNow}
           onClose={closeListen}
           onScene={onPane}
@@ -268,28 +236,8 @@ export function Editor({
           </ol>
 
           <div className="mt-4">
-            <NavItem active={pane === "settings"} onClick={() => onPane("settings")} label="Settings" note="look, mascot, timing" />
+            <NavItem active={pane === "settings"} onClick={() => onPane("settings")} label="Look & feel" note="colour, mascot, gaps" />
           </div>
-          <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 px-3">
-            <button type="button" className="text-[13px] font-medium text-muted hover:text-ink" onClick={onSavePlan}>
-              Save plan
-            </button>
-            <button type="button" className="text-[13px] font-medium text-muted hover:text-ink" onClick={() => planFile.current?.click()}>
-              Open plan…
-            </button>
-            <input
-              ref={planFile}
-              type="file"
-              accept="application/json,.json"
-              className="hidden"
-              onChange={async (e) => {
-                const f = e.target.files?.[0];
-                e.target.value = "";
-                if (f) setPlanNote(await onOpenPlan(f));
-              }}
-            />
-          </div>
-          {planNote && <p className="px-3 pt-2 text-[12px] text-pink-deep">{planNote}</p>}
         </nav>
 
         <main className="min-w-0 p-5 sm:p-9 lg:col-start-2 lg:row-span-2 lg:row-start-1 xl:row-span-1">
@@ -317,7 +265,33 @@ export function Editor({
               }
             />
           ) : pane === "settings" ? (
-            <SettingsEditor top={draft.top} info={info} onChange={(top) => onDraft({ ...draft, top })} />
+            <div className="flex flex-col gap-10">
+              <SettingsEditor top={draft.top} info={info} onChange={(top) => onDraft({ ...draft, top })} />
+              <section className="flex flex-col gap-3">
+                <h3 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">Plan file</h3>
+                <p className="text-[13px] text-faint">Your edits are kept in this browser. Save them as a file to open on another computer or in the Mac app.</p>
+                <div className="flex flex-wrap gap-3">
+                  <button type="button" className={light} onClick={onSavePlan}>
+                    Save plan
+                  </button>
+                  <button type="button" className={light} onClick={() => planFile.current?.click()}>
+                    Open plan…
+                  </button>
+                  <input
+                    ref={planFile}
+                    type="file"
+                    accept="application/json,.json"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = "";
+                      if (f) setPlanNote(await onOpenPlan(f));
+                    }}
+                  />
+                </div>
+                {planNote && <p className="text-[13px] text-pink-deep">{planNote}</p>}
+              </section>
+            </div>
           ) : scene ? (
             <SceneEditor
               key={scene.id}

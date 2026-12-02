@@ -25,6 +25,22 @@ export function keyWords(d: Dict, ws: string[]): Set<string> {
   return i >= 0 ? new Set([keys[i + 1]]) : new Set();
 }
 
+/** The intro with new hook words. The word timings go (they were for the old words; typing the old
+ *  text back restores them), and the voice line that says the most of the new words is picked:
+ *  "how to make melodies like ken carson" gets the "how to make melodies like" line. */
+export function hookEdit(intro: Dict, v: string, info: Info, opened: { text: string; times: unknown }): Dict {
+  let d = set(intro, "intro_text", v);
+  d = set(d, "intro_word_times", v === opened.text ? opened.times : undefined);
+  const norm = v.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, "").split(/\s+/).filter(Boolean).join(" ");
+  const voice = info.voices
+    .filter((x) => norm === x.text || norm.startsWith(x.text + " "))
+    .sort((a, b) => b.text.length - a.text.length)[0];
+  const own = str(intro, "intro_voice");
+  const ours = !own || info.voices.some((x) => x.path === own);
+  if (voice && ours) d = set(d, "intro_voice", voice.path);
+  return d;
+}
+
 type Tab = "words" | "voice" | "look" | "drop";
 
 export function IntroEditor({ intro, info, top, onChange, extraTabs = [], renderExtra }: {
@@ -40,16 +56,7 @@ export function IntroEditor({ intro, info, top, onChange, extraTabs = [], render
   const [opened] = useState(() => ({ text: str(intro, "intro_text"), times: intro.intro_word_times }));
   const voiceSecs = useVoiceSeconds(str(intro, "intro_voice"), files);
 
-  // editing the hook drops the word timings (they were for the old words) and picks the voice line
-  // that says the new text, if there is one; typing the old text back restores the timings
-  const setHook = (v: string) => {
-    let d = set(intro, "intro_text", v);
-    d = set(d, "intro_word_times", v === opened.text ? opened.times : undefined);
-    const norm = v.toLowerCase().split(/\s+/).filter(Boolean).join(" ");
-    const voice = info.voices.find((x) => x.text === norm);
-    if (voice) d = set(d, "intro_voice", voice.path);
-    onChange(d);
-  };
+  const setHook = (v: string) => onChange(hookEdit(intro, v, info, opened));
 
   return (
     <div className="flex flex-col gap-9">

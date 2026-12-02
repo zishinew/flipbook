@@ -3,7 +3,7 @@
    a line under it to move through the scene. And Listen: the soundtrack, from the scene you're on. */
 import { useEffect, useRef, useState } from "react";
 import type { Dict, OverlayBox, Progress, Still, StillRequest } from "@/lib/web-render";
-import { flag, num, sceneTitle, str, type Draft } from "@/lib/plan";
+import { flag, num, sceneTitle, str, toPlan, type Draft } from "@/lib/plan";
 import { presetOf } from "./Overlays";
 import { Range, Spinner, textButton } from "./ui";
 import { stop, useLoading, useStudio } from "./studio";
@@ -297,6 +297,40 @@ export type Listening = {
   snapshot: string;
   from: number;
 };
+
+/** Listen: the soundtrack mixed in the worker, played from the scene `from` (an id) */
+export function useListen(draft: Draft) {
+  const studio = useStudio();
+  const [listen, setListen] = useState<Listening | null>(null);
+  const [mixing, setMixing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const snapshot = JSON.stringify(toPlan(draft));
+  const start = async (from: string) => {
+    stop();
+    setMixing(true);
+    setError(null);
+    try {
+      const ids = draft.scenes.filter((s) => !s.d.skip).map((s) => s.id);
+      const r = await studio.soundtrack();
+      setListen((old) => {
+        if (old) URL.revokeObjectURL(old.url);
+        const i = ids.indexOf(from);
+        return { ...r, ids, snapshot, from: i >= 0 ? (r.starts[i] ?? 0) : 0 };
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setMixing(false);
+    }
+  };
+  const close = () =>
+    setListen((old) => {
+      if (old) URL.revokeObjectURL(old.url);
+      return null;
+    });
+  useEffect(() => () => stop(), []);
+  return { listen, mixing, error, edited: !!listen && listen.snapshot !== snapshot, start, close };
+}
 
 /** the soundtrack playing, with the scenes along it: click one to go there */
 export function ListenBar({

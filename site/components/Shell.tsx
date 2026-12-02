@@ -21,15 +21,17 @@ export function Shell({ children }: { children: ReactNode }) {
   useEffect(() => {
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const skip = still || !!sessionStorage.getItem("fb-intro");
-    const id = window.setTimeout(
-      () => {
-        setSmooth(!still && !window.matchMedia("(pointer: coarse)").matches);
-        sessionStorage.setItem("fb-intro", "1");
-        setIntro(false);
-      },
-      skip ? 0 : 1150,
-    );
-    return () => window.clearTimeout(id);
+    const id = window.setTimeout(() => {
+      setSmooth(!still && !window.matchMedia("(pointer: coarse)").matches);
+      sessionStorage.setItem("fb-intro", "1");
+      if (skip) setIntro(false);
+    }, 0);
+    // the riffle ends the intro when its last page is down; this is in case it never does
+    const late = window.setTimeout(() => setIntro(false), skip ? 0 : 2600);
+    return () => {
+      window.clearTimeout(id);
+      window.clearTimeout(late);
+    };
   }, []);
 
   return (
@@ -40,10 +42,10 @@ export function Shell({ children }: { children: ReactNode }) {
           <motion.div
             key="intro"
             className="intro fixed inset-0 z-[100] grid place-items-center bg-white"
-            exit={{ opacity: 0, transition: { duration: 0.45, delay: 0.25 } }}
+            exit={{ opacity: 0, transition: { duration: 0.45 } }}
           >
             <motion.div layoutId="flipbook-mark" transition={{ type: "spring", stiffness: 170, damping: 24 }}>
-              <RiffleMark size={84} riffling />
+              <RiffleMark size={84} play delay={0.12} onDone={() => setIntro(false)} />
             </motion.div>
           </motion.div>
         )}
@@ -91,7 +93,7 @@ function Nav({ ready }: { ready: boolean }) {
           <span className="block size-[22px]">
             {ready && (
               <motion.span layoutId="flipbook-mark" className="block" transition={{ type: "spring", stiffness: 170, damping: 24 }}>
-                <RiffleMark size={22} riffling={hover} />
+                <RiffleMark size={22} play={hover} speed={1.15} />
               </motion.span>
             )}
           </span>

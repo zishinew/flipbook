@@ -35,7 +35,7 @@ export function Closing() {
     <>
       <section className="px-5 py-32 sm:px-8 sm:py-48">
         <div ref={ref} className="mx-auto flex max-w-[1240px] flex-col items-center text-center">
-          <RiffleMark size={88} riffling={on} pace={0.18} />
+          <RiffleMark size={88} play={on} />
           <h2 className="boil mt-12 text-[15vw] leading-[0.92] font-semibold tracking-[-0.06em] text-ink sm:text-[112px] lg:text-[132px]">
             <Words text="Bounce the beat." on={on} />
             <Words text="Get the video." on={on} from={3} className="text-pink" />

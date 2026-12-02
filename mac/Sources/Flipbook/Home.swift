@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import AVFoundation
 import SwiftUI
 
@@ -9,48 +10,179 @@ enum Launch {
 
 // MARK: the mark
 
-/// Flipbook's mark: a pink page with a little spectrum on it. Riffling, its pages turn over one after
-/// another like a flipbook under your thumb, and the bars move from page to page.
+/// Flipbook's mark: a pink page with a sound wave on it. Riffled, it's a little flipbook under a
+/// thumb: the pages let go fast, several in the air at once, each bending as it lifts off the
+/// binding; then they slow down, and the last one goes over onto the logo, which stays.
 struct FlipbookMark: View {
     var size: CGFloat = 28
+    /// turning this on flips through the pages once (a riffle always finishes, on the logo)
     var riffling = false
-    /// seconds a page takes to turn
-    var pace = 0.15
+    /// flip through again and again, with a rest on the logo in between (while something loads)
+    var looping = false
+    var speed: Double = 1
+
+    @State private var started: Date?
+    @State private var run = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        if riffling {
-            TimelineView(.animation) { tl in
-                let f = tl.date.timeIntervalSinceReferenceDate / pace
-                let k = Int(floor(f).truncatingRemainder(dividingBy: 997))
-                let p = f - floor(f)
-                let e = p * p * (3 - 2 * p)
-                ZStack {
-                    MarkPage(frame: k + 1, size: size)
-                        .overlay(Color.black.opacity(0.10 * (1 - e)))
-                    MarkPage(frame: k, size: size)
-                        .overlay(Color.black.opacity(0.22 * e))
-                        .rotation3DEffect(.degrees(-88 * e), axis: (x: 0, y: 1, z: 0), anchor: .leading, perspective: 0.6)
+        Group {
+            if let started {
+                TimelineView(.animation) { tl in
+                    RiffleFrame(size: size, t: tl.date.timeIntervalSince(started) * speed)
                 }
+            } else {
+                MarkPage(size: size)
             }
-            .frame(width: size, height: size)
-        } else {
-            MarkPage(frame: 0, size: size)
         }
+        .frame(width: size, height: size)
+        .onAppear { if riffling || looping { start() } }
+        .onChange(of: riffling) { _, on in if on { start() } }
+        .task(id: run) {
+            guard run > 0 else { return }
+            try? await Task.sleep(for: .seconds(Riffle.total / speed))
+            guard !Task.isCancelled else { return }
+            started = nil
+            guard looping else { return }
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled else { return }
+            start()
+        }
+    }
+
+    private func start() {
+        guard started == nil, !reduceMotion else { return }
+        started = Date()
+        run += 1
+    }
+}
+
+/// the riffle's timing, in seconds
+private enum Riffle {
+    /// pages that flip, above the logo at the bottom
+    static let pages = 12
+    /// each page is three strips hinged together, so it can bend
+    static let strips = 3
+    /// when page j lets go: quick together at first, further apart towards the end
+    static func start(_ j: Int) -> Double { 0.6 * pow(Double(j) / Double(pages - 1), 1.7) }
+    /// how long page j takes to go over: the last ones are lazier
+    static func duration(_ j: Int) -> Double { 0.16 + 0.27 * pow(Double(j) / Double(pages - 1), 2) }
+    static let end = start(pages - 1) + duration(pages - 1)
+    /// the little thump once the last page is down
+    static let total = end + 0.42
+
+    static func progress(_ j: Int, at t: Double) -> Double { min(1, max(0, (t - start(j)) / duration(j))) }
+}
+
+private func smoothstep(_ x: Double) -> Double {
+    let c = min(1, max(0, x))
+    return c * c * (3 - 2 * c)
+}
+
+/// the stack at time t into a riffle
+private struct RiffleFrame: View {
+    let size: CGFloat
+    let t: Double
+
+    var body: some View {
+        let prog = (0..<Riffle.pages).map { Riffle.progress($0, at: t) }
+        // the page lying flat under everything that's in the air (the logo, once they've all gone)
+        let under = prog.firstIndex(of: 0)
+        let above = (under ?? Riffle.pages) - 1
+        let cast = above >= 0 ? 0.55 * sin(.pi * prog[above]) : 0
+        let press = smoothstep(t / 0.12) * (1 - smoothstep((t - Riffle.end + 0.3) / 0.3))
+        let after = t - Riffle.end
+        let thump = after > 0 ? 0.055 * exp(-7 * after) * sin(18 * after) : 0
+
+        ZStack(alignment: .topLeading) {
+            MarkPage(page: under ?? 0, size: size)
+                .overlay(
+                    LinearGradient(stops: [.init(color: .black.opacity(0.42), location: 0),
+                                           .init(color: .black.opacity(0.14), location: 0.55),
+                                           .init(color: .clear, location: 1)],
+                                   startPoint: .leading, endPoint: .trailing)
+                        .opacity(cast)
+                )
+            // the ones in the air, the top page drawn last
+            ForEach((0..<Riffle.pages).reversed().filter { prog[$0] > 0 && prog[$0] < 1 }, id: \.self) { j in
+                FlyingPage(page: j, p: prog[j], size: size)
+            }
+        }
+        .frame(width: size, height: size)
+        .scaleEffect(1 + 0.025 * press - thump)
+        .rotationEffect(.degrees(-2 * press))
+    }
+}
+
+/// one page going over: the binding side swings round (slow off the stack, fast through the
+/// middle) while the rest of the page lags behind and catches up
+private struct FlyingPage: View {
+    let page: Int
+    let p: Double
+    let size: CGFloat
+
+    var body: some View {
+        let e = p < 0.5 ? 4 * p * p * p : 1 - pow(-2 * p + 2, 3) / 2
+        let lift = -118 * e
+        let bend = 21 * sin(.pi * p) * (1 - 0.35 * p)
+        let angles = [lift, bend * 0.7, bend]
+        ZStack(alignment: .topLeading) {
+            ForEach(0..<Riffle.strips, id: \.self) { k in
+                let turned = angles[0...k].reduce(0, +)
+                let s = sin(min(90, abs(turned)) * .pi / 180)
+                MarkPage(page: page, size: size)
+                    .overlay(Color.black.opacity(0.32 * s * s))
+                    .clipShape(Strip(k: k))
+                    .projectionEffect(ProjectionTransform(Self.transform(strip: k, angles: angles, size: size)))
+                    .opacity(abs(turned) < 90 ? 1 : 0)
+            }
+        }
+        .opacity(1 - smoothstep((-lift - 72) / 40))
+    }
+
+    /// strip k turned about its own hinge, then carried round by the strips before it, in perspective
+    static func transform(strip k: Int, angles: [Double], size: CGFloat) -> CATransform3D {
+        let w = size / CGFloat(Riffle.strips)
+        var m = CATransform3DIdentity
+        for i in stride(from: k, through: 0, by: -1) {
+            let x = CGFloat(i) * w
+            let hinge = CATransform3DConcat(
+                CATransform3DConcat(CATransform3DMakeTranslation(-x, 0, 0),
+                                    CATransform3DMakeRotation(CGFloat(angles[i] * .pi / 180), 0, 1, 0)),
+                CATransform3DMakeTranslation(x, 0, 0))
+            m = CATransform3DConcat(m, hinge)
+        }
+        var eye = CATransform3DIdentity
+        eye.m34 = -1 / (size * 3.2)
+        let c = size / 2
+        let view = CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-c, -c, 0), eye),
+                                       CATransform3DMakeTranslation(c, c, 0))
+        return CATransform3DConcat(m, view)
+    }
+}
+
+/// one of a page's strips (a hair wider than its share, so no seam shows between them)
+private struct Strip: Shape {
+    let k: Int
+    func path(in r: CGRect) -> Path {
+        let w = r.width / CGFloat(Riffle.strips)
+        let extra: CGFloat = k < Riffle.strips - 1 ? 0.6 : 0
+        return Path(CGRect(x: r.minX + CGFloat(k) * w, y: r.minY, width: w + extra, height: r.height))
     }
 }
 
 /// one page of the mark: pink, with a sound wave and its mirror image in white (a waveform).
-/// Frame 0 is the logo; the riffle's other frames slide the wave along, like a visualizer.
+/// Page 0 is the logo; through the riffle the wave travels one whole cycle, its swing dipping and
+/// coming back, so the riffle ends on the logo again.
 struct MarkPage: View {
-    let frame: Int
+    var page = 0
     let size: CGFloat
 
     var body: some View {
-        let still = frame == 0
+        let u = Double(page) / Double(Riffle.pages)
         ZStack {
             Rectangle().fill(Theme.pink)
-            MirrorWave(phase: still ? 0 : Double(frame) * 0.55,
-                       amp: still ? 1 : 0.72 + 0.28 * abs(sin(Double(frame) * 0.9)))
+            MirrorWave(phase: -u * 2 * .pi, amp: 1 - 0.34 * sin(.pi * u))
                 .stroke(Color.white, style: StrokeStyle(lineWidth: max(1.3, size * 0.062), lineCap: .round, lineJoin: .round))
         }
         .frame(width: size, height: size)
@@ -166,7 +298,7 @@ struct Home: View {
         }
         try? await Task.sleep(for: .milliseconds(60))
         lettersIn = true
-        try? await Task.sleep(for: .milliseconds(1050))
+        try? await Task.sleep(for: .milliseconds(1250))
         settle(skip: false)
     }
 
@@ -834,7 +966,7 @@ struct OpeningView: View {
             } else {
                 ZStack {
                     Theme.field
-                    FlipbookMark(size: 64, riffling: true)
+                    FlipbookMark(size: 64, looping: true)
                 }
                 .transition(.opacity)
             }

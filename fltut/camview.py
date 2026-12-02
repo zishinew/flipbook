@@ -1,5 +1,5 @@
 """The beat preview with a camera on it. It looks like every other scene (pink strips on the
-white page, the condensed title, the spinning sakura, the two little visualizer tiles), but the
+white page, the condensed title, the spinning sakura, the waveform box), but the
 playlist strips sit on a plane that a camera films: a new angle every 2 bars, whipping and
 zoom-slamming into each one, punching in on every kick and tilting up on every clap (timed from
 the notes). The camera's picture stays inside the strips' own column, so the page around it is
@@ -12,10 +12,8 @@ import numpy as np
 from PIL import Image
 
 from . import motion as M
-from . import style as S
 from .stage3d import hit_times
-from .titles import WaveBox
-from .views import H, BW, BX0, BX1, BarTile, Playhead, PlaylistView, Row, ScopeTile, slide_x
+from .views import BW, BX0, BX1, Playhead, PlaylistView, Row, slide_x
 
 SHOT_BARS = 2.0          # bars per camera angle
 QUICK_BLUR = 3           # a quick preview's motion blur: up to this many moments of the shutter (the video: 9)
@@ -129,14 +127,7 @@ class CameraPlaylistView(PlaylistView):
     def build(self):
         super().build()
         self.layers = [e for e in self.elements if isinstance(e, (Row, Playhead))]
-        # the two little side tiles give way to the visualizer box under the playlist
-        self.overlay = [e for e in self.elements if not isinstance(e, (Row, Playhead, BarTile, ScopeTile))]
-        self.box = None
-        if self.spec.get("visualizer") and self.audio is not None:
-            mono = np.asarray(self.audio, np.float32).mean(1)
-            under = self.top + self.block_h + 100           # below the credit
-            self.box = WaveBox(mono, (BX0 + BX1) / 2, under + (H - under) / 2, color=S.PINK,
-                               delay=0.0 if self.enter in ("drop", "cut") else 0.25)
+        self.overlay = [e for e in self.elements if not isinstance(e, (Row, Playhead))]   # (the waveform box last)
         # where the camera's picture shows: the strips' own column, from under the title to over the credit
         self.vp = (BX0, self.top - 16, BX1, self.top + self.block_h + 24)
         self.tex0 = (BX0 - MX, self.top - MY)
@@ -270,20 +261,6 @@ class CameraPlaylistView(PlaylistView):
             reg[...] = (m + (m >> 8)) >> 8
         for e in self.overlay:
             e.draw(ct, arr, op)
-        if self.box is not None and k != 1.0:
-            b = self.box
-            r0, r1 = max(0, int(round(b.y0 * k))), min(arr.shape[0], int(round((b.y0 + b.h + 61) * k)) + 1)
-            c0, c1 = max(0, int(round(b.x0 * k))), min(arr.shape[1], int(round((b.x0 + b.w) * k)) + 1)
-            f = arr[r0:r1, c0:c1].astype(np.float32)
-            b.draw(f, ct, op, origin=(c0, r0), s=k)
-            arr[r0:r1, c0:c1] = np.clip(f + 0.5, 0, 255).astype(np.uint8)
-        elif self.box is not None:                     # (in float, just the box's rows)
-            b = self.box
-            r0, r1 = max(0, b.y0), min(arr.shape[0], b.y0 + b.h + 61)
-            c0, c1 = max(0, b.x0), min(arr.shape[1], b.x0 + b.w)
-            f = arr[r0:r1, c0:c1].astype(np.float32)
-            b.draw(f, ct, op, origin=(c0, r0))
-            arr[r0:r1, c0:c1] = np.clip(f + 0.5, 0, 255).astype(np.uint8)
         if self.enter == "drop" and ct < 0.4:          # the hit; after that the camera punches on the kicks
             arr = self.drop_fx(ct, arr)
         return arr

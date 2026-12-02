@@ -18,7 +18,7 @@ import re
 import os
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image
 
 from . import boil as B
 from . import motion as M
@@ -247,10 +247,10 @@ class Flower(El):
 
 
 # --------------------------------------------------------------------------
-# small live squares: the visualizer, done as two little pink tiles
+# the visualizer: the pink box with the sound's waveform under the playlist (titles.WaveBox)
 # --------------------------------------------------------------------------
 class Analysis:
-    """Per-frame band levels of the scene audio (for the bar tile)."""
+    """Per-frame band levels of the scene audio (the 3D page's spectrum)."""
 
     def __init__(self, audio, rate, nb=6):
         mono = np.asarray(audio, F32).mean(axis=1) if len(audio) else np.zeros(1, F32)
@@ -283,53 +283,25 @@ class Analysis:
         self.gain = 1.0 / max(1e-4, float(np.percentile(np.abs(mono), 99.5)))
 
 
-class BarTile(El):
-    def __init__(self, an: Analysis, x, y, size, t0, fps, side="left"):
-        self.an, self.x, self.y, self.size, self.t0, self.fps, self.side = an, x, y, size, t0, fps, side
+class Visualizer(El):
+    """draws a titles.WaveBox: in float, just the box's rows (its top up to 60 px below it, as it drops in)"""
+
+    def __init__(self, box):
+        self.box = box
 
     def draw(self, ct, arr, op):
-        if ct < self.t0:
-            return
-        s = self.size
-        bars = np.zeros((s, s), F32)
-        fi = int(np.clip(round(ct * self.an.rate), 0, self.an.nfr - 1))
-        v = self.an.vals[fi]
-        nb = len(v)
-        pad, gap = s * 0.2, s * 0.07
-        bw = (s - 2 * pad - gap * (nb - 1)) / nb
-        for i in range(nb):
-            hh = max(bw, v[i] * (s - 2 * pad))
-            x0 = int(round(pad + i * (bw + gap)))
-            x1 = int(round(pad + i * (bw + gap) + bw))
-            bars[int(round(s - pad - hh)):int(round(s - pad)), x0:x1] = 1
-        tile = S.block(bars, line=3)
-        x, blur = slide_x(ct, self.t0, self.x, s, self.side, self.fps)
-        M.lay(arr, tile, x, self.y, op, blur)
-
-
-class ScopeTile(El):
-    def __init__(self, an: Analysis, x, y, size, t0, fps, side="right"):
-        self.an, self.x, self.y, self.size, self.t0, self.fps, self.side = an, x, y, size, t0, fps, side
-
-    def draw(self, ct, arr, op):
-        if ct < self.t0:
-            return
-        s, ss = self.size, 3
-        n = int(0.024 * SR)
-        i0 = int(ct * SR)
-        seg = self.an.mono[i0:i0 + n] if i0 < len(self.an.mono) else np.zeros(n, F32)
-        if len(seg) < n:
-            seg = np.concatenate([seg, np.zeros(n - len(seg), F32)])
-        seg = np.clip(seg * self.an.gain, -1, 1)
-        xs = np.linspace(s * 0.16, s * 0.84, 90)
-        ys = s / 2 - np.interp(np.linspace(0, n - 1, 90), np.arange(n), seg) * s * 0.3
-        im = Image.new("L", (s * ss, s * ss), 0)
-        ImageDraw.Draw(im).line([(x * ss, y * ss) for x, y in zip(xs, ys)], fill=255, width=int(2.6 * ss),
-                                joint="curve")
-        line = np.asarray(im.resize((s, s), Image.BOX), F32) / 255.0
-        tile = S.block(line, line=3)
-        x, blur = slide_x(ct, self.t0, self.x, s, self.side, self.fps)
-        M.lay(arr, tile, x, self.y, op, blur)
+        b, k = self.box, M.SCALE
+        if k != 1.0:
+            r0, r1 = max(0, int(round(b.y0 * k))), min(arr.shape[0], int(round((b.y0 + b.h + 61) * k)) + 1)
+            c0, c1 = max(0, int(round(b.x0 * k))), min(arr.shape[1], int(round((b.x0 + b.w) * k)) + 1)
+            f = arr[r0:r1, c0:c1].astype(np.float32)
+            b.draw(f, ct, op, origin=(c0, r0), s=k)
+        else:
+            r0, r1 = max(0, b.y0), min(arr.shape[0], b.y0 + b.h + 61)
+            c0, c1 = max(0, b.x0), min(arr.shape[1], b.x0 + b.w)
+            f = arr[r0:r1, c0:c1].astype(np.float32)
+            b.draw(f, ct, op, origin=(c0, r0))
+        arr[r0:r1, c0:c1] = np.clip(f + 0.5, 0, 255).astype(np.uint8)
 
 
 # --------------------------------------------------------------------------
@@ -803,12 +775,14 @@ class PlaylistView(SceneView):
         if self.spec.get("flower"):
             lift = float(self.spec.get("title_gap", 26)) - 26              # stays level with the title
             self.elements.append(Flower(BX1 - 34, self.top - 62 - lift, 92, self.t(4), self.fps, self.side("right")))
+        self.box = None
         if self.spec.get("visualizer") and self.audio is not None:
-            an = Analysis(self.audio, self.fps)
-            s = 104
-            yc = int(self.top + self.block_h / 2 - s / 2)
-            self.elements.append(BarTile(an, BX0 - 40 - s, yc, s, self.t(3), self.fps, self.side("left")))
-            self.elements.append(ScopeTile(an, BX1 + 40, yc, s, self.t(5), self.fps, self.side("right")))
+            from .titles import WaveBox
+            mono = np.asarray(self.audio, np.float32).mean(1)
+            under = self.top + self.block_h + 100           # below the credit
+            self.box = WaveBox(mono, (BX0 + BX1) / 2, under + (H - under) / 2, color=S.PINK,
+                               delay=0.0 if self.enter in ("drop", "cut") else 0.25)
+            self.elements.append(Visualizer(self.box))
 
 
 # --------------------------------------------------------------------------

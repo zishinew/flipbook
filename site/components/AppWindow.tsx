@@ -1,180 +1,44 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { DEMO_SCENES, VIDEO_LENGTH, clock, type DemoScene } from "@/lib/site";
 import { SONG } from "@/lib/song";
 import { Mark } from "./Mark";
 import { PlaylistArt } from "./Playlist";
-import { Eye, EyeOff, Headphones, Pause, Play, PlayRect, SidebarRight, Speaker } from "./Icons";
+import { Eye, EyeOff, Headphones, Play, PlayRect } from "./Icons";
 
-/** The product, working: Flipbook's editor with the glacier tutorial open. The preview column
- *  plays the real rendered video; the sidebar follows it, and clicking a scene jumps there. */
-export function Demo() {
-  const video = useRef<HTMLVideoElement>(null);
-  const [t, setT] = useState(0);
-  const [playing, setPlaying] = useState(false);
-  const [muted, setMuted] = useState(true);
-  const [selected, setSelected] = useState(0);
-  const [showPreview, setShowPreview] = useState(true);
-  const userPaused = useRef(false);
-  const lastActive = useRef(0);
-
-  const activeAt = useCallback((s: number) => {
-    let k = 0;
-    DEMO_SCENES.forEach((sc, i) => {
-      if (sc.start !== null && s >= sc.start - 0.05) k = i;
-    });
-    return k;
-  }, []);
-
-  // play while it's on screen
-  useEffect(() => {
-    const v = video.current;
-    if (!v) return;
-    const io = new IntersectionObserver(
-      ([e]) => {
-        if (e.isIntersecting && !userPaused.current) v.play().catch(() => {});
-        else if (!e.isIntersecting) v.pause();
-      },
-      { threshold: 0.35 },
-    );
-    io.observe(v);
-    return () => io.disconnect();
-  }, []);
-
-  const onTime = () => {
-    const v = video.current;
-    if (!v) return;
-    setT(v.currentTime);
-    const k = activeAt(v.currentTime);
-    if (k !== lastActive.current) {
-      lastActive.current = k;
-      setSelected(k);
-    }
-  };
-
-  const go = (i: number) => {
-    setSelected(i);
-    const sc = DEMO_SCENES[i];
-    const v = video.current;
-    if (sc.start === null || !v) return;
-    v.currentTime = sc.start + 0.02;
-    lastActive.current = i;
-    userPaused.current = false;
-    v.play().catch(() => {});
-  };
-
-  const toggle = () => {
-    const v = video.current;
-    if (!v) return;
-    if (v.paused) {
-      userPaused.current = false;
-      v.play().catch(() => {});
-    } else {
-      userPaused.current = true;
-      v.pause();
-    }
-  };
-
-  const listen = () => {
-    const v = video.current;
-    if (!v) return;
-    v.muted = !v.muted;
-    setMuted(v.muted);
-    if (!v.muted && v.paused) {
-      userPaused.current = false;
-      v.play().catch(() => {});
-    }
-  };
-
-  const fromStart = () => {
-    setShowPreview(true);
-    go(0);
-  };
-
-  const active = activeAt(t);
-  const scene = DEMO_SCENES[selected];
-
+/** Flipbook's editor, recreated: the scenes on the left, the selected one's settings, the actions on
+ *  top. The preview lives on the phone next to it (Stage.tsx), which drives what's selected. */
+export function AppWindow({
+  selected,
+  active,
+  muted,
+  onPick,
+  onListen,
+  onRender,
+}: {
+  selected: number;
+  active: number;
+  muted: boolean;
+  onPick: (i: number) => void;
+  onListen: () => void;
+  onRender: () => void;
+}) {
   return (
-    <div className="relative mx-auto w-full max-w-[1180px] border border-hair bg-white text-left shadow-[0_40px_120px_-60px_rgba(23,23,23,0.35)]">
-      <div className="flex lg:h-[640px]">
-        {/* sidebar */}
-        <aside className="hidden w-[248px] shrink-0 flex-col border-r border-hair bg-rail lg:flex">
-          <div className="flex h-10 items-center gap-2 px-4">
-            <span className="size-3 rounded-full bg-[#ff5f57]" />
-            <span className="size-3 rounded-full bg-[#febc2e]" />
-            <span className="size-3 rounded-full bg-[#28c840]" />
-          </div>
-          <SceneList selected={selected} active={active} onPick={go} />
-        </aside>
-
-        <div className="flex min-w-0 flex-1 flex-col">
-          <TopBar
-            muted={muted}
-            showPreview={showPreview}
-            onListen={listen}
-            onTogglePreview={() => setShowPreview((s) => !s)}
-            onRender={fromStart}
-            onPreviewScene={() => go(selected)}
-          />
-          <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-            <div className="hidden min-w-0 flex-1 overflow-hidden lg:block">
-              <Editor scene={scene} />
-            </div>
-            <div
-              className={`flex shrink-0 flex-col border-hair bg-rail transition-[width,opacity] duration-300 ease-out-soft lg:border-l ${
-                showPreview ? "lg:w-[332px] lg:opacity-100" : "lg:w-0 lg:overflow-hidden lg:opacity-0"
-              }`}
-            >
-              <div className="flex flex-1 items-center justify-center px-6 pt-6 pb-3 lg:px-7">
-                <div className="relative aspect-[9/16] w-full max-w-[276px] bg-white outline outline-hair">
-                  <video
-                    ref={video}
-                    className="absolute inset-0 size-full object-cover"
-                    src="/media/glacier.mp4"
-                    poster="/media/glacier-poster.jpg"
-                    muted
-                    loop
-                    playsInline
-                    preload="metadata"
-                    onTimeUpdate={onTime}
-                    onPlay={() => setPlaying(true)}
-                    onPause={() => setPlaying(false)}
-                    onClick={toggle}
-                    aria-label="The glacier tutorial, rendered by Flipbook"
-                  />
-                  {!playing && (
-                    <button
-                      onClick={toggle}
-                      className="absolute inset-0 grid place-items-center bg-white/10"
-                      aria-label="Play"
-                    >
-                      <span className="grid size-14 place-items-center bg-pink text-white">
-                        <Play className="size-5 translate-x-px" />
-                      </span>
-                    </button>
-                  )}
-                </div>
-              </div>
-              <Transport
-                t={t}
-                playing={playing}
-                muted={muted}
-                onToggle={toggle}
-                onMute={listen}
-                onSeek={(s) => {
-                  const v = video.current;
-                  if (v) v.currentTime = s;
-                }}
-              />
-            </div>
-          </div>
+    <div className="mac-window flex h-full overflow-hidden bg-white text-left">
+      <aside className="flex w-[236px] shrink-0 flex-col border-r border-hair bg-rail">
+        <div className="flex h-10 items-center gap-2 px-4">
+          <span className="size-3 rounded-full bg-[#ff5f57]" />
+          <span className="size-3 rounded-full bg-[#febc2e]" />
+          <span className="size-3 rounded-full bg-[#28c840]" />
         </div>
-      </div>
-
-      {/* phones: the scenes under the video */}
-      <div className="border-t border-hair bg-rail lg:hidden">
-        <SceneList selected={selected} active={active} onPick={go} compact />
+        <SceneList selected={selected} active={active} onPick={onPick} />
+      </aside>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <TopBar muted={muted} onListen={onListen} onRender={onRender} onPreviewScene={() => onPick(selected)} />
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <Editor scene={DEMO_SCENES[selected]} />
+        </div>
       </div>
     </div>
   );
@@ -182,9 +46,7 @@ export function Demo() {
 
 function TopBar(props: {
   muted: boolean;
-  showPreview: boolean;
   onListen: () => void;
-  onTogglePreview: () => void;
   onRender: () => void;
   onPreviewScene: () => void;
 }) {
@@ -204,13 +66,6 @@ function TopBar(props: {
       </button>
       <button onClick={props.onPreviewScene} className={`${bar} hidden md:flex`}>
         <PlayRect className="size-3.5" /> Preview video
-      </button>
-      <button
-        onClick={props.onTogglePreview}
-        className={`${bar} hidden lg:flex ${props.showPreview ? "text-pink" : ""}`}
-        aria-label={props.showPreview ? "Hide preview" : "Show preview"}
-      >
-        <SidebarRight className="size-3.5" />
       </button>
       <button
         onClick={props.onRender}
@@ -297,72 +152,6 @@ function SceneList({
           </button>
         );
       })}
-    </div>
-  );
-}
-
-function Transport({
-  t,
-  playing,
-  muted,
-  onToggle,
-  onMute,
-  onSeek,
-}: {
-  t: number;
-  playing: boolean;
-  muted: boolean;
-  onToggle: () => void;
-  onMute: () => void;
-  onSeek: (s: number) => void;
-}) {
-  const track = useRef<HTMLDivElement>(null);
-  const seekAt = (x: number) => {
-    const r = track.current?.getBoundingClientRect();
-    if (!r) return;
-    onSeek(Math.min(1, Math.max(0, (x - r.left) / r.width)) * VIDEO_LENGTH);
-  };
-  return (
-    <div className="flex items-center gap-3 px-5 pb-5">
-      <button onClick={onToggle} className="grid size-7 place-items-center text-ink hover:text-pink" aria-label={playing ? "Pause" : "Play"}>
-        {playing ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
-      </button>
-      <div
-        ref={track}
-        className="relative h-6 flex-1 cursor-pointer touch-none"
-        onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId);
-          seekAt(e.clientX);
-        }}
-        onPointerMove={(e) => {
-          if (e.buttons) seekAt(e.clientX);
-        }}
-        role="slider"
-        aria-label="Position in the video"
-        aria-valuemin={0}
-        aria-valuemax={Math.round(VIDEO_LENGTH)}
-        aria-valuenow={Math.round(t)}
-      >
-        <div className="absolute inset-x-0 top-1/2 h-px bg-[#d9d9d9]" />
-        {DEMO_SCENES.filter((s) => s.start !== null && s.start > 0).map((s) => (
-          <div
-            key={s.title}
-            className="absolute top-1/2 h-2 w-px -translate-y-1/2 bg-[#cfcfcf]"
-            style={{ left: `${(s.start! / VIDEO_LENGTH) * 100}%` }}
-          />
-        ))}
-        <div className="absolute top-1/2 left-0 h-[2px] -translate-y-1/2 bg-pink" style={{ width: `${(t / VIDEO_LENGTH) * 100}%` }} />
-        <div
-          className="absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 bg-pink"
-          style={{ left: `${(t / VIDEO_LENGTH) * 100}%` }}
-        />
-      </div>
-      <span className="w-[64px] text-right text-[11px] tabular-nums text-muted">
-        {clock(t)} / {clock(VIDEO_LENGTH)}
-      </span>
-      <button onClick={onMute} className="grid size-7 place-items-center text-ink hover:text-pink" aria-label={muted ? "Sound on" : "Sound off"}>
-        <Speaker className="size-4" muted={muted} />
-      </button>
     </div>
   );
 }

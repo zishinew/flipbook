@@ -18,12 +18,15 @@ export function wavePath(phase = 0, amp = 1): string {
 
 const LOGO = wavePath();
 
-export function Mark({ size = 24, className = "" }: { size?: number; className?: string }) {
+/** one page of the mark. Frame 0 is the logo; the riffle's other frames slide the wave along. */
+export function MarkPage({ frame = 0, size = 24, className = "" }: { frame?: number; size?: number; className?: string }) {
+  const d =
+    frame === 0 ? LOGO : wavePath(frame * 0.55, 0.72 + 0.28 * Math.abs(Math.sin(frame * 0.9)));
   return (
     <svg width={size} height={size} viewBox="0 0 100 100" className={className} aria-hidden>
-      <rect width="100" height="100" fill="#ff2d6f" />
+      <rect width="100" height="100" className="fill-pink" />
       <path
-        d={LOGO}
+        d={d}
         fill="none"
         stroke="#fff"
         strokeWidth={Math.max(6.2, 130 / size)}
@@ -34,11 +37,13 @@ export function Mark({ size = 24, className = "" }: { size?: number; className?:
   );
 }
 
+export const Mark = MarkPage;
+
 export function Wordmark({ size = 18 }: { size?: number }) {
   return (
     <span className="inline-flex items-center" style={{ gap: size * 0.4 }}>
-      <Mark size={Math.round(size * 1.15)} />
-      <span className="font-semibold text-ink" style={{ fontSize: size, letterSpacing: -size * 0.025 }}>
+      <MarkPage size={Math.round(size * 1.15)} />
+      <span className="font-semibold text-ink" style={{ fontSize: size, letterSpacing: -size * 0.03 }}>
         flipbook
       </span>
     </span>

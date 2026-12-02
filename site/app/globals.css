@@ -1,11 +1,18 @@
 @import "tailwindcss";
 
 /* Flipbook: #ff2d6f on white, Geist, hairlines, square corners. */
+/* the accent can be repainted live (Looks): registered so it animates */
+@property --color-pink {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #ff2d6f;
+}
+
 @theme {
   --font-sans: var(--font-geist), ui-sans-serif, system-ui, sans-serif;
   --color-pink: #ff2d6f;
-  --color-pink-deep: #d4134c;
-  --color-pink-wash: #fff0f4;
+  --color-pink-deep: color-mix(in oklab, var(--color-pink) 80%, black);
+  --color-pink-wash: color-mix(in oklab, var(--color-pink) 7%, white);
   --color-ink: #171717;
   --color-muted: #757575;
   --color-faint: #adadad;
@@ -17,8 +24,20 @@
 }
 
 html {
-  scroll-behavior: smooth;
   scroll-padding-top: 64px;
+  transition: --color-pink 0.8s var(--ease-out-soft);
+}
+
+/* lenis */
+html.lenis,
+html.lenis body {
+  height: auto;
+}
+.lenis.lenis-smooth {
+  scroll-behavior: auto !important;
+}
+.lenis.lenis-stopped {
+  overflow: clip;
 }
 
 body {
@@ -70,6 +89,26 @@ body {
   animation-delay: var(--delay, 0ms);
 }
 
+@keyframes part-fill {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+/* if scripts never run, the opening still gets out of the way */
+@keyframes intro-out {
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+.intro {
+  animation: intro-out 0.4s 3s forwards;
+}
+
 @keyframes sweep {
   from {
     left: 0%;
@@ -84,6 +123,102 @@ body {
 }
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+/* ---------- iPhone (16 Pro proportions, natural titanium); every size in % of its width ---------- */
+.iphone {
+  container-type: inline-size;
+  position: relative;
+  aspect-ratio: 71.5 / 149.6;
+}
+.iphone-frame {
+  position: absolute;
+  inset: 0;
+  border-radius: 15.8cqw;
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.5), transparent 6%, transparent 94%, rgba(255, 255, 255, 0.45)),
+    linear-gradient(160deg, #eeebe6 0%, #c8c3bb 22%, #9d978f 52%, #bfb9b0 78%, #e9e5df 100%);
+  box-shadow:
+    inset 0 0 0 0.35cqw rgba(255, 255, 255, 0.7),
+    inset 0 0 0 0.75cqw rgba(60, 55, 50, 0.35),
+    0 1.2cqw 2.4cqw -0.6cqw rgba(20, 15, 18, 0.3),
+    0 10cqw 22cqw -6cqw rgba(30, 18, 24, 0.42);
+}
+.iphone-bezel {
+  position: absolute;
+  inset: 1.3cqw;
+  border-radius: 14.5cqw;
+  background: #060606;
+  box-shadow: inset 0 0 0 0.25cqw #1c1c1c;
+}
+.iphone-screen {
+  position: absolute;
+  inset: 3.2cqw;
+  border-radius: 12.6cqw;
+  overflow: hidden;
+  background: #fff;
+  isolation: isolate;
+}
+.iphone-island {
+  position: absolute;
+  top: 2.4cqw;
+  left: 50%;
+  width: 29.5cqw;
+  height: 8.6cqw;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: #000;
+  z-index: 3;
+}
+.iphone-status {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 13.4cqw;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6cqw 7.4cqw 0 9.5cqw;
+  font-size: 4.1cqw;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: #0a0a0a;
+  z-index: 2;
+}
+.iphone-home {
+  position: absolute;
+  bottom: 2cqw;
+  left: 50%;
+  width: 33cqw;
+  height: 1.3cqw;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.82);
+  z-index: 3;
+}
+.iphone-btn {
+  position: absolute;
+  width: 1.1cqw;
+  border-radius: 0.6cqw;
+  background: linear-gradient(90deg, #8d877f, #d9d4cd 50%, #9a948c);
+}
+.iphone-sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: 12.6cqw;
+  pointer-events: none;
+  z-index: 4;
+  background: linear-gradient(118deg, transparent 38%, rgba(255, 255, 255, 0.0) 40%, rgba(255, 255, 255, 0.22) 46%, transparent 56%);
+  mix-blend-mode: soft-light;
+}
+
+/* the macOS window around the editor */
+.mac-window {
+  border-radius: 12px;
+  box-shadow:
+    0 0 0 0.5px rgba(0, 0, 0, 0.18),
+    0 1px 1px rgba(0, 0, 0, 0.04),
+    0 22px 70px -12px rgba(30, 18, 24, 0.28),
+    0 60px 120px -40px rgba(30, 18, 24, 0.25);
 }
 
 @media (prefers-reduced-motion: reduce) {

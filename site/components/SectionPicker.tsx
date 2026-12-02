@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { animate } from "motion/react";
+import { useEffect, useRef, useState } from "react";
 import { SONG, SONG_LENGTH, playsIn } from "@/lib/song";
 import { PlaylistArt } from "./Playlist";
 
@@ -9,8 +10,23 @@ const MIN = 2;
 
 /** The section picker, on the page: the whole playlist with a pink window over the bars the scenes
  *  come from. Drag it, or its edges; what's in those bars is what the video plans from. */
-export function SectionPicker() {
-  const [win, setWin] = useState<[number, number]>(SUGGESTED);
+export function SectionPicker({ autoplay = false }: { autoplay?: boolean }) {
+  const [win, setWin] = useState<[number, number]>(autoplay ? [1, 17] : SUGGESTED);
+
+  // shown off: it starts on the intro and glides to the drop, the way the app suggests it
+  useEffect(() => {
+    if (!autoplay) return;
+    const c = animate(1, SUGGESTED[0], {
+      duration: 1.3,
+      delay: 0.5,
+      ease: [0.65, 0, 0.35, 1],
+      onUpdate: (v) => {
+        const a = Math.round(v);
+        setWin((w) => (w[0] === a ? w : [a, a + 16]));
+      },
+    });
+    return () => c.stop();
+  }, [autoplay]);
   const area = useRef<HTMLDivElement>(null);
   const drag = useRef<{ mode: "move" | "a" | "b"; x0: number; w0: [number, number] } | null>(null);
 
@@ -116,7 +132,7 @@ export function SectionPicker() {
           </span>
           <button
             onClick={() => setWin(SUGGESTED)}
-            className={`h-7 px-3 text-[12px] font-medium transition-colors ${
+            className={`h-7 shrink-0 px-3 text-[12px] font-medium whitespace-nowrap transition-colors ${
               a === SUGGESTED[0] && b === SUGGESTED[1] ? "text-faint" : "bg-field text-ink hover:bg-[#ececec]"
             }`}
           >

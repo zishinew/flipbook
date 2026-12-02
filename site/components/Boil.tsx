@@ -26,7 +26,7 @@ export function BoilFilters() {
       <defs>
         <filter id="boil" x="-5%" y="-5%" width="110%" height="110%">
           <feTurbulence ref={hard} type="fractalNoise" baseFrequency="0.035" numOctaves="2" seed="3" />
-          <feDisplacementMap in="SourceGraphic" scale="3.2" xChannelSelector="R" yChannelSelector="G" />
+          <feDisplacementMap in="SourceGraphic" scale="2.6" xChannelSelector="R" yChannelSelector="G" />
         </filter>
         <filter id="boil-soft" x="-5%" y="-5%" width="110%" height="110%">
           <feTurbulence ref={soft} type="fractalNoise" baseFrequency="0.05" numOctaves="1" seed="17" />

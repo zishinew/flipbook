@@ -2,7 +2,7 @@
 /* What the editor can ask of the open project (lib/web-render.ts Session, bound to the plan being
    edited): files, the live preview's stills, the soundtrack, a sound on its own, the voice line. */
 import { createContext, useContext, useEffect, useState } from "react";
-import type { Plan, Progress, Still, StillRequest, VoiceSpectrum } from "@/lib/web-render";
+import type { LiveClip, Plan, Progress, Still, StillRequest, VoiceSpectrum } from "@/lib/web-render";
 
 export type Studio = {
   upload: (name: string, file: Blob) => Promise<string>;
@@ -22,8 +22,9 @@ export type Studio = {
   setMascot: (file: File | null) => Promise<void>;
   /** bars a..b of the whole song, to hear in the section picker */
   section: (a: number, b: number) => Promise<string>;
-  /** a quick clip (720p, 30 fps) of `plan` (lib/plan.ts clipPlan), cut at `seconds` if given */
-  clip: (plan: Plan, seconds: number | null, onProgress: (p: Progress) => void) => Promise<Blob>;
+  /** a quick clip (720p, 30 fps) of `plan` (lib/plan.ts clipPlan), cut at `seconds` if given;
+   *  `onLive` gets it to play while it's drawn, where the browser can */
+  clip: (plan: Plan, seconds: number | null, onProgress: (p: Progress) => void, onLive?: (c: LiveClip) => void) => Promise<Blob>;
   cancelClip: () => void;
 };
 

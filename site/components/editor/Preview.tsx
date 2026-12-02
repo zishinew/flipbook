@@ -1,10 +1,11 @@
 "use client";
 /* The live preview (as Preview.swift): a still of the scene being edited, redrawn as you edit, with
    a line under it to move through the scene. Press play and it's made as a quick video (720p, 30 fps)
-   that plays right there, sound and all. And Listen: the soundtrack, from the scene you're on. */
+   that plays right there, sound and all, while the rest is still being drawn (once the drawing will
+   stay ahead). And Listen: the soundtrack, from the scene you're on. */
 import { friendly } from "@/lib/friendly";
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
-import type { Dict, OverlayBox, Progress, Still, StillRequest } from "@/lib/web-render";
+import type { Dict, LiveClip, OverlayBox, Progress, Still, StillRequest } from "@/lib/web-render";
 import { clipPlan, flag, num, sceneTitle, str, toPlan, type Draft } from "@/lib/plan";
 import { presetOf } from "./Overlays";
 import { Range, Spinner, textButton, useStored } from "./ui";
@@ -171,7 +172,8 @@ export function PreviewPane({
   // ---- the clip: what's shown, made as a quick video, playing in the frame
   const ask2 = target ? clipPlan(draft, target) : null;
   const clipKey = ask2 ? JSON.stringify(ask2) : "";
-  const [clip, setClip] = useState<{ target: string; key: string; url: string } | null>(null);
+  // (`live`: it plays while it's made; the player has all of it once `live.done`)
+  const [clip, setClip] = useState<{ target: string; key: string; url: string; live?: LiveClip } | null>(null);
   const [making, setMaking] = useState<{ target: string; frac: number | null } | null>(null);
   const [clipError, setClipError] = useState<{ target: string; message: string } | null>(null);
   const [showing, setShowing] = useState(false);
@@ -183,17 +185,63 @@ export function PreviewPane({
   const job = useRef(0);
   const autoplay = useRef(false);
   const targetNow = useRef(target);
+  const keyNow = useRef(clipKey);
   useEffect(() => {
     targetNow.current = target;
+    keyNow.current = clipKey;
   });
+  // you want it playing (a clip being made starts once it can); it's paused itself, waiting for the drawing
+  const wanted = useRef(false);
+  const holding = useRef(false);
   const has = !!clip && clip.target === target && clip.key === clipKey;
   const clipShown = showing && has;
   const makingHere = making && making.target === target ? making : null;
   const clipErr = clipError && clipError.target === target && !has ? clipError.message : null;
   // an edit, or another scene: the picture comes back (the clip is kept while the plan says the same)
+  const wasShown = useRef(false);
   useEffect(() => {
-    if (!clipShown) vid.current?.pause();
-  }, [clipShown]);
+    if (clipShown) {
+      wasShown.current = true;
+      return;
+    }
+    vid.current?.pause();
+    // (a clip on its way, not in the frame yet, still starts once it can)
+    if (!has || wasShown.current) {
+      wanted.current = holding.current = false;
+      setPlaying(false);
+    }
+    wasShown.current = false;
+  }, [clipShown, has]);
+  // a clip that plays while it's made: it starts once the drawing will stay ahead, and waits (paused)
+  // whenever playing catches up with the drawing
+  const live = clip?.live && !clip.live.failed ? clip.live : null;
+  useEffect(() => {
+    if (!live || !clip) return;
+    const mine = clip;
+    let raf = 0;
+    const tick = () => {
+      const v = vid.current;
+      if (v && wanted.current && !live.failed) {
+        const t = v.currentTime;
+        const end = live.through();
+        if (holding.current) {
+          if (targetNow.current !== mine.target || keyNow.current !== mine.key) {
+            wanted.current = holding.current = false; // (edited, or moved on, before it could start)
+          } else if ((live.done || end - t >= 0.5) && live.ahead(t)) {
+            holding.current = false;
+            setShowing(true);
+            void v.play().catch(() => {});
+          }
+        } else if (!live.done && !v.paused && end - t < 0.08) {
+          holding.current = true;
+          v.pause();
+        }
+      }
+      if (!live.failed && (!live.done || holding.current)) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [live, clip]);
   useEffect(
     () => () => {
       job.current++;
@@ -222,13 +270,19 @@ export function PreviewPane({
     if (!v) return;
     stop();
     onPlaying?.();
+    wanted.current = true;
+    if (live && !live.done) {
+      holding.current = true; // (it starts when the drawing will stay ahead)
+      if (clipShown) setPlaying(true);
+      return;
+    }
+    setShowing(true);
     if (v.duration && v.currentTime >= v.duration - 0.05) v.currentTime = 0;
     void v.play().catch(() => {});
   };
   const play = async () => {
     if (!target || !ask2) return;
     if (has) {
-      setShowing(true);
       start();
       return;
     }
@@ -236,36 +290,77 @@ export function PreviewPane({
     const t = target;
     const k = clipKey;
     // the intro: from the hook to a couple of bars past the drop
+    const dropAt = t === "intro" && current && shot.still.end > 0 ? shot.still.end : null;
     const seconds = t === "intro" && current && shot.still.end > 0 ? shot.still.end + 2 * shot.still.bar_sec : null;
     setMaking({ target: t, frac: null });
     setClipError(null);
+    let streamed: LiveClip | null = null;
     try {
-      const blob = await studio.clip(ask2, seconds, (p) => {
-        if (job.current === id && p.stage === "drawing" && p.total) setMaking({ target: t, frac: (p.done ?? 0) / p.total });
-      });
+      const blob = await studio.clip(
+        ask2,
+        seconds,
+        (p) => {
+          if (job.current === id && p.stage === "drawing" && p.total) setMaking({ target: t, frac: (p.done ?? 0) / p.total });
+        },
+        (lc) => {
+          // the drawing's begun: it plays as it comes, once it can (if you're still on it)
+          if (job.current !== id) {
+            lc.fail();
+            return URL.revokeObjectURL(lc.url);
+          }
+          streamed = lc;
+          if (dropAt !== null) lc.slowFrom = Math.round(dropAt * lc.fps); // (the hook draws quicker than what follows)
+          setClip({ target: t, key: k, url: lc.url, live: lc });
+          setShowing(false);
+          setClipTime(0);
+          setClipDur(lc.seconds);
+          wanted.current = holding.current = targetNow.current === t;
+          if (wanted.current) {
+            stop();
+            onPlaying?.();
+          }
+        },
+      );
       if (job.current !== id) return;
-      setClip({ target: t, key: k, url: URL.createObjectURL(blob) });
       setMaking(null);
+      if (streamed && !(streamed as LiveClip).failed) return; // (the player has all of it)
+      setClip({ target: t, key: k, url: URL.createObjectURL(blob) });
       setClipTime(0);
       setClipDur(0);
       if (targetNow.current === t) {
         autoplay.current = true;
+        wanted.current = true;
+        holding.current = false;
         setShowing(true);
       }
     } catch (e) {
       if (job.current !== id) return;
       setMaking(null);
+      if (streamed) drop();
       if ((e instanceof Error ? e.message : String(e)) !== "stopped") setClipError({ target: t, message: friendly(e, "Couldn't make the preview. Press play to try again.") });
     }
+  };
+  /** the clip being made stopped: whatever of it was playing goes */
+  const drop = () => {
+    wanted.current = holding.current = false;
+    vid.current?.pause();
+    setPlaying(false);
+    setShowing(false);
+    setClip((c) => (c?.live && !c.live.done ? null : c));
   };
   const cancel = () => {
     job.current++;
     setMaking(null);
     studio.cancelClip();
+    drop();
   };
-  const pause = () => vid.current?.pause();
+  const pause = () => {
+    wanted.current = holding.current = false;
+    vid.current?.pause();
+    setPlaying(false);
+  };
   useImperativeHandle(ref, () => ({ play: () => void play(), pause }));
-  const toggle = () => (makingHere ? cancel() : clipShown && playing ? pause() : void play());
+  const toggle = () => (makingHere && !clipShown ? cancel() : clipShown && playing ? pause() : void play());
   // the still's own line: move through the scene
   const scrubber = target && (
         <div>
@@ -326,7 +421,7 @@ export function PreviewPane({
             }}
             onPlay={() => setPlaying(true)}
             onPause={(e) => {
-              setPlaying(false);
+              setPlaying(holding.current); // (waiting for the drawing: still playing, as far as you're concerned)
               setClipTime(e.currentTarget.currentTime);
             }}
             onEnded={() => {
@@ -344,12 +439,13 @@ export function PreviewPane({
         <div className="flex items-start gap-3">
           <PlayButton
             making={makingHere ? (makingHere.frac ?? 0) : null}
+            mine={clipShown}
             playing={clipShown && playing}
             label={target === "intro" ? "Play the intro into the drop, with sound" : "Play this scene, with sound"}
             onClick={toggle}
           />
           <div className="min-w-0 flex-1 pt-1">
-            {makingHere ? (
+            {makingHere && !clipShown ? (
               <Making frac={makingHere.frac} />
             ) : clipShown ? (
               <div>
@@ -390,15 +486,29 @@ export function PreviewPane({
 
 /** the pink play button under the preview: play, pause, or (while the clip is being made) its
  *  progress in a ring, which stops it when pressed */
-function PlayButton({ making, playing, label, onClick }: { making: number | null; playing: boolean; label: string; onClick: () => void }) {
+function PlayButton({
+  making,
+  mine,
+  playing,
+  label,
+  onClick,
+}: {
+  making: number | null;
+  /** (while it's made) it's playing in the frame: play and pause, with the ring */
+  mine: boolean;
+  playing: boolean;
+  label: string;
+  onClick: () => void;
+}) {
   const r = 12;
   const c = 2 * Math.PI * r;
+  const stops = making !== null && !mine;
   return (
     <button
       type="button"
       onClick={onClick}
-      title={making !== null ? "Stop making the preview" : playing ? "Pause" : label}
-      aria-label={making !== null ? "Stop" : playing ? "Pause" : "Play"}
+      title={stops ? "Stop making the preview" : playing ? "Pause" : label}
+      aria-label={stops ? "Stop" : playing ? "Pause" : "Play"}
       className="relative grid size-9 shrink-0 place-items-center rounded-full bg-pink text-white transition-colors hover:bg-pink-deep"
     >
       {making !== null ? (
@@ -418,7 +528,18 @@ function PlayButton({ making, playing, label, onClick }: { making: number | null
               className="transition-[stroke-dashoffset] duration-300"
             />
           </svg>
-          <span className="size-2 bg-white" />
+          {!mine ? (
+            <span className="size-2 bg-white" />
+          ) : playing ? (
+            <svg viewBox="0 0 16 16" className="size-3" fill="currentColor">
+              <rect x="3" y="2" width="3.5" height="12" rx="1" />
+              <rect x="9.5" y="2" width="3.5" height="12" rx="1" />
+            </svg>
+          ) : (
+            <svg viewBox="0 0 16 16" className="ml-0.5 size-3" fill="currentColor">
+              <path d="M4 2.5v11a.8.8 0 0 0 1.2.7l9-5.5a.8.8 0 0 0 0-1.4l-9-5.5A.8.8 0 0 0 4 2.5Z" />
+            </svg>
+          )}
         </>
       ) : playing ? (
         <svg viewBox="0 0 16 16" className="size-3.5" fill="currentColor">

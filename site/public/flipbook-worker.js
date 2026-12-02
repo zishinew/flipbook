@@ -276,8 +276,10 @@ const handlers = {
     return {};
   },
 
-  // frames f0..f1-1 of the video, encoded; the first is a keyframe, so parts join end to end
-  async part({ part, f0, f1, fps }) {
+  // frames f0..f1-1 of the video, encoded; the first is a keyframe, so parts join end to end.
+  // `endKey`: the last too (a clip played while it's drawn: the player gets a part as soon as it's
+  // done, as its piece of the MP4 closes at a keyframe)
+  async part({ part, f0, f1, fps, endKey }) {
     currentPart = part;
     api.get("warm")(f0);
     const frameFn = api.get("frame");
@@ -297,7 +299,7 @@ const handlers = {
           vf.close();
           vf = new VideoFrame(scaler, timing);
         }
-        encoder.encode(vf, { keyFrame: f === f0 });
+        encoder.encode(vf, { keyFrame: f === f0 || (!!endKey && f === f1 - 1) });
         vf.close();
       } finally {
         buf.release();

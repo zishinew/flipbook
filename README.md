@@ -35,7 +35,8 @@ the same editor as the Mac app: **Look & settings** and **Part of the song** at 
 intro and the scenes in the order they play (the ones left out folded under them). Each scene has four tabs,
 Picture, Sound, In & out and Extras (decorations, reactions, overlays; not the footage clips); the intro has
 Words, Voice, Into the drop and Extras. Press play under the preview and the scene (or the hook into the drop)
-is made as a quick 720p, 30 fps clip that plays right there with sound. Listen plays the whole soundtrack.
+is made as a quick 720p, 30 fps clip that plays right there with sound, starting while the rest is still being
+drawn once the drawing will stay ahead. Listen plays the whole soundtrack.
 The plan is kept in the browser, and saves and opens as JSON (Look & settings ▸ Plan file). **Make my video**
 makes the MP4 right there; nothing is uploaded.
 It's this same renderer, run by Pyodide in the page (`fltut/web.py`; the page side is

@@ -356,6 +356,112 @@ async function setMascotFile(m: MascotFile) {
   else await kept.del("mascot");
 }
 
+// ------------------------------------------------------------------------------------------ live clip
+/** A preview clip that plays while it's drawn (as the Mac app's StreamPlayer): its MP4 comes in
+ *  fragments as the parts are joined, in order, and the browser's own player takes each as it
+ *  comes (Media Source Extensions: Chrome and Edge, on Windows too). Hand `url` to a <video>. */
+export class LiveClip {
+  readonly url: string;
+  readonly seconds: number;
+  /** frames drawn so far, and how many a second */
+  drawn = 0;
+  rate = 0;
+  /** every part is drawn (the last of it is on its way in) */
+  ending = false;
+  /** the player has the whole clip */
+  done = false;
+  /** the player turned it down (or it was stopped): the finished clip is played instead */
+  failed = false;
+  /** the first frame that's slower to draw, if there is one (the intro's drop: the hook before it
+   *  draws quickly). How fast it draws says little till a part past it is done. */
+  slowFrom = Infinity;
+  private slowSeen = false;
+  private media = new MediaSource();
+  private sb: SourceBuffer | null = null;
+  private queue: Uint8Array[] = [];
+
+  static can(mime: string): boolean {
+    return typeof MediaSource !== "undefined" && MediaSource.isTypeSupported(mime);
+  }
+
+  constructor(mime: string, readonly frames: number, readonly fps: number) {
+    this.seconds = frames / fps;
+    this.url = URL.createObjectURL(this.media);
+    this.media.addEventListener(
+      "sourceopen",
+      () => {
+        try {
+          const sb = this.media.addSourceBuffer(mime);
+          this.media.duration = this.seconds;
+          sb.addEventListener("updateend", () => this.pump());
+          sb.addEventListener("error", () => this.fail());
+          this.sb = sb;
+          this.pump();
+        } catch {
+          this.fail();
+        }
+      },
+      { once: true },
+    );
+  }
+
+  /** seconds of it the player has, from the start */
+  through(): number {
+    try {
+      const b = this.sb?.buffered;
+      return b && b.length ? b.end(0) : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  /** playing on from `at`, the drawing will stay ahead (with some to spare: its speed wavers) */
+  ahead(at: number): boolean {
+    if (this.ending) return true;
+    if (this.rate <= 0 || (this.slowFrom < this.frames && !this.slowSeen)) return false;
+    return (this.frames - this.drawn) / this.rate <= (this.seconds - at) * 0.85 - 0.4;
+  }
+
+  /** a part's drawn: the frames before `f1` */
+  drew(f1: number) {
+    if (f1 > this.slowFrom) this.slowSeen = true;
+  }
+
+  /** the next whole box of the MP4 (they come in order) */
+  push(box: Uint8Array) {
+    if (this.failed) return;
+    this.queue.push(box);
+    this.pump();
+  }
+
+  /** that was the last */
+  end() {
+    this.ending = true;
+    this.pump();
+  }
+
+  fail() {
+    this.failed = true;
+    this.queue = [];
+  }
+
+  private pump() {
+    const sb = this.sb;
+    if (!sb || this.failed || this.done) return;
+    try {
+      if (sb.updating) return;
+      const next = this.queue.shift();
+      if (next) return sb.appendBuffer(next as Uint8Array<ArrayBuffer>);
+      if (this.ending && this.media.readyState === "open") {
+        this.media.endOfStream();
+        this.done = true;
+      }
+    } catch {
+      this.fail(); // (full, or the player went away)
+    }
+  }
+}
+
 // ------------------------------------------------------------------------------------------ session
 /** One project, opened in the browser: open() reads and plans it, render() makes the video. */
 export class Session {
@@ -798,8 +904,9 @@ export class Session {
 
   /** a quick clip for the preview to play: one scene, or the hook into the drop (`plan` has just
    *  that), 720p at 30 fps, made from the audio the preview has decoded already. `seconds`, if
-   *  given, cuts it short. */
-  clip(plan: Plan, seconds: number | null, onProgress: (p: Progress) => void): Promise<Blob> {
+   *  given, cuts it short. `onLive` gets it to play while it's drawn, once the drawing starts
+   *  (where the browser can: else only the finished clip comes). */
+  clip(plan: Plan, seconds: number | null, onProgress: (p: Progress) => void, onLive?: (c: LiveClip) => void): Promise<Blob> {
     const me = { cancelled: false };
     this.clipping = me;
     return this.lock(async () => {
@@ -814,7 +921,7 @@ export class Session {
         onProgress({ stage: "building" });
         const built = await builder.call<Built>("build", { plan, keep: true });
         const nframes = seconds ? Math.min(built.nframes, Math.ceil(seconds * built.fps)) : built.nframes;
-        return await this.film(plan, built, nframes, this.wholes(), on, builder, helpers, QUICK, onProgress, me);
+        return await this.film(plan, built, nframes, this.wholes(), on, builder, helpers, QUICK, onProgress, me, onLive);
       } finally {
         for (const w of this.workers.slice(1)) w.kill();
         this.workers = [builder];
@@ -871,6 +978,7 @@ export class Session {
     shape: Shape,
     onProgress: (p: Progress) => void,
     clip?: { cancelled: boolean },
+    onLive?: (c: LiveClip) => void,
   ): Promise<Blob> {
     const config = await videoConfig(shape);
     const fps = built.fps;
@@ -886,20 +994,37 @@ export class Session {
       list.push(c);
       chunks.set(c.part, list);
     };
+    let live: LiveClip | null = null;
     on.progress = (n: number) => {
       doneFrames += n;
       const rate = doneFrames / ((performance.now() - tDraw) / 1000);
+      if (live) {
+        live.drawn = doneFrames;
+        live.rate = rate;
+      }
       onProgress({ stage: "drawing", done: doneFrames, total: nframes, eta: rate > 0 ? (nframes - doneFrames) / rate : undefined });
     };
     builder.on = on;
 
-    // the MP4: the soundtrack goes in now, the picture as its parts come in, in order
+    // the MP4: the soundtrack goes in now, the picture as its parts come in, in order. A clip to play
+    // while it's drawn comes in fragments, each handed to the player as it's done.
     const { AudioSample, AudioSampleSource, BufferTarget, EncodedPacket, EncodedVideoPacketSource, Mp4OutputFormat, Output, canEncodeAudio } =
       await mediabunny();
-    const output = new Output({ format: new Mp4OutputFormat({ fastStart: "in-memory" }), target: new BufferTarget() });
+    const aac = await canEncodeAudio("aac", { numberOfChannels: 2, sampleRate: SR, bitrate: 256_000 });
+    const mime = `video/mp4; codecs="${config.codec}, ${aac ? "mp4a.40.2" : "opus"}"`;
+    if (onLive && LiveClip.can(mime)) live = new LiveClip(mime, nframes, fps);
+    const box = (d: Uint8Array) => live?.push(d.slice());
+    const endKey = !!live; // (each part ends on a keyframe too: its piece of the MP4 is out as soon as it's drawn)
+    const output = new Output({
+      format: new Mp4OutputFormat(
+        live
+          ? { fastStart: "fragmented", minimumFragmentDuration: 0.3, onFtyp: box, onMoov: box, onMoof: box, onMdat: box }
+          : { fastStart: "in-memory" },
+      ),
+      target: new BufferTarget(),
+    });
     const video = new EncodedVideoPacketSource("avc");
     output.addVideoTrack(video, { frameRate: fps });
-    const aac = await canEncodeAudio("aac", { numberOfChannels: 2, sampleRate: SR, bitrate: 256_000 });
     const audio = new AudioSampleSource({ codec: aac ? "aac" : "opus", bitrate: aac ? 256_000 : 192_000 });
     output.addAudioTrack(audio);
     await output.start();
@@ -959,6 +1084,7 @@ export class Session {
       }));
     const done = (k: number) => {
       finished.add(k);
+      live?.drew(bounds[k + 1]);
       join();
       if (finished.size === nparts) allDrawn();
     };
@@ -968,57 +1094,64 @@ export class Session {
       while (nextPart < nparts) {
         going();
         const k = nextPart++;
-        await py.call("part", { part: k, f0: bounds[k], f1: bounds[k + 1], fps });
+        await py.call("part", { part: k, f0: bounds[k], f1: bounds[k + 1], fps, endKey });
         done(k);
       }
     };
 
     tDraw = performance.now();
     onProgress({ stage: "drawing", done: 0, total: nframes });
-    let over = false;
-    const runs: Promise<void>[] = [draw(builder)];
-    const memo = built.memo;
-    for (const b of booted) {
-      runs.push(
-        b
-          .then(async (h) => {
-            if (nextPart >= nparts) return;
-            // the decoded samples and voice line (small), then the scenes from the shared sounds
-            const items = whole.filter((w) => !w.raw).map((w) => ({ path: w.path, data: w.data.slice(0) }));
-            const raws = whole.filter((w) => w.raw).map((w) => ({ path: w.path, data: w.data.slice(0), mtime: 0 }));
-            if (items.length) await h.call("decoded", { items }, items.map((i) => i.data));
-            if (raws.length) await h.call("files", { files: raws }, raws.map((i) => i.data));
-            const m = memo.slice(0);
-            await h.call("build", { plan, memo: m }, [m]);
-            await draw(h);
-          })
-          .catch((e) => {
-            // a helper that couldn't start (out of memory, say) just leaves its parts to the others
-            if (over) return;
-            if (this.stopped || clip?.cancelled) throw e;
-            console.warn("flipbook: a worker dropped out:", e);
-          }),
-      );
-    }
-    // every part drawn (helpers still starting up aren't waited for), or every worker done
-    await Promise.race([Promise.all(runs), drawn]);
-    over = true;
-    if (nextJoin < nparts) {
-      // parts a dropped worker had taken: draw them on the builder
-      for (let k = 0; k < nparts; k++) {
-        if (finished.has(k)) continue;
-        going();
-        chunks.delete(k);
-        await builder.call("part", { part: k, f0: bounds[k], f1: bounds[k + 1], fps });
-        done(k);
+    if (live) onLive?.(live);
+    try {
+      let over = false;
+      const runs: Promise<void>[] = [draw(builder)];
+      const memo = built.memo;
+      for (const b of booted) {
+        runs.push(
+          b
+            .then(async (h) => {
+              if (nextPart >= nparts) return;
+              // the decoded samples and voice line (small), then the scenes from the shared sounds
+              const items = whole.filter((w) => !w.raw).map((w) => ({ path: w.path, data: w.data.slice(0) }));
+              const raws = whole.filter((w) => w.raw).map((w) => ({ path: w.path, data: w.data.slice(0), mtime: 0 }));
+              if (items.length) await h.call("decoded", { items }, items.map((i) => i.data));
+              if (raws.length) await h.call("files", { files: raws }, raws.map((i) => i.data));
+              const m = memo.slice(0);
+              await h.call("build", { plan, memo: m }, [m]);
+              await draw(h);
+            })
+            .catch((e) => {
+              // a helper that couldn't start (out of memory, say) just leaves its parts to the others
+              if (over) return;
+              if (this.stopped || clip?.cancelled) throw e;
+              console.warn("flipbook: a worker dropped out:", e);
+            }),
+        );
       }
-    }
-    await join();
-    going();
+      // every part drawn (helpers still starting up aren't waited for), or every worker done
+      await Promise.race([Promise.all(runs), drawn]);
+      over = true;
+      if (nextJoin < nparts) {
+        // parts a dropped worker had taken: draw them on the builder
+        for (let k = 0; k < nparts; k++) {
+          if (finished.has(k)) continue;
+          going();
+          chunks.delete(k);
+          await builder.call("part", { part: k, f0: bounds[k], f1: bounds[k + 1], fps, endKey });
+          done(k);
+        }
+      }
+      await join();
+      going();
 
-    onProgress({ stage: "joining" });
-    video.close();
-    await output.finalize();
+      onProgress({ stage: "joining" });
+      video.close();
+      await output.finalize();
+    } catch (e) {
+      live?.fail();
+      throw e;
+    }
+    live?.end();
     return new Blob([(output.target as MB.BufferTarget).buffer!], { type: "video/mp4" });
   }
 }

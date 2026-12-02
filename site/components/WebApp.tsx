@@ -318,7 +318,7 @@ export function WebApp() {
       },
       setMascot: (file) => session.current!.setMascot(file),
       section: (a, b) => session.current!.section(plan(), a, b, setLoading),
-      clip: (p, seconds, onProgress) => session.current!.clip(p, seconds, onProgress),
+      clip: (p, seconds, onProgress, onLive) => session.current!.clip(p, seconds, onProgress, onLive),
       cancelClip: () => session.current?.cancelClip(),
     };
   }, []);

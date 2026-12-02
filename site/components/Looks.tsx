@@ -50,7 +50,7 @@ export function Looks() {
           }),
         )}
       </div>
-      <div className="flex flex-col gap-9 px-3 py-5 sm:p-6">
+      <div className="flex flex-col justify-center gap-9 px-3 py-5 sm:p-6">
         <div>
           <div className="flex items-baseline justify-between">
             <div className="text-[15px] font-semibold text-ink">Colour</div>
@@ -88,7 +88,6 @@ export function Looks() {
                   exit={{ opacity: 0 }}
                   className="flex items-center gap-2 text-[13px] text-pink"
                 >
-                  <span className="font-medium">The page changed with it.</span>
                   <button onClick={() => setColour("ff2d6f")} className="text-[13px] text-muted underline-offset-2 hover:text-ink hover:underline">
                     Back to pink
                   </button>
@@ -123,10 +122,6 @@ export function Looks() {
             ))}
           </div>
         </div>
-
-        <p className="mt-auto text-[14px] leading-[1.5] text-muted">
-          One scene from the glacier video, rendered by Flipbook in every colour and style.
-        </p>
       </div>
     </div>
   );

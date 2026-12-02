@@ -6,14 +6,14 @@ import { Chevron } from "./Icons";
 import { Reveal } from "./Reveal";
 
 const FRAMES = [
-  ["Hook", "Your line, read over the opening"],
-  ["Beat preview", "The drop, up front"],
-  ["serum 2 chords", "One sound at a time"],
-  ["serum 2 main mel", "Notes light up as they play"],
-  ["serum 2 arp", "Straight from the pattern"],
-  ["serum 2 keys", "Its own piano roll"],
-  ["Drums", "Building to the drop"],
-  ["Final beat", "Everything together"],
+  "Hook",
+  "Beat preview",
+  "serum 2 chords",
+  "serum 2 main mel",
+  "serum 2 arp",
+  "serum 2 keys",
+  "Drums",
+  "Final beat",
 ];
 
 /** Every scene of the glacier tutorial, as a row you scroll sideways. */
@@ -26,10 +26,8 @@ export function Scenes() {
       <div className="mx-auto flex max-w-[1240px] items-end justify-between gap-10 px-5 sm:px-8">
         <Reveal>
           <h2 className="max-w-[780px] text-[28px] leading-[1.12] font-semibold tracking-[-0.02em] text-ink sm:text-[44px] sm:leading-[1.1]">
-            Every scene comes from your project.{" "}
-            <span className="text-soft">
-              Flipbook reads the notes and patterns in your .flp and gives each part of the beat its own shot.
-            </span>
+            Every part gets a scene.{" "}
+            <span className="text-soft sm:block">Straight from your .flp.</span>
           </h2>
         </Reveal>
         <div className="hidden shrink-0 gap-2 md:flex">
@@ -54,7 +52,7 @@ export function Scenes() {
           scrollPaddingInline: "max(20px, calc((100vw - 1240px) / 2 + 32px))",
         }}
       >
-        {FRAMES.map(([title, sub], i) => (
+        {FRAMES.map((title, i) => (
           <figure key={title} className="w-[220px] shrink-0 snap-start rounded-[24px] bg-field p-2.5 sm:w-[250px]">
             <div className="relative aspect-[9/16] overflow-hidden rounded-[16px] bg-white">
               <Image
@@ -65,9 +63,8 @@ export function Scenes() {
                 className="object-cover"
               />
             </div>
-            <figcaption className="px-2 pt-3.5 pb-2">
+            <figcaption className="px-2 pt-3 pb-1.5">
               <div className="text-[15px] font-semibold text-ink">{title}</div>
-              <div className="mt-0.5 text-[14px] text-muted">{sub}</div>
             </figcaption>
           </figure>
         ))}

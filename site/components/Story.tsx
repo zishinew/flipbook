@@ -32,7 +32,7 @@ const CLIPS: {
 }[] = [
   {
     title: "Open the .flp",
-    body: "Drag your project onto the window.",
+    body: "Drag it onto the window.",
     src: "/media/how/open.mp4",
     poster: "/media/how/open.jpg",
     track: [
@@ -46,7 +46,7 @@ const CLIPS: {
   },
   {
     title: "Pick the drop",
-    body: "Slide the window over the bars you want to show.",
+    body: "Choose the bars to show.",
     src: "/media/how/pick.mp4",
     poster: "/media/how/pick.jpg",
     track: [
@@ -69,7 +69,7 @@ const CLIPS: {
   },
   {
     title: "Hit render",
-    body: "Change any scene if you want to. Then render.",
+    body: "Tweak anything, then render.",
     src: "/media/how/render.mp4",
     poster: "/media/how/render.jpg",
     track: [

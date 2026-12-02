@@ -19,7 +19,7 @@ npm run build    # production build
   The clips are in `public/media/how/`; re-record them if the app's screens change.
 - `components/Scenes.tsx`: every scene of the glacier tutorial, as a row you scroll sideways.
 - `components/Looks.tsx`: one piano-roll scene rendered by `fltut` in every colour and style.
-- `components/Details.tsx`: what's in every video, as cards with a frame from the tutorial.
+- `components/Details.tsx`: what's in every video, three cards with a frame from the tutorial.
 
 The look follows Mobbin's: white, soft grey panels with round corners, pill buttons, headlines
 in two tones (the point in ink, the rest in grey) and plain copy. Pink is the accent, not the

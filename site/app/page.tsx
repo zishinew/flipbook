@@ -30,8 +30,8 @@ function LooksSection() {
       <div className="mx-auto max-w-[1240px]">
         <Reveal>
           <h2 className="max-w-[760px] text-[28px] leading-[1.12] font-semibold tracking-[-0.02em] text-ink sm:text-[44px] sm:leading-[1.1]">
-            Make it look like you.{" "}
-            <span className="text-soft">Pick a colour and a style, and the whole video follows. Try it here.</span>
+            Make it yours.{" "}
+            <span className="text-soft sm:block">Pick a colour and a style.</span>
           </h2>
         </Reveal>
         <Reveal delay={120} className="mt-12">

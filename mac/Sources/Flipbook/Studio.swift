@@ -53,6 +53,13 @@ final class Studio {
     var clipJob: Job?
     /// the plan that clip is made from
     @ObservationIgnored private var clipKey: Data?
+    /// the clip of what you're looking at, made ahead in the background a moment after your last edit
+    /// (on two cores), so play starts at once: its plan and its place in the preview's queue. Anything
+    /// you do comes first: an edit or another picture stops it (it's made again after), play takes it over.
+    @ObservationIgnored private var warmJob: Job?
+    @ObservationIgnored private var warmKey: Data?
+    @ObservationIgnored private var warmClip: AnyObject?
+    @ObservationIgnored private var warmTimer: Task<Void, Never>?
     var listen: Listen?
     var preview: VideoItem?
     /// a project on its way in: the loading screen shows this until the editor's ready
@@ -370,6 +377,8 @@ final class Studio {
         Audition.shared.stop()
         stopJob()
         stopClip()
+        warmTimer?.cancel()
+        stopWarm()
         job = nil
         clipJob = nil
         preview = nil
@@ -667,9 +676,11 @@ final class Studio {
     }
 
     /// render the whole video (saves the plan first when it has a file)
+    @MainActor
     func render() {
         guard !busy, hasPlan else { return }
         if let u = planURL { try? save(to: u) }
+        stopWarm()                                              // (the video gets every core)
         do {
             let plan = try writeTemp(planDict(), "render")
             let out = defaultVideoURL
@@ -721,6 +732,17 @@ final class Studio {
         let pp = PanePlayer.shared
         guard let (plan, name) = previewPlan(target) else { return }
         let key = Self.key(plan)
+        if let w = warmJob {
+            if w.target == target, warmKey == key, let c = warmClip, Stills.shared.want(c) {
+                warmJob = nil                                   // (made ahead: it's the play button's now)
+                warmClip = nil
+                w.quiet = false
+                clipJob = w
+                clipKey = key
+            } else {
+                stopWarm()
+            }
+        }
         if pp.has(target, key) || pp.streams(target, key) {
             listen?.pause()
             pp.play()
@@ -732,31 +754,38 @@ final class Studio {
         } else if clipBusy {
             return
         }
-        let out = FileManager.default.temporaryDirectory.appendingPathComponent("fltut-preview-\(UUID().uuidString).mp4")
         pp.halt()
-        // made by the preview's own process, which already has the project and its audio loaded;
-        // it plays while it's made, once the drawing won't fall behind
+        clipKey = key
+        clipJob = makeClip(target, plan, key, name, quiet: false).job
+    }
+
+    /// a clip of `target` from `plan` (its `key`): made by the preview's own process, which already
+    /// has the project and its audio loaded; it plays while it's made, once the drawing won't fall
+    /// behind. `quiet`: made ahead in the background, for play to find (see `warmJob`)
+    @MainActor
+    private func makeClip(_ target: String, _ plan: Dict, _ key: Data, _ name: String, quiet: Bool) -> (job: Job, clip: AnyObject) {
+        let pp = PanePlayer.shared
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("fltut-preview-\(UUID().uuidString).mp4")
         var request: Dict = ["plan": .object(plan), "out": .string(out.path), "stream": .bool(true)]
+        if quiet { request["workers"] = .number(2) }            // (light on the machine while you work)
         if target == "intro", let still = stillRequest(for: nil) {
             request["intro"] = .object(still.payload)                    // up to two bars past the drop
             request["bars"] = .number(2)
         }
         let job = Job(kind: .preview, title: "Making a preview of \(name)", output: out)
         job.target = target
-        clipKey = key
-        job.cancel = { Stills.shared.stopClip() }
-        clipJob = job
-        Stills.shared.clip(request, progress: { p, rate in
+        job.quiet = quiet
+        let clip = Stills.shared.clip(request, quiet: quiet, progress: { p, rate in
             job.progress = p
             pp.streamProgress(p, rate: rate)
         }, stream: { [weak self] ev in
-            guard let self, self.clipJob === job else { return }
+            guard let self, self.clipJob === job || self.warmJob === job else { return }
             switch ev {
             case let .audio(url, frames, fps, parts):
                 pp.onStart = { [weak self] in self?.listen?.pause() }
                 pp.mayStart = { [weak self] in self?.fresh(target, key) ?? false }
                 pp.streamBegin(target: target, key: key, audio: url, frames: frames, fps: fps, parts: parts,
-                               play: self.stillTarget == target)
+                               play: !job.quiet && self.stillTarget == target)
             case let .part(i, url, f0, f1):
                 pp.streamPart(i, url, f0: f0, f1: f1)
             }
@@ -764,15 +793,67 @@ final class Studio {
             job.finished = true
             job.error = err
             guard let self else { return }
+            if self.warmJob === job {
+                self.warmJob = nil
+                self.warmClip = nil
+            }
             if err == nil || err == "Stopped." {                 // (stopped from the pane: nothing to say)
                 if self.clipJob === job { self.clipJob = nil }
             }
-            guard err == nil else { return pp.dropStream(target) }
-            // (only if you're still on it, and it's still what the plan says: the clip is kept either way)
-            let here = self.fresh(target, key)
+            guard err == nil else {
+                pp.dropStream(target)
+                if job.quiet, err == "Stopped." { self.warmLater() }      // (it gave way: made again after)
+                return
+            }
+            // (only if you asked for it, you're still on it, and it's still what the plan says: the
+            // clip is kept either way)
+            let here = !job.quiet && self.fresh(target, key)
             pp.load(out, target: target, key: key, play: here)
             if here { self.listen?.pause() }
         })
+        job.cancel = { Stills.shared.stopClip(clip) }
+        return (job, clip)
+    }
+
+    /// after an edit, or anything else that asks for a picture: the clip being made ahead stops if
+    /// it's out of date, and a moment after the last one, the clip of what you're looking at is made
+    @MainActor
+    func warmLater() {
+        if let w = warmJob, w.target != stillTarget || previewPlan(stillTarget).map({ Self.key($0.plan) }) != warmKey {
+            stopWarm()
+        }
+        warmTimer?.cancel()
+        warmTimer = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            self?.warm()
+        }
+    }
+
+    /// make the clip of what you're looking at ahead, unless it's there (or on its way) already. Not
+    /// while the video (or the soundtrack) is being made, or while a clip is in the frame.
+    @MainActor
+    private func warm() {
+        let pp = PanePlayer.shared
+        let target = stillTarget
+        guard warmJob == nil, !clipBusy, !busy, !pp.showing,
+              let (plan, name) = previewPlan(target) else { return }
+        let key = Self.key(plan)
+        guard !pp.has(target, key), !pp.streams(target, key) else { return }
+        guard !Stills.shared.busy else { return warmLater() }  // (a picture first)
+        let (job, clip) = makeClip(target, plan, key, name, quiet: true)
+        if job.finished { return }                              // (the preview couldn't start)
+        warmJob = job
+        warmKey = key
+        warmClip = clip
+    }
+
+    @MainActor
+    private func stopWarm() {
+        guard let w = warmJob else { return }
+        warmJob = nil
+        warmClip = nil
+        w.cancel?()
     }
 
     /// what the preview pane shows: "intro" or the selected scene's id
@@ -860,6 +941,8 @@ final class Job {
     @ObservationIgnored var cancel: (() -> Void)?
     /// a preview's: what it's of ("intro" or a scene's id)
     var target: String?
+    /// a preview's: made ahead in the background, nobody's waiting on it (yet)
+    @ObservationIgnored var quiet = false
     /// a video's: the plan it was made from (to tell when it's been edited since)
     @ObservationIgnored var snapshot: Data?
 

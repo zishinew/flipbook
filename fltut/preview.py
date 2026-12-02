@@ -15,6 +15,7 @@ With "stream": true it can play while it's made: @@audio {"id", "path": the soun
 "fps", "parts"} before the drawing starts, then @@part {"id", "i", "path", "f0", "f1"} as each part is
 done, in order (raw H.264 of frames f0 to f1), and @@progress has "rate", frames drawn a second.
 A clip drawn in one process sends neither (it's short). Its files stay until the next clip's.
+"workers": how many processes draw it (a clip made ahead in the background asks for fewer).
 "overlays": where each of the scene's overlays (the hook's, for the intro) sits, for dragging them about:
 [{"i": its place in the list, "x", "y": its middle, "w", "h": its size, all fractions of the frame, "on"}]
 "at" counts from the scene's first frame (the hook's start for the intro); null picks a moment
@@ -144,6 +145,8 @@ def clip(p: Previewer, req: dict, out) -> dict:
     t0 = time.time()
     c = req["clip"]
     plan, path = c["plan"], c["out"]
+    if c.get("workers"):                               # (made ahead in the background: on fewer cores)
+        plan = dict(plan, workers=int(c["workers"]))
     rid = req.get("id")
 
     began = {}

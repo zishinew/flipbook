@@ -107,8 +107,9 @@ decoding the audio and video and encoding the MP4. On a Mac, the app:
      quick video of the scene (720p, 30 fps, a rougher boil, a lighter motion blur, the fastest encoder; the
      intro stops two bars after the drop) and plays it in the frame while the rest is still being drawn, once
      the drawing will stay ahead (usually under a second). It has its own line to scrub and a mute button.
-     Pressed again before it starts, it stops. The clip is kept until you
-     change the scene, so playing it again is instant; an edit puts the picture back. Behind the picture,
+     Pressed again before it starts, it stops. A second after you stop editing, the clip of what you're
+     looking at is made in the background (on two cores; any edit stops it), so ▶ usually starts at once.
+     The clip is kept until you change the scene, so playing it again is instant; an edit puts the picture back. Behind the picture,
      `fltut stills` stays running and answers JSON requests on stdin (see `fltut/preview.py`); a plan with
      `"quick": true` renders the same way from the command line.
 4. **Listen** (⌘L) mixes the whole soundtrack in a few seconds and plays it from the selected scene, with

@@ -59,14 +59,17 @@ final class Stills {
 
     private final class Clip {
         let request: Dict
+        /// made ahead in the background: it gives way to anything asked for (see `want`)
+        var quiet: Bool
         let progress: (Double, Double?) -> Void
         let stream: ((ClipStream) -> Void)?
         let done: (String?) -> Void
         var id = 0
         var stopped = false
-        init(_ request: Dict, _ progress: @escaping (Double, Double?) -> Void, _ stream: ((ClipStream) -> Void)?,
+        init(_ request: Dict, _ quiet: Bool, _ progress: @escaping (Double, Double?) -> Void, _ stream: ((ClipStream) -> Void)?,
              _ done: @escaping (String?) -> Void) {
             self.request = request
+            self.quiet = quiet
             self.progress = progress
             self.stream = stream
             self.done = done
@@ -152,31 +155,49 @@ final class Stills {
         pump()
     }
 
-    /// make a quick clip of `request` ({"plan", "out", "max_seconds", "stream"}): ahead of any still
-    /// waiting. `progress` gets how far it is and (streaming) how many frames it draws a second;
-    /// `stream` its soundtrack and parts as they're done. `done` gets nil once it's all there, else
-    /// what went wrong ("Stopped." after `stopClip`).
-    func clip(_ request: Dict, progress: @escaping (Double, Double?) -> Void, stream: ((ClipStream) -> Void)? = nil,
-              done: @escaping (String?) -> Void) {
+    /// make a quick clip of `request` ({"plan", "out", "max_seconds", "stream", "workers"}): ahead of
+    /// any still waiting, unless it's `quiet` (made ahead in the background): that one waits for the
+    /// pictures and stops for any asked for after it ("Stopped."). `progress` gets how far it is and
+    /// (streaming) how many frames it draws a second; `stream` its soundtrack and parts as they're
+    /// done. `done` gets nil once it's all there, else what went wrong ("Stopped." after `stopClip`).
+    /// Returns the clip, for `stopClip` and `want`.
+    @discardableResult
+    func clip(_ request: Dict, quiet: Bool = false, progress: @escaping (Double, Double?) -> Void,
+              stream: ((ClipStream) -> Void)? = nil, done: @escaping (String?) -> Void) -> AnyObject {
         clipQueued?.done("Stopped.")
-        clipQueued = Clip(request, progress, stream, done)
+        let c = Clip(request, quiet, progress, stream, done)
+        clipQueued = c
         pump()
+        return c
     }
 
-    /// stop the clip being made (or waiting)
-    func stopClip() {
-        if let c = clipQueued {
+    /// stop the clip being made (or waiting): `which` (from `clip`), else whichever it is
+    func stopClip(_ which: AnyObject? = nil) {
+        if let c = clipQueued, which == nil || which === c {
             clipQueued = nil
             c.done("Stopped.")
         }
-        if let c = clipSent, !c.stopped {
+        if let c = clipSent, !c.stopped, which == nil || which === c {
             c.stopped = true
             if let p = proc, p.isRunning { kill(p.processIdentifier, SIGUSR1) }
         }
     }
 
+    /// the quiet clip `which` is wanted now: it no longer gives way. false if it's stopping or gone
+    func want(_ which: AnyObject) -> Bool {
+        guard let c = which as? Clip, !c.stopped, c === clipSent || c === clipQueued else { return false }
+        c.quiet = false
+        pump()
+        return true
+    }
+
     private func pump() {
-        if !waiting, let c = clipQueued {
+        // (one made ahead in the background gives way to anything asked for)
+        if waiting, let c = clipSent, c.quiet, !c.stopped, queued != nil || clipQueued != nil {
+            c.stopped = true
+            if let p = proc, p.isRunning { kill(p.processIdentifier, SIGUSR1) }
+        }
+        if !waiting, let c = clipQueued, !(c.quiet && queued != nil) {
             clipQueued = nil
             guard start() else { c.done("The preview couldn't start."); return pump() }
             let id = nextID
@@ -405,6 +426,7 @@ struct PreviewPane: View {
             try? await Task.sleep(for: .milliseconds(stills.shown == req.target ? 160 : 20))
             if Task.isCancelled { return }
             stills.show(req.target, req.payload)
+            studio.warmLater()                             // (and its clip, made ahead for play)
         }
     }
 

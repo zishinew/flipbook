@@ -27,16 +27,16 @@ export function Hero() {
     <section id="top" className="relative px-5 pt-32 sm:px-8 sm:pt-40">
       <div className="mx-auto flex max-w-[1240px] flex-col items-center text-center">
         <FadeUp delay={0.05}>
-          <h1 className="boil max-w-[900px] text-[44px] leading-[1.02] font-semibold tracking-[-0.025em] text-balance text-ink sm:text-[68px] lg:text-[80px]">
-            You made the beat.
+          <h1 className="boil max-w-[1080px] text-[44px] leading-[1.02] font-semibold tracking-[-0.025em] text-balance text-ink sm:text-[68px] lg:text-[80px]">
+            Just make the music.
             <br />
-            Now show people how.
+            <span className="text-soft">Flipbook makes the videos.</span>
           </h1>
         </FadeUp>
         <FadeUp delay={0.18}>
           <p className="mx-auto mt-6 max-w-[560px] text-[18px] leading-[1.45] text-muted sm:text-[20px]">
-            Flipbook turns your FL Studio project into the &ldquo;how I made this beat&rdquo; video. Every
-            part gets its own scene, cut to the music, ready to post.
+            You&apos;re a producer, not a content creator. Open your FL Studio project and Flipbook turns it
+            into the &ldquo;how I made this beat&rdquo; video, edited and ready to post.
           </p>
         </FadeUp>
         <FadeUp delay={0.28} className="mt-9 flex flex-wrap items-center justify-center gap-3">

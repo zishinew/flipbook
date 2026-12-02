@@ -1,6 +1,6 @@
 "use client";
 /* The live preview (as Preview.swift): a still of the scene being edited, redrawn as you edit, with
-   a line under it to move through the scene. Press play and it's made as a quick video (720p, 30 fps)
+   a line under it to move through the scene. Press play and it's made as a quick video (540p, 15 fps)
    that plays right there, sound and all. And Listen: the soundtrack, from the scene you're on. */
 import { friendly } from "@/lib/friendly";
 import { useEffect, useImperativeHandle, useRef, useState } from "react";

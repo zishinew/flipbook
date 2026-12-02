@@ -362,26 +362,50 @@ def peek_eye(plan: dict, scenes, starts, total: float, log=print):
     return eye
 
 
-QUICK_SIZE = (720, 1280)    # a quick preview's frame: 720p, a third the pixels to encode and play
+# A "quick" plan is the preview's play button: as fast as it can be made, not as good as it can look.
+# 15 fps, no motion blur (camview), one warm-up frame, 540p on the fastest encoder settings, and the
+# parts split evenly over the workers. The boil stays: it's the look, not the quality.
+QUICK_SIZE = (540, 960)
+QUICK_FPS = 15
+
+
+def frame_rate(plan: dict) -> int:
+    fps = int(plan.get("fps", 60))
+    return min(fps, QUICK_FPS) if plan.get("quick") else fps
+
+
+def warmup(plan: dict) -> int:
+    return 1 if plan.get("quick") else WARMUP_FRAMES
+
+
+def frame_boil(plan: dict):
+    """the boil over every frame (a quick preview's is rougher, the same wobble), or None"""
+    if not plan.get("boil", True):
+        return None
+    return boil.FrameBoil(views.W, views.H, rough=bool(plan.get("quick")))
+
+
+def _abitrate(plan: dict) -> str:
+    return "128k" if plan.get("quick") else "320k"
 
 
 def _x264(plan: dict, fps: int, out: str, audio: str | None = None, threads: int | None = None) -> list[str]:
     """ffmpeg reading raw frames on stdin and writing H.264 (with the soundtrack when given). A
-    "quick" plan (the app's play-in-preview) comes out at 720p, on the fastest settings"""
+    "quick" plan (the app's play-in-preview) comes out at 540p, on the fastest settings"""
     cmd = [A.ffmpeg_bin(), "-y", "-v", "error",
            "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{views.W}x{views.H}", "-r", str(fps), "-i", "-"]
     if audio:
         cmd += ["-i", audio]
     if plan.get("quick"):
         cmd += ["-vf", f"scale={QUICK_SIZE[0]}:{QUICK_SIZE[1]}:flags=bilinear",
-                "-c:v", "libx264", "-preset", "ultrafast", "-tune", "fastdecode", "-crf", "24", "-pix_fmt", "yuv420p"]
+                "-c:v", "libx264", "-preset", "ultrafast", "-tune", "fastdecode", "-crf", "30", "-pix_fmt", "yuv420p"]
     else:
         cmd += ["-c:v", "libx264", "-preset", plan.get("x264_preset", "medium"), "-crf", str(plan.get("crf", 16)),
                 "-pix_fmt", "yuv420p"]
     if threads:
         cmd += ["-threads", str(threads)]
     if audio:
-        cmd += ["-c:a", "aac", "-b:a", "320k", "-shortest", "-movflags", "+faststart"]
+        cmd += ["-c:a", "aac", "-b:a", _abitrate(plan), "-shortest", "-movflags", "+faststart"]
     else:
         cmd += ["-an"]
     return cmd + [out]
@@ -415,7 +439,7 @@ def _part(task):
     scenes, starts, fb, plan, fps, done, eye = _JOB
     proc = subprocess.Popen(_x264(plan, fps, path, threads=X264_THREADS), stdin=subprocess.PIPE)
     try:
-        for f in range(max(0, f0 - WARMUP_FRAMES), f0):
+        for f in range(max(0, f0 - warmup(plan)), f0):
             _frame(scenes, starts, fb, f, fps, eye)
         n = 0
         for f in range(f0, f1):
@@ -441,6 +465,8 @@ def _render_parallel(scenes, starts, fb, plan, fps, nframes, wav, out_path, work
     import multiprocessing as mp
     mpc = mp.get_context("fork")
     parts = max(workers, min(workers * 8, int(nframes / (fps * PART_SECONDS))))
+    if plan.get("quick"):                              # (waited for: one even part per worker, no straggler)
+        parts = workers
     bounds = np.linspace(0, nframes, parts + 1).round().astype(int)
     tasks = [(k, int(a), int(b), os.path.join(tmpdir, f"part{k:03d}.mp4"))
              for k, (a, b) in enumerate(zip(bounds[:-1], bounds[1:])) if b > a]
@@ -479,7 +505,7 @@ def _render_parallel(scenes, starts, fb, plan, fps, nframes, wav, out_path, work
     with open(lst, "w") as fh:
         fh.writelines(f"file '{p}'\n" for p in paths)
     subprocess.run([A.ffmpeg_bin(), "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", lst, "-i", wav,
-                    "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "320k", "-shortest",
+                    "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", _abitrate(plan), "-shortest",
                     "-movflags", "+faststart", out_path], check=True)
     for p in paths:
         os.remove(p)
@@ -502,7 +528,7 @@ def render(plan: dict, out_path: str, stem_dir: str | None = None, log=print, pr
     scenes = build_scenes(ctx, log=log, prepare=not audio_only)
     if not audio_only:
         R.place_all(scenes, log)                       # memes go under the FL picture
-    fps = int(plan.get("fps", 60))
+    fps = frame_rate(plan)
     total = sum(s.duration for s in scenes)
     if max_seconds:
         total = min(total, max_seconds)
@@ -551,7 +577,7 @@ def render(plan: dict, out_path: str, stem_dir: str | None = None, log=print, pr
 
         nframes = int(round(total * fps))
         starts = np.cumsum([0] + [s.duration for s in scenes])
-        fb = boil.FrameBoil(views.W, views.H) if plan.get("boil", True) else None
+        fb = frame_boil(plan)
         eye = peek_eye(plan, scenes, starts, total, log)
         workers = _workers(plan, nframes, fps)
         if workers > 1:

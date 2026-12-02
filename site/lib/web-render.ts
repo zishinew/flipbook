@@ -16,6 +16,8 @@ const W = 1080;
 const H = 1920;
 const FPS = 60;
 const PART_SECONDS = 2;
+/** a clip's parts are shorter: the helpers start late, and none should be left drawing alone */
+const CLIP_PART_SECONDS = 0.6;
 const MONO_GAIN = Math.SQRT1_2; // a mono file in stereo, as ffmpeg (so the Mac app) makes it
 const AUDIO = /\.(wav|mp3|flac|ogg|aif|aiff|m4a)$/i; // fltut's AUDIO_EXT
 const ROOT = "/work";
@@ -147,7 +149,7 @@ const CODECS = ["avc1.64002a", "avc1.4d002a", "avc1.42002a"]; // High, Main, Bas
 /** the video's size, frame rate and bitrate: the finished video, or a quick clip for the preview */
 type Shape = { width: number; height: number; fps: number; bitrate: number };
 const FULL: Shape = { width: W, height: H, fps: FPS, bitrate: 16_000_000 };
-const QUICK: Shape = { width: 720, height: 1280, fps: 30, bitrate: 5_000_000 };
+const QUICK: Shape = { width: 540, height: 960, fps: 15, bitrate: 1_500_000 };
 
 /** An H.264 setup this browser can encode `shape` with. Software first: every worker then makes the
  *  same stream headers, so their parts join into one file. */
@@ -242,6 +244,12 @@ function workerCount(): number {
   const cores = navigator.hardwareConcurrency || 4;
   return Math.max(1, Math.min(cores - 1, 6, Math.floor(deviceMemory() / 2)));
 }
+
+/** helpers kept started for the preview's next clip: starting one takes ~2 s, longer than it draws */
+function spareCount(): number {
+  return Math.max(0, Math.min(SPARES, workerCount() - 1));
+}
+const SPARES = 3;
 
 let bundle: Promise<ArrayBuffer> | null = null;
 const fltutZip = () => (bundle ??= fetch("/fltut.zip", { cache: "no-cache" }).then((r) => r.arrayBuffer()));
@@ -355,6 +363,10 @@ export class Session {
   private workers: Py[] = [];
   /** the workers making the video: their own, so the editor keeps its worker while they work */
   private crew: Py[] = [];
+  /** helpers started ahead for the next clip (see warmUp), with what they were given at the start */
+  private spare: { py: Py; ready: Promise<boolean>; gen: number }[] = [];
+  /** goes up when what a worker is given at the start changes (an upload, the mascot) */
+  private gen = 0;
   private stopped = false;
   private uploads = new Map<string, ArrayBuffer>(); // files the page added, by their path in the renderer
   private nUploads = 0;
@@ -467,6 +479,7 @@ export class Session {
 
   /** files for the renderer: kept here (for workers to come), in the first worker, and in this browser */
   private async add(files: [string, ArrayBuffer][]) {
+    this.gen++;
     for (const [path, data] of files) {
       this.uploads.set(path, data);
       void kept.put(`upload:${this.project.name}:${path}`, data);
@@ -488,6 +501,7 @@ export class Session {
       if (n >= this.nUploads) this.nUploads = n + 1;
     }
     if (!got.length) return;
+    this.gen++;
     for (const [path, data] of got) this.uploads.set(path, data);
     const up = got.map(([path, data]) => ({ path, data: data.slice(0) }));
     await this.workers[0].call("upload", { files: up }, up.map((u) => u.data));
@@ -559,6 +573,7 @@ export class Session {
   async setMascot(file: File | null): Promise<void> {
     const m = file ? { name: file.name.replace(/[\\/]/g, "_"), data: await file.arrayBuffer() } : null;
     await setMascotFile(m);
+    this.gen++;
     for (const w of this.workers) await w.call("mascot", m ? { name: m.name, data: m.data.slice(0) } : { name: null, data: null });
   }
 
@@ -638,6 +653,7 @@ export class Session {
         req: { ...req, plan: top },
       });
       const { data, ...meta } = r;
+      this.warmUp();
       return { ...meta, url: URL.createObjectURL(new Blob([data], { type: "image/jpeg" })) };
     });
   }
@@ -688,9 +704,30 @@ export class Session {
 
   stop() {
     this.stopped = true;
-    for (const w of [...this.workers, ...this.crew]) w.kill();
+    for (const w of [...this.workers, ...this.crew, ...this.spare.map((s) => s.py)]) w.kill();
     this.workers = [];
     this.crew = [];
+    this.spare = [];
+  }
+
+  /** start the helpers the next clip will use, in the background (none while the video's being
+   *  made: its workers have the computer) */
+  private warmUp() {
+    if (this.stopped || this.rendering) return;
+    this.dropSpares((s) => s.gen !== this.gen);
+    while (this.spare.length < spareCount()) {
+      const py = new Py();
+      const ready = this.boot(py).then(
+        () => true,
+        () => (py.kill(), false),
+      );
+      this.spare.push({ py, ready, gen: this.gen });
+    }
+  }
+
+  private dropSpares(which: (s: { gen: number }) => boolean = () => true) {
+    for (const s of this.spare.filter(which)) s.py.kill();
+    this.spare = this.spare.filter((s) => !which(s));
   }
 
   /** make the video: an MP4 (H.264 + AAC), 1080x1920 at 60 fps. It's made by workers of its own,
@@ -698,6 +735,7 @@ export class Session {
   render(plan: Plan, onProgress: (p: Progress) => void): Promise<Blob> {
     const me = { cancelled: false };
     this.rendering = me;
+    this.dropSpares(); // (their memory goes to the video's workers)
     const crew: Py[] = [];
     this.crew = crew;
     return (async () => {
@@ -759,7 +797,7 @@ export class Session {
   private clipping: { cancelled: boolean } | null = null;
 
   /** a quick clip for the preview to play: one scene, or the hook into the drop (`plan` has just
-   *  that), 720p at 30 fps, made from the audio the preview has decoded already. `seconds`, if
+   *  that), 540p at 15 fps, made from the audio the preview has decoded already. `seconds`, if
    *  given, cuts it short. */
   clip(plan: Plan, seconds: number | null, onProgress: (p: Progress) => void): Promise<Blob> {
     const me = { cancelled: false };
@@ -771,7 +809,7 @@ export class Session {
       const builder = this.workers[0];
       const on: Events = {};
       // while the video's being made its workers have the computer: the clip is drawn by this one
-      const helpers = this.rendering ? [] : this.helpers(on, this.workers, workerCount() - 1);
+      const helpers = this.rendering ? [] : this.takeSpares(on);
       try {
         onProgress({ stage: "building" });
         const built = await builder.call<Built>("build", { plan, keep: true });
@@ -782,6 +820,7 @@ export class Session {
         this.workers = [builder];
         await builder.call("drop").catch(() => {});
         if (this.clipping === me) this.clipping = null;
+        this.warmUp(); // (fresh ones: the used ones hold this clip's sounds)
       }
     });
   }
@@ -791,6 +830,23 @@ export class Session {
     if (!this.clipping) return;
     this.clipping.cancelled = true;
     for (const w of this.workers.slice(1)) w.kill();
+  }
+
+  /** the clip's helpers: the spares started ahead, else two started now (more, starting at once,
+   *  slow each other down more than they help a clip this short) */
+  private takeSpares(on: Events): Promise<Py>[] {
+    this.dropSpares((s) => s.gen !== this.gen);
+    const taken = this.spare;
+    this.spare = [];
+    if (!taken.length) return this.helpers(on, this.workers, Math.min(2, workerCount() - 1));
+    return taken.map((s) => {
+      s.py.on = on;
+      this.workers.push(s.py);
+      return s.ready.then((ok) => {
+        if (!ok) throw new Error("a helper didn't start");
+        return s.py;
+      });
+    });
   }
 
   /** `n` more workers (into `into`), loading while the first gets the scenes ready */
@@ -864,7 +920,7 @@ export class Session {
     audio.close();
 
     // the picture: parts of ~2 s, dealt to whichever worker is free
-    const nparts = Math.max(1, Math.round(nframes / (fps * PART_SECONDS)));
+    const nparts = Math.max(1, Math.round(nframes / (fps * (shape === QUICK ? CLIP_PART_SECONDS : PART_SECONDS))));
     const bounds = Array.from({ length: nparts + 1 }, (_, i) => Math.round((i * nframes) / nparts));
     let nextPart = 0;
     let nextJoin = 0;

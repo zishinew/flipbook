@@ -21,7 +21,7 @@ import time
 import numpy as np
 
 from . import audio as A
-from . import boil, flp, views
+from . import flp, views
 from . import plan as planmod
 from . import reactions as R
 from . import render as RD
@@ -650,19 +650,25 @@ def voice(plan: dict, out: str, spectrum: bool = False) -> str:
 # ---------------------------------------------------------------------------- drawing
 class Job:
     """the scenes of a plan, built once per worker, then drawn frame by frame.
-    Job(plan) loads the audio and records the video's sounds (memo()); Job(plan, memo) uses them."""
+    Job(plan) loads the audio and records the video's sounds (memo()); Job(plan, memo) uses them.
+    shared: a quick clip on the editor's worker, made from the audio its preview has loaded already
+    (as the Mac app's preview makes its clips), not a second copy of every stem."""
 
-    def __init__(self, plan: dict, memo: bytes | None = None, log=print):
+    def __init__(self, plan: dict, memo: bytes | None = None, log=print, shared: bool = False):
         global _memo, _given
         t = time.time()
         install()
-        proj = flp.load(plan["project"])
         if memo is None:
             _memo, _given = {}, None
-            src = A.build_sources(proj, plan.get("stems"), log=log)
-            if WINDOWS and src.mix is not None:
-                src.mix = src.mix.view(Win)
+            if shared:
+                proj, src = _stills()._project(plan)
+            else:
+                proj = flp.load(plan["project"])
+                src = A.build_sources(proj, plan.get("stems"), log=log)
+                if WINDOWS and src.mix is not None:
+                    src.mix = src.mix.view(Win)
         else:
+            proj = flp.load(plan["project"])
             _memo, _given = None, pickle.loads(memo)
             src = A.Sources(project=proj)            # every sound comes from the memo
         self.warnings = list(src.warnings)
@@ -672,11 +678,12 @@ class Job:
         finally:
             self._memo, _memo, _given = _memo, None, None
         R.place_all(self.scenes, log)
-        self.fps = int(plan.get("fps", 60))
+        self.fps = RD.frame_rate(plan)
+        self.warmup = RD.warmup(plan)
         self.total = float(sum(s.duration for s in self.scenes))
         self.nframes = int(round(self.total * self.fps))
         self.starts = np.cumsum([0] + [s.duration for s in self.scenes])
-        self.fb = boil.FrameBoil(views.W, views.H) if plan.get("boil", True) else None
+        self.fb = RD.frame_boil(plan)
         self.eye = RD.peek_eye(plan, self.scenes, self.starts, self.total, log)
         self.track = None
         if memo is None:
@@ -693,7 +700,7 @@ class Job:
 
     def warm(self, f: int) -> None:
         """draw the frames just before f and throw them away, so a part can start anywhere"""
-        for k in range(max(0, f - RD.WARMUP_FRAMES), f):
+        for k in range(max(0, f - self.warmup), f):
             RD._frame(self.scenes, self.starts, self.fb, k, self.fps, self.eye)
 
     def frame(self, f: int) -> np.ndarray:

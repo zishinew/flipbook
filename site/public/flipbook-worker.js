@@ -45,7 +45,7 @@ def build(plan_json, memo_path, keep=False):
     elif not keep:
         web.needs(p)                            # which stretches of the song were decoded
     # keep: a quick clip, from the audio the preview has decoded already
-    JOB = web.Job(p, memo)
+    JOB = web.Job(p, memo, shared=keep)
     out = {"nframes": JOB.nframes, "fps": JOB.fps, "total": JOB.total,
            "warnings": JOB.warnings, "seconds": round(JOB.build_seconds, 1)}
     if memo is None:

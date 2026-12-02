@@ -84,8 +84,10 @@ class FrameBoil:
     specks to the same white page), so a mostly empty frame costs little."""
 
     def __init__(self, w: int, h: int, amp: float = PAGE_AMP, grain: int = PAGE_GRAIN,
-                 drawings: int = DRAWINGS, specks: float = FRAME_SPECKS, seed: int = 21):
+                 drawings: int = DRAWINGS, specks: float = FRAME_SPECKS, seed: int = 21, rough: bool = False):
+        """rough: the same wobble, warped without smoothing (twice as fast; for quick previews)"""
         from .titles import _specks
+        self.resample = Image.NEAREST if rough else Image.BILINEAR
         assert amp + 2 < MESH, "the ink test only looks one mesh cell around"
         self.size = (w, h)
         self.grid = (-(-h // MESH), -(-w // MESH))     # rows, columns of mesh cells
@@ -150,7 +152,7 @@ class FrameBoil:
         boxes = self.boxes[k][cells] - np.array([0, y0, 0, y0])
         quads = self.quads[k][cells] - np.array([0, s0] * 4, np.float64)
         mesh = list(zip(map(tuple, boxes.tolist()), map(tuple, quads.tolist())))
-        band = Image.fromarray(frame[s0:s1]).transform((w, y1 - y0), Image.MESH, mesh, resample=Image.BILINEAR,
+        band = Image.fromarray(frame[s0:s1]).transform((w, y1 - y0), Image.MESH, mesh, resample=self.resample,
                                                        fillcolor=(255, 255, 255))
         band = ImageChops.screen(band, self.screens[k].crop((0, y0, w, y1)))
         out[:y0] = 255

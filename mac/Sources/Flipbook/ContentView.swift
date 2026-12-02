@@ -682,7 +682,7 @@ struct VideoSheet: View {
                 .frame(width: 405, height: 720)
                 .background(Color.black)
             HStack(spacing: 12) {
-                Text(item.temporary ? "Preview (30 fps, quick quality)" : item.url.lastPathComponent)
+                Text(item.temporary ? "Quick preview" : item.url.lastPathComponent)
                     .font(Theme.font(12)).foregroundStyle(Theme.muted).lineLimit(1)
                 Spacer()
                 if !item.temporary {

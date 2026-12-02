@@ -253,13 +253,13 @@ export function Story() {
   };
 
   return (
-    <section id="how" className="relative border-t border-hair">
+    <section id="how" className="relative">
       <div ref={root} className="relative h-[340vh]">
         <div ref={stage} className="sticky top-0 flex h-svh items-center overflow-hidden">
-          <div className="mx-auto flex w-full max-w-[1240px] flex-col px-5 pt-10 sm:px-8 lg:grid lg:grid-cols-[minmax(0,300px)_minmax(0,1fr)] lg:items-center lg:gap-14 lg:pt-0">
+          <div className="mx-auto flex w-full max-w-[1320px] flex-col px-5 pt-10 sm:px-8 lg:grid lg:grid-cols-[minmax(0,290px)_minmax(0,1fr)] lg:items-center lg:gap-12 lg:pt-0">
             {/* the steps */}
             <div className="order-2 mt-8 lg:order-1 lg:mt-0">
-              <div className="hidden text-[13px] font-medium text-muted lg:block">How it works</div>
+              <div className="hidden text-[15px] font-semibold text-ink lg:block">How it works</div>
 
               {/* desktop: down the side, the line filling as you go */}
               <div className="relative mt-10 hidden pl-8 lg:block">
@@ -269,12 +269,12 @@ export function Story() {
                   <button key={c.title} onClick={() => jump(i)} className="relative block w-full cursor-pointer py-5 text-left">
                     <motion.span
                       animate={{ scale: i === step ? 1 : 0.6, opacity: i <= step ? 1 : 0.4 }}
-                      className={`absolute top-[33px] -left-[36px] block size-[9px] ${i <= step ? "bg-pink" : "bg-[#d0d0d0]"}`}
+                      className={`absolute top-[31px] -left-[37px] block size-[11px] rounded-full ${i <= step ? "bg-pink" : "bg-[#d0d0d0]"}`}
                     />
                     <motion.span
                       animate={{ color: i === step ? "#171717" : "#bdbdbd" }}
                       transition={{ duration: 0.4 }}
-                      className="block text-[38px] leading-[1.05] font-semibold tracking-[-0.04em]"
+                      className="block text-[36px] leading-[1.08] font-semibold tracking-[-0.02em]"
                     >
                       {c.title}
                     </motion.span>
@@ -288,7 +288,7 @@ export function Story() {
                           className="block overflow-hidden"
                         >
                           <span className="block pt-3 text-[16px] leading-[1.55] text-muted">{c.body}</span>
-                          <span className="mt-4 block h-[2px] w-[200px] bg-hair">
+                          <span className="mt-4 block h-[3px] w-[200px] overflow-hidden rounded-full bg-black/[0.08]">
                             <span
                               ref={(el) => {
                                 bar.current = el;
@@ -308,7 +308,7 @@ export function Story() {
               <div className="lg:hidden">
                 <div className="flex gap-2">
                   {CLIPS.map((c, i) => (
-                    <span key={c.title} className="relative h-[2px] flex-1 bg-hair">
+                    <span key={c.title} className="relative h-[3px] flex-1 overflow-hidden rounded-full bg-black/[0.08]">
                       <span
                         ref={(el) => {
                           segs.current[i] = el;
@@ -328,8 +328,8 @@ export function Story() {
                     transition={{ duration: 0.28, ease: EASE }}
                     className="mt-5"
                   >
-                    <div className="text-[13px] font-medium text-pink tabular-nums">0{step + 1}</div>
-                    <h3 className="mt-1 text-[30px] leading-[1.05] font-semibold tracking-[-0.04em] text-ink">{CLIPS[step].title}</h3>
+                    <div className="text-[14px] text-muted tabular-nums">Step {step + 1} of {CLIPS.length}</div>
+                    <h3 className="mt-1 text-[28px] leading-[1.1] font-semibold tracking-[-0.02em] text-ink">{CLIPS[step].title}</h3>
                     <p className="mt-2 text-[15px] leading-[1.5] text-muted">{CLIPS[step].body}</p>
                   </motion.div>
                 </AnimatePresence>
@@ -338,81 +338,83 @@ export function Story() {
 
             {/* the laptop */}
             <div className="order-1 lg:order-2">
-              <div className="mb-6 text-[13px] font-medium text-muted lg:hidden">How it works</div>
-              <div className="mx-auto w-full" style={{ maxWidth: "calc((100svh - 170px) * 1.65)" }}>
-                <MacBook lid={{ rotateX: lidX }} glow={{ opacity: dark }}>
-                  <button
-                    onClick={toggle}
-                    className="absolute inset-0 block cursor-pointer overflow-hidden rounded-[0.6cqw] bg-white shadow-[0_0_0_0.06cqw_rgba(0,0,0,0.16)]"
-                    aria-label="Pause or play the recording"
-                  >
-                    {CLIPS.map((c, i) => (
-                      <video
-                        key={c.src}
-                        ref={(el) => {
-                          videos.current[i] = el;
-                        }}
-                        src={c.src}
-                        poster={c.poster}
-                        muted
-                        playsInline
-                        preload="auto"
-                        onEnded={() => {
-                          // hold the last frame a moment, then go again while you stay on this step
-                          window.clearTimeout(again.current);
-                          again.current = window.setTimeout(() => {
-                            const v = videos.current[i];
-                            if (!v || stepRef.current !== i) return;
-                            v.currentTime = 0;
-                            sync();
-                          }, 1400);
-                        }}
-                        className="absolute inset-0 size-full object-cover transition-opacity duration-300"
-                        style={{ opacity: i === step ? 1 : 0 }}
-                        aria-label={`${c.title}, recorded in Flipbook`}
-                      />
-                    ))}
-
-                    {/* the window's controls, lit: the recording was made with it in the background */}
-                    {["#ff5f57", "#febc2e", "#28c840"].map((col, i) => (
-                      <span
-                        key={col}
-                        className="absolute block rounded-full"
-                        style={{
-                          left: `${[1.127, 2.746, 4.366][i]}%`,
-                          top: "1.875%",
-                          width: "0.775cqw",
-                          height: "0.775cqw",
-                          transform: "translate(-50%, -50%)",
-                          background: col,
-                          boxShadow: "inset 0 0 0 0.04cqw rgba(0,0,0,0.12)",
-                        }}
-                      />
-                    ))}
-
-                    {/* the .flp, while it's dragged in */}
-                    <div ref={file} className="pointer-events-none absolute flex flex-col items-center" style={{ opacity: 0, width: "7cqw" }}>
-                      <FileIcon />
-                      <span className="mt-[0.3cqw] rounded-[0.3cqw] bg-[#2f6fe4] px-[0.45cqw] py-[0.08cqw] text-[0.9cqw] font-medium text-white">
-                        glacier.flp
-                      </span>
-                    </div>
-
-                    {/* the pointer */}
-                    <div ref={cursor} className="pointer-events-none absolute" style={{ left: "80%", top: "78%", transformOrigin: "0 0" }}>
-                      <span ref={ring} className="absolute top-0 left-0 block size-[3cqw] rounded-full bg-black/40" style={{ opacity: 0 }} />
-                      <svg viewBox="0 0 16 22" className="relative block h-[1.75cqw] -translate-x-[8%] -translate-y-[4%]" aria-hidden>
-                        <path
-                          d="M1.5 1.2v16.4l4.1-3.9 2.7 6.2 2.9-1.2-2.6-6.1h5.7z"
-                          fill="#0d0d0d"
-                          stroke="#fff"
-                          strokeWidth="1.3"
-                          strokeLinejoin="round"
+              <div className="mb-5 text-[15px] font-semibold text-ink lg:hidden">How it works</div>
+              <div className="rounded-[24px] bg-field px-[3.5%] pt-[4.5%] pb-[4%] sm:rounded-[36px]">
+                <div className="mx-auto w-full" style={{ maxWidth: "calc((100svh - 230px) * 1.65)" }}>
+                  <MacBook lid={{ rotateX: lidX }} glow={{ opacity: dark }}>
+                    <button
+                      onClick={toggle}
+                      className="absolute inset-0 block cursor-pointer overflow-hidden rounded-[0.6cqw] bg-white shadow-[0_0_0_0.06cqw_rgba(0,0,0,0.16)]"
+                      aria-label="Pause or play the recording"
+                    >
+                      {CLIPS.map((c, i) => (
+                        <video
+                          key={c.src}
+                          ref={(el) => {
+                            videos.current[i] = el;
+                          }}
+                          src={c.src}
+                          poster={c.poster}
+                          muted
+                          playsInline
+                          preload="auto"
+                          onEnded={() => {
+                            // hold the last frame a moment, then go again while you stay on this step
+                            window.clearTimeout(again.current);
+                            again.current = window.setTimeout(() => {
+                              const v = videos.current[i];
+                              if (!v || stepRef.current !== i) return;
+                              v.currentTime = 0;
+                              sync();
+                            }, 1400);
+                          }}
+                          className="absolute inset-0 size-full object-cover transition-opacity duration-300"
+                          style={{ opacity: i === step ? 1 : 0 }}
+                          aria-label={`${c.title}, recorded in Flipbook`}
                         />
-                      </svg>
-                    </div>
-                  </button>
-                </MacBook>
+                      ))}
+
+                      {/* the window's controls, lit: the recording was made with it in the background */}
+                      {["#ff5f57", "#febc2e", "#28c840"].map((col, i) => (
+                        <span
+                          key={col}
+                          className="absolute block rounded-full"
+                          style={{
+                            left: `${[1.127, 2.746, 4.366][i]}%`,
+                            top: "1.875%",
+                            width: "0.775cqw",
+                            height: "0.775cqw",
+                            transform: "translate(-50%, -50%)",
+                            background: col,
+                            boxShadow: "inset 0 0 0 0.04cqw rgba(0,0,0,0.12)",
+                          }}
+                        />
+                      ))}
+
+                      {/* the .flp, while it's dragged in */}
+                      <div ref={file} className="pointer-events-none absolute flex flex-col items-center" style={{ opacity: 0, width: "7cqw" }}>
+                        <FileIcon />
+                        <span className="mt-[0.3cqw] rounded-[0.3cqw] bg-[#2f6fe4] px-[0.45cqw] py-[0.08cqw] text-[0.9cqw] font-medium text-white">
+                          glacier.flp
+                        </span>
+                      </div>
+
+                      {/* the pointer */}
+                      <div ref={cursor} className="pointer-events-none absolute" style={{ left: "80%", top: "78%", transformOrigin: "0 0" }}>
+                        <span ref={ring} className="absolute top-0 left-0 block size-[3cqw] rounded-full bg-black/40" style={{ opacity: 0 }} />
+                        <svg viewBox="0 0 16 22" className="relative block h-[1.75cqw] -translate-x-[8%] -translate-y-[4%]" aria-hidden>
+                          <path
+                            d="M1.5 1.2v16.4l4.1-3.9 2.7 6.2 2.9-1.2-2.6-6.1h5.7z"
+                            fill="#0d0d0d"
+                            stroke="#fff"
+                            strokeWidth="1.3"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      </div>
+                    </button>
+                  </MacBook>
+                </div>
               </div>
             </div>
           </div>

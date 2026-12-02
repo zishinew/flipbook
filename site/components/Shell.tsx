@@ -5,7 +5,6 @@ import { AnimatePresence, LayoutGroup, motion, useMotionValueEvent, useScroll } 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { GET, REPO } from "@/lib/site";
 import { GitHub } from "./Icons";
-import { Magnetic } from "./Magnetic";
 import { RiffleMark } from "./Riffle";
 
 /** Whether the opening riffle is over (the page's own entrances wait for it). */
@@ -57,8 +56,8 @@ export function Shell({ children }: { children: ReactNode }) {
 }
 
 const LINKS = [
-  ["Demo", "#top"],
   ["How it works", "#how"],
+  ["Scenes", "#scenes"],
   ["Looks", "#looks"],
 ];
 
@@ -83,49 +82,49 @@ function Nav({ ready }: { ready: boolean }) {
       }`}
     >
       <div className="mx-auto flex h-16 max-w-[1240px] items-center justify-between px-5 sm:px-8">
-        <a
-          href="#top"
-          aria-label="Flipbook"
-          className="flex items-center gap-2.5"
-          onPointerEnter={() => setHover(true)}
-          onPointerLeave={() => setHover(false)}
-        >
-          <span className="block size-[22px]">
-            {ready && (
-              <motion.span layoutId="flipbook-mark" className="block" transition={{ type: "spring", stiffness: 170, damping: 24 }}>
-                <RiffleMark size={22} play={hover} speed={1.15} />
-              </motion.span>
-            )}
-          </span>
-          <motion.span
-            initial={false}
-            animate={{ opacity: ready ? 1 : 0, x: ready ? 0 : -6 }}
-            transition={{ delay: 0.35, duration: 0.5 }}
-            className="text-[19px] font-semibold tracking-[-0.03em] text-ink"
+        <div className="flex items-center gap-10">
+          <a
+            href="#top"
+            aria-label="Flipbook"
+            className="flex items-center gap-2.5"
+            onPointerEnter={() => setHover(true)}
+            onPointerLeave={() => setHover(false)}
           >
-            flipbook
-          </motion.span>
-        </a>
-        <nav className="hidden items-center gap-9 md:flex">
-          {LINKS.map(([name, href]) => (
-            <a key={href} href={href} className="group relative text-[14px] text-muted transition-colors hover:text-ink">
-              {name}
-              <span className="absolute -bottom-1 left-0 h-px w-full origin-left scale-x-0 bg-pink transition-transform duration-300 ease-out-soft group-hover:scale-x-100" />
-            </a>
-          ))}
-        </nav>
-        <div className="flex items-center gap-5">
-          <a href={REPO} className="hidden text-muted transition-colors hover:text-ink sm:block" aria-label="Flipbook on GitHub">
+            <span className="block size-[22px]">
+              {ready && (
+                <motion.span layoutId="flipbook-mark" className="block" transition={{ type: "spring", stiffness: 170, damping: 24 }}>
+                  <RiffleMark size={22} play={hover} speed={1.15} />
+                </motion.span>
+              )}
+            </span>
+            <motion.span
+              initial={false}
+              animate={{ opacity: ready ? 1 : 0, x: ready ? 0 : -6 }}
+              transition={{ delay: 0.35, duration: 0.5 }}
+              className="text-[19px] font-semibold tracking-[-0.02em] text-ink"
+            >
+              flipbook
+            </motion.span>
+          </a>
+          <nav className="hidden items-center gap-7 md:flex">
+            {LINKS.map(([name, href]) => (
+              <a key={href} href={href} className="text-[15px] font-medium text-ink/70 transition-colors hover:text-ink">
+                {name}
+              </a>
+            ))}
+          </nav>
+        </div>
+        <div className="flex items-center gap-4">
+          <a href={REPO} className="hidden text-ink/70 transition-colors hover:text-ink sm:block" aria-label="Flipbook on GitHub">
             <GitHub className="size-[19px]" />
           </a>
-          <Magnetic>
-            <a
-              href={GET}
-              className="inline-flex h-9 items-center bg-ink px-4 text-[14px] font-medium text-white transition-colors hover:bg-pink"
-            >
-              Get Flipbook
-            </a>
-          </Magnetic>
+          <span className="hidden h-5 w-px bg-hair sm:block" />
+          <a
+            href={GET}
+            className="inline-flex h-9 items-center rounded-full bg-ink px-4 text-[15px] font-semibold tracking-[0.01em] text-white transition-colors hover:bg-[#333]"
+          >
+            Get Flipbook
+          </a>
         </div>
       </div>
     </motion.header>

@@ -3,39 +3,17 @@
 import { motion } from "motion/react";
 import { GET } from "@/lib/site";
 import { Arrow } from "./Icons";
-import { Magnetic } from "./Magnetic";
-import { Scribble } from "./Scribble";
 import { useReady } from "./Shell";
 import { Stage } from "./Stage";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
-
-/** one line of the headline: its letters come up out of the line, one after another */
-function Line({ text, from = 0, className = "" }: { text: string; from?: number; className?: string }) {
-  const ready = useReady();
-  return (
-    <span className={`block overflow-hidden pb-[0.08em] ${className}`}>
-      {text.split("").map((c, i) => (
-        <motion.span
-          key={i}
-          className="inline-block whitespace-pre"
-          initial={{ y: "105%", rotate: 8 }}
-          animate={ready ? { y: "0%", rotate: 0 } : undefined}
-          transition={{ duration: 0.9, ease: EASE, delay: 0.05 + (from + i) * 0.028 }}
-        >
-          {c}
-        </motion.span>
-      ))}
-    </span>
-  );
-}
 
 function FadeUp({ children, delay, className = "" }: { children: React.ReactNode; delay: number; className?: string }) {
   const ready = useReady();
   return (
     <motion.div
       className={className}
-      initial={{ opacity: 0, y: 16 }}
+      initial={{ opacity: 0, y: 14 }}
       animate={ready ? { opacity: 1, y: 0 } : undefined}
       transition={{ duration: 0.8, ease: EASE, delay }}
     >
@@ -45,52 +23,44 @@ function FadeUp({ children, delay, className = "" }: { children: React.ReactNode
 }
 
 export function Hero() {
-  const ready = useReady();
   return (
-    <section id="top" className="relative px-5 pt-28 sm:px-8 sm:pt-32 lg:pt-36">
-      <div className="mx-auto max-w-[1240px]">
-        <div className="grid items-end gap-10 lg:grid-cols-[1.4fr_1fr] lg:gap-16">
-          <h1 className="boil text-[18vw] leading-[0.86] font-semibold tracking-[-0.06em] text-ink sm:text-[112px] lg:text-[136px]">
-            <Line text="Your beat," />
-            <span className="relative inline-block">
-              <Line text="as a " from={10} className="inline-block align-top" />
-              <span className="relative inline-block">
-                <Line text="video." from={15} className="inline-block align-top text-pink" />
-                <Scribble
-                  shape="circle"
-                  play={ready}
-                  delay={0.85}
-                  width={2.6}
-                  className="pointer-events-none absolute -inset-x-[14%] -top-[18%] -bottom-[6%] h-[124%] w-[128%]"
-                />
-              </span>
-            </span>
+    <section id="top" className="relative px-5 pt-32 sm:px-8 sm:pt-40">
+      <div className="mx-auto flex max-w-[1240px] flex-col items-center text-center">
+        <FadeUp delay={0.05}>
+          <h1 className="boil max-w-[900px] text-[44px] leading-[1.02] font-semibold tracking-[-0.025em] text-balance text-ink sm:text-[68px] lg:text-[80px]">
+            You made the beat.
+            <br />
+            Now show people how.
           </h1>
-
-          <div className="max-w-[440px] lg:pb-5">
-            <FadeUp delay={0.45}>
-              <p className="text-[18px] leading-[1.5] text-muted sm:text-[19px]">
-                Drop in your FL Studio project. Get the &ldquo;how I made this beat&rdquo; video, ready to post.
-              </p>
-            </FadeUp>
-            <FadeUp delay={0.55} className="mt-8 flex flex-wrap items-center gap-x-7 gap-y-4">
-              <Magnetic>
-                <a
-                  href={GET}
-                  className="group inline-flex h-12 items-center gap-2.5 bg-pink px-6 text-[16px] font-medium text-white transition-colors hover:bg-pink-deep"
-                >
-                  Get Flipbook
-                  <Arrow className="size-4 transition-transform duration-300 group-hover:translate-x-1" />
-                </a>
-              </Magnetic>
-              <span className="text-[13px] text-faint">For Mac</span>
-            </FadeUp>
-          </div>
-        </div>
+        </FadeUp>
+        <FadeUp delay={0.18}>
+          <p className="mx-auto mt-6 max-w-[560px] text-[18px] leading-[1.45] text-muted sm:text-[20px]">
+            Flipbook turns your FL Studio project into the &ldquo;how I made this beat&rdquo; video. Every
+            part gets its own scene, cut to the music, ready to post.
+          </p>
+        </FadeUp>
+        <FadeUp delay={0.28} className="mt-9 flex flex-wrap items-center justify-center gap-3">
+          <a
+            href={GET}
+            className="inline-flex h-12 items-center gap-2 rounded-full bg-ink px-6 text-[16px] font-semibold tracking-[0.01em] text-white transition-colors hover:bg-[#333]"
+          >
+            Get Flipbook
+            <span className="font-normal text-white/55">for Mac</span>
+          </a>
+          <a
+            href="#how"
+            className="group inline-flex h-12 items-center gap-2 rounded-full bg-black/[0.06] px-6 text-[16px] font-semibold tracking-[0.01em] text-ink transition-colors hover:bg-black/[0.1]"
+          >
+            See how it works
+            <Arrow className="size-4 transition-transform duration-300 group-hover:translate-x-0.5" />
+          </a>
+        </FadeUp>
       </div>
 
-      <FadeUp delay={0.7} className="mt-14 sm:mt-20 lg:mt-12">
-        <Stage />
+      <FadeUp delay={0.4} className="mx-auto mt-16 max-w-[1320px] sm:mt-20">
+        <div className="overflow-hidden rounded-[28px] bg-field px-4 pt-10 pb-8 sm:rounded-[36px] sm:px-10 sm:pt-14 sm:pb-12">
+          <Stage />
+        </div>
       </FadeUp>
     </section>
   );

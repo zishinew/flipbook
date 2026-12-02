@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Flipbook: #ff2d6f on white, Geist, hairlines, square corners. */
+/* Flipbook: white, Geist, soft grey panels with round corners, pill buttons; #ff2d6f is the accent. */
 /* the accent can be repainted live (Looks): registered so it animates */
 @property --color-pink {
   syntax: "<color>";
@@ -14,7 +14,8 @@
   --color-pink-deep: color-mix(in oklab, var(--color-pink) 80%, black);
   --color-pink-wash: color-mix(in oklab, var(--color-pink) 7%, white);
   --color-ink: #171717;
-  --color-muted: #757575;
+  --color-muted: #707070;
+  --color-soft: #9a9a9a;
   --color-faint: #adadad;
   --color-hair: #e6e6e6;
   --color-rail: #f8f8f8;

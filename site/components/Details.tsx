@@ -1,112 +1,78 @@
-"use client";
+import Image from "next/image";
+import { Reveal } from "./Reveal";
 
-import { AnimatePresence, motion, useMotionValue, useSpring } from "motion/react";
-import { useRef, useState } from "react";
-
-const ROWS = [
+const CARDS: { title: string; body: string; img: number; boil?: boolean; focus?: string }[] = [
   {
-    title: "A hook that hits",
-    body: "Type a line, pick a voice.",
+    title: "A hook up front",
+    body: "Type what you'd say and pick a voice. It's read over the first shot.",
     img: 0,
   },
   {
-    title: "Lands like a drop",
-    body: "The beat hits on the first frame.",
+    title: "The drop comes first",
+    body: "The video opens on the best part of the beat, so people stay for the rest.",
     img: 1,
   },
   {
-    title: "Moves to the music",
-    body: "A punch on every kick.",
+    title: "Cut to the music",
+    body: "The camera punches in on every kick.",
     img: 7,
   },
   {
-    title: "Boils like it's hand-drawn",
-    body: "Like the headlines here.",
+    title: "A hand-drawn wobble",
+    body: "Text and lines boil a little, as if they were drawn frame by frame.",
     img: 3,
+    boil: true,
+    focus: "50% 44%",
   },
   {
     title: "Memes on the beat",
-    body: "With their sounds.",
-    img: 2,
+    body: "Drop in a meme and it lands on the beat, sound and all.",
+    img: 4,
+    focus: "50% 66%", // the meme sits low in the frame
   },
 ];
 
-/** The details as a list you run your pointer down; the frame for each follows it. */
+/** What's in every video, as cards with a frame from the glacier tutorial peeking up from the bottom. */
 export function Details() {
-  const box = useRef<HTMLDivElement>(null);
-  const [hover, setHover] = useState<number | null>(null);
-  const x = useMotionValue(0);
-  const y = useMotionValue(0);
-  const sx = useSpring(x, { stiffness: 260, damping: 26, mass: 0.6 });
-  const sy = useSpring(y, { stiffness: 260, damping: 26, mass: 0.6 });
-
   return (
     <section className="px-5 py-28 sm:px-8 sm:py-36">
       <div className="mx-auto max-w-[1240px]">
-        <div className="grid gap-6 lg:grid-cols-[1fr_1fr] lg:items-end">
-          <h2 className="text-[40px] leading-[1.02] font-semibold tracking-[-0.045em] text-ink sm:text-[60px]">
-            The stuff you&apos;d
-            <br />
-            spend all night on.
+        <Reveal>
+          <h2 className="mx-auto max-w-[720px] text-center text-[32px] leading-[1.1] font-semibold tracking-[-0.02em] text-balance text-ink sm:text-[44px]">
+            The bits you&apos;d normally spend all night editing.
           </h2>
-        </div>
+        </Reveal>
 
-        <div
-          ref={box}
-          className="relative mt-16 border-t border-ink"
-          onPointerMove={(e) => {
-            const r = box.current!.getBoundingClientRect();
-            x.set(e.clientX - r.left);
-            y.set(e.clientY - r.top);
-          }}
-          onPointerLeave={() => setHover(null)}
-        >
-          {ROWS.map((r, i) => (
-            <div
-              key={r.title}
-              onPointerEnter={(e) => e.pointerType === "mouse" && setHover(i)}
-              className="group grid cursor-default gap-2 border-b border-hair py-7 transition-colors md:grid-cols-[80px_1fr_minmax(0,400px)] md:items-baseline md:gap-8"
+        <div className="mt-14 grid gap-4 md:grid-cols-2 lg:grid-cols-6">
+          {CARDS.map((c, i) => (
+            <Reveal
+              key={c.title}
+              delay={(i % 3) * 80}
+              className={`relative flex flex-col overflow-hidden rounded-[28px] bg-field ${c.focus ? "lg:h-[440px]" : "h-[440px]"} ${
+                i < 3 ? "lg:col-span-2" : "lg:col-span-3"
+              } ${i === 4 ? "md:col-span-2 lg:col-span-3" : ""}`}
             >
-              <span className="text-[13px] text-faint tabular-nums">{String(i + 1).padStart(2, "0")}</span>
-              <h3
-                className={`text-[30px] leading-[1.05] font-semibold tracking-[-0.04em] transition-[color,transform] duration-500 ease-out-soft sm:text-[44px] ${
-                  hover === null || hover === i ? "text-ink" : "text-[#cfcfcf]"
-                } ${hover === i ? "md:translate-x-3" : ""}`}
+              <div className="px-7 pt-7">
+                <h3 className="text-[20px] leading-[1.2] font-semibold tracking-[-0.01em] text-ink">{c.title}</h3>
+                <p className="mt-1.5 max-w-[340px] text-[15px] leading-[1.45] text-muted">{c.body}</p>
+              </div>
+              {/* a phone's worth of frame in the small cards; the wide ones zoom in on what the card is about */}
+              <div
+                className={`relative mx-auto mt-8 shrink-0 overflow-hidden rounded-[26px] bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.06),0_20px_40px_-24px_rgba(0,0,0,0.3)] ${
+                  c.focus ? "mb-7 aspect-video w-[min(84%,470px)] rounded-[20px] lg:mt-auto" : "aspect-[9/16] w-[210px]"
+                }`}
               >
-                {r.title}
-              </h3>
-              <p className="text-[15px] leading-[1.55] text-muted">{r.body}</p>
-            </div>
+                <Image
+                  src={`/media/frames/${c.img}.jpg`}
+                  alt=""
+                  fill
+                  sizes={c.focus ? "470px" : "210px"}
+                  className={`object-cover ${c.boil ? "boil" : ""}`}
+                  style={{ objectPosition: c.focus ?? "50% 50%" }}
+                />
+              </div>
+            </Reveal>
           ))}
-
-          {/* the frame that follows the pointer */}
-          <motion.div
-            style={{ x: sx, y: sy }}
-            className="pointer-events-none absolute top-0 left-0 z-10 hidden md:block"
-          >
-            <AnimatePresence>
-              {hover !== null && (
-                <motion.div
-                  initial={{ opacity: 0, scale: 0.6, rotate: -8 }}
-                  animate={{ opacity: 1, scale: 1, rotate: -4 }}
-                  exit={{ opacity: 0, scale: 0.7, rotate: 4 }}
-                  transition={{ type: "spring", stiffness: 300, damping: 24 }}
-                  className="relative -mt-[170px] ml-[36px] h-[300px] w-[169px] overflow-hidden bg-white shadow-[0_30px_60px_-20px_rgba(0,0,0,0.35),0_0_0_1px_rgba(0,0,0,0.06)]"
-                >
-                  {ROWS.map((r, i) => (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      key={i}
-                      src={`/media/frames/${r.img}.jpg`}
-                      alt=""
-                      className="absolute inset-0 size-full object-cover transition-opacity duration-200"
-                      style={{ opacity: hover === i ? 1 : 0 }}
-                    />
-                  ))}
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </motion.div>
         </div>
       </div>
     </section>

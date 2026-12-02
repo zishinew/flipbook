@@ -3,81 +3,85 @@
 import { motion, useInView } from "motion/react";
 import { useRef } from "react";
 import { GET, REPO } from "@/lib/site";
-import { Arrow, Chevron, GitHub } from "./Icons";
-import { Magnetic } from "./Magnetic";
+import { GitHub } from "./Icons";
+import { MarkPage } from "./Mark";
 import { RiffleMark } from "./Riffle";
-import { Wordmark } from "./Mark";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
 
-function Words({ text, on, from = 0, className = "" }: { text: string; on: boolean; from?: number; className?: string }) {
-  return (
-    <span className={`block overflow-hidden pb-[0.06em] ${className}`}>
-      {text.split(" ").map((w, i) => (
-        <motion.span
-          key={i}
-          className="mr-[0.22em] inline-block"
-          initial={{ y: "110%" }}
-          animate={on ? { y: "0%" } : undefined}
-          transition={{ duration: 0.9, ease: EASE, delay: (from + i) * 0.07 }}
-        >
-          {w}
-        </motion.span>
-      ))}
-    </span>
-  );
-}
+const LINKS = [
+  ["How it works", "#how"],
+  ["Scenes", "#scenes"],
+  ["Looks", "#looks"],
+  ["GitHub", REPO],
+];
 
 export function Closing() {
   const ref = useRef<HTMLDivElement>(null);
   const on = useInView(ref, { once: true, margin: "0px 0px -20% 0px" });
+  const rise = (delay: number) => ({
+    initial: { opacity: 0, y: 14 },
+    animate: on ? { opacity: 1, y: 0 } : undefined,
+    transition: { duration: 0.8, ease: EASE, delay },
+  });
+
   return (
     <>
-      <section className="px-5 py-32 sm:px-8 sm:py-48">
+      {/* the page ends on a rounded edge, over the footer */}
+      <section className="relative z-10 rounded-b-[36px] bg-white px-5 pt-20 pb-32 sm:rounded-b-[48px] sm:px-8 sm:pt-28 sm:pb-44">
         <div ref={ref} className="mx-auto flex max-w-[1240px] flex-col items-center text-center">
-          <RiffleMark size={88} play={on} />
-          <h2 className="boil mt-12 text-[15vw] leading-[0.92] font-semibold tracking-[-0.06em] text-ink sm:text-[112px] lg:text-[132px]">
-            <Words text="Bounce the beat." on={on} />
-            <Words text="Get the video." on={on} from={3} className="text-pink" />
-          </h2>
-          <motion.div
-            initial={{ opacity: 0, y: 14 }}
-            animate={on ? { opacity: 1, y: 0 } : undefined}
-            transition={{ duration: 0.8, ease: EASE, delay: 0.6 }}
-            className="mt-14 flex flex-wrap items-center justify-center gap-x-8 gap-y-4"
+          <RiffleMark size={64} play={on} />
+          <motion.h2
+            {...rise(0.1)}
+            className="boil mt-10 max-w-[820px] text-[40px] leading-[1.04] font-semibold tracking-[-0.025em] text-balance text-ink sm:text-[60px]"
           >
-            <Magnetic>
-              <a
-                href={GET}
-                className="group inline-flex h-14 items-center gap-3 bg-pink px-8 text-[17px] font-medium text-white transition-colors hover:bg-pink-deep"
-              >
-                Get Flipbook
-                <Arrow className="size-4 transition-transform duration-300 group-hover:translate-x-1" />
-              </a>
-            </Magnetic>
-            <a href={REPO} className="group inline-flex items-center gap-1.5 text-[16px] font-medium text-ink hover:text-pink">
-              <GitHub className="size-4" /> Source on GitHub
-              <Chevron className="size-3.5 transition-transform group-hover:translate-x-0.5" />
+            Got a beat you&apos;re proud of?
+          </motion.h2>
+          <motion.p {...rise(0.2)} className="mt-6 max-w-[540px] text-[18px] leading-[1.45] text-muted sm:text-[20px]">
+            Open the project in Flipbook, pick the part you want to show and hit render. The code is on GitHub if
+            you want to see how it works.
+          </motion.p>
+          <motion.div {...rise(0.3)} className="mt-9 flex flex-wrap items-center justify-center gap-3">
+            <a
+              href={GET}
+              className="inline-flex h-12 items-center gap-2 rounded-full bg-ink px-6 text-[16px] font-semibold tracking-[0.01em] text-white transition-colors hover:bg-[#333]"
+            >
+              Get Flipbook
+              <span className="font-normal text-white/55">for Mac</span>
+            </a>
+            <a
+              href={REPO}
+              className="inline-flex h-12 items-center gap-2 rounded-full bg-black/[0.06] px-6 text-[16px] font-semibold tracking-[0.01em] text-ink transition-colors hover:bg-black/[0.1]"
+            >
+              <GitHub className="size-[17px]" />
+              Source on GitHub
             </a>
           </motion.div>
         </div>
       </section>
 
-      <footer className="border-t border-hair px-5 sm:px-8">
-        <div className="mx-auto flex max-w-[1240px] flex-col gap-6 py-10 text-[13px] text-muted sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-4">
-            <Wordmark size={15} />
-            <span className="text-faint">made by @yearofziova</span>
+      <footer className="-mt-12 bg-ink px-5 pt-12 text-white sm:px-8">
+        <div className="mx-auto flex max-w-[1240px] flex-col gap-10 py-16 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <span className="inline-flex items-center gap-2.5">
+              <MarkPage size={22} />
+              <span className="text-[19px] font-semibold tracking-[-0.02em]">flipbook</span>
+            </span>
+            <p className="mt-3 max-w-[260px] text-[14px] leading-[1.5] text-white/50">
+              How-I-made-this-beat videos, from your FL Studio project. For Mac.
+            </p>
           </div>
-          <div className="flex items-center gap-6">
-            <a href="#top" className="hover:text-ink">
-              Back to the top
-            </a>
-            <a href={REPO} className="hover:text-ink">
-              GitHub
-            </a>
-            <span className="text-faint">© 2026</span>
-          </div>
+          <nav className="flex flex-col gap-2.5 text-[14px] sm:items-end">
+            {LINKS.map(([name, href]) => (
+              <a key={name} href={href} className="text-white/70 transition-colors hover:text-white">
+                {name}
+              </a>
+            ))}
+          </nav>
+        </div>
+        <div className="mx-auto flex max-w-[1240px] items-center justify-between border-t border-white/10 py-6 text-[13px] text-white/40">
+          <span>Made by @yearofziova</span>
+          <span>© 2026</span>
         </div>
       </footer>
     </>

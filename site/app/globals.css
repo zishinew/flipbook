@@ -211,6 +211,34 @@ body {
   mix-blend-mode: soft-light;
 }
 
+.iphone-dark .iphone-screen {
+  background: #000;
+}
+.iphone-dark .iphone-status {
+  color: #fff;
+}
+.iphone-dark .iphone-home {
+  background: rgba(255, 255, 255, 0.88);
+}
+
+/* the feed on the phone: the sound's disc turns, its name scrolls */
+@keyframes reel-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+.reel-spin {
+  animation: reel-spin 5s linear infinite;
+}
+@keyframes reel-marquee {
+  to {
+    translate: -50% 0;
+  }
+}
+.reel-marquee {
+  animation: reel-marquee 9s linear infinite;
+}
+
 /* the macOS window around the editor */
 .mac-window {
   border-radius: 12px;
@@ -231,6 +259,10 @@ body {
     transition: none;
   }
   .rise {
+    animation: none;
+  }
+  .reel-spin,
+  .reel-marquee {
     animation: none;
   }
   .boil,

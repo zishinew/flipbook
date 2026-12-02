@@ -4,9 +4,8 @@ import { AnimatePresence, motion, useMotionValue, useScroll, useSpring, useTrans
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DEMO_SCENES, VIDEO_LENGTH } from "@/lib/site";
 import { AppWindow } from "./AppWindow";
-import { Speaker } from "./Icons";
 import { IPhone } from "./IPhone";
-import { Mark } from "./Mark";
+import { Reel } from "./Reel";
 import { useAnalyser, Visualizer } from "./Visualizer";
 
 /** The hero's product shot, working: Flipbook's editor with the glacier tutorial open, and an iPhone
@@ -17,6 +16,7 @@ export function Stage() {
   const video = useRef<HTMLVideoElement>(null);
   const [t, setT] = useState(0);
   const [muted, setMuted] = useState(true);
+  const [playing, setPlaying] = useState(false);
   const [selected, setSelected] = useState(0);
   const userPaused = useRef(false);
   const lastActive = useRef(0);
@@ -106,51 +106,29 @@ export function Stage() {
 
   const phone = (
     <motion.div style={{ rotateY: tiltY, rotateX: tiltX, transformPerspective: 1400 }} className="relative">
-      <IPhone className="w-full">
-        <button
-          onClick={sound}
-          className="absolute inset-0 block cursor-pointer"
-          aria-label={muted ? "Turn the sound on" : "Turn the sound off"}
-        >
-          <video
-            ref={video}
-            className="absolute top-1/2 left-0 aspect-[9/16] w-full -translate-y-1/2 object-cover"
-            src="/media/glacier.mp4"
-            poster="/media/glacier-poster.jpg"
-            muted
-            loop
-            playsInline
-            preload="metadata"
-            onTimeUpdate={onTime}
-            aria-label="The glacier tutorial, rendered by Flipbook"
-          />
-          {/* a post's worth of chrome under the video */}
-          <span className="absolute inset-x-0 bottom-[8.5cqw] flex items-center px-[6cqw]" style={{ gap: "2.4cqw" }}>
-            <Mark size={14} className="shrink-0" />
-            <span className="min-w-0 flex-1 truncate text-left font-medium text-ink" style={{ fontSize: "3.3cqw" }}>
-              yearofziova
-            </span>
-            <span className="flex items-center text-ink" style={{ gap: "1.2cqw", fontSize: "3.1cqw" }}>
-              <Speaker className="size-[4.2cqw]" muted={muted} />
-            </span>
-          </span>
-          <span className="absolute inset-x-[6cqw] bottom-[6.2cqw] h-[0.6cqw] bg-black/10">
-            <span className="absolute inset-y-0 left-0 bg-pink" style={{ width: `${(t / VIDEO_LENGTH) * 100}%` }} />
-          </span>
-          <AnimatePresence>
-            {muted && (
-              <motion.span
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0, transition: { delay: 1.2 } }}
-                exit={{ opacity: 0, y: -4, transition: { duration: 0.2 } }}
-                className="absolute top-[16cqw] left-1/2 flex -translate-x-1/2 items-center bg-ink/85 font-medium whitespace-nowrap text-white backdrop-blur"
-                style={{ gap: "1.6cqw", padding: "1.6cqw 3.2cqw", fontSize: "3.3cqw" }}
-              >
-                <Speaker className="size-[4cqw]" muted /> Tap for sound
-              </motion.span>
-            )}
-          </AnimatePresence>
-        </button>
+      <IPhone className="w-full" dark>
+        <Reel
+          muted={muted}
+          playing={playing}
+          progress={t / VIDEO_LENGTH}
+          onTap={sound}
+          video={
+            <video
+              ref={video}
+              className="absolute inset-0 size-full object-cover"
+              src="/media/glacier.mp4"
+              poster="/media/glacier-poster.jpg"
+              muted
+              loop
+              playsInline
+              preload="metadata"
+              onTimeUpdate={onTime}
+              onPlay={() => setPlaying(true)}
+              onPause={() => setPlaying(false)}
+              aria-label="The glacier tutorial, rendered by Flipbook"
+            />
+          }
+        />
       </IPhone>
     </motion.div>
   );

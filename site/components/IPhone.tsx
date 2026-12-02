@@ -7,14 +7,17 @@ export function IPhone({
   className = "",
   style,
   time = "9:41",
+  dark = false,
 }: {
   children?: ReactNode;
   className?: string;
   style?: CSSProperties;
   time?: string;
+  /** white status bar and home indicator, for a dark screen */
+  dark?: boolean;
 }) {
   return (
-    <div className={`iphone ${className}`} style={style}>
+    <div className={`iphone ${dark ? "iphone-dark" : ""} ${className}`} style={style}>
       {/* left: action button, volume up, volume down; right: side button, camera control */}
       <span className="iphone-btn" style={{ left: "-0.75cqw", top: "18.5%", height: "5.4%" }} />
       <span className="iphone-btn" style={{ left: "-0.75cqw", top: "26.8%", height: "9.2%" }} />

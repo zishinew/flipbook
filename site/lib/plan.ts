@@ -27,10 +27,26 @@ export const SIZE = {
 } satisfies Record<string, Part>;
 export const SIZES: Part[] = [SIZE.hook, SIZE.title, SIZE.credit, SIZE.screen, SIZE.box];
 
+/** the parts of the page that can have their own colour: "colors": {"<part>": "#rrggbb"} in the plan
+ *  (every scene) or in a scene (just it); unset, the video's colour (fltut/views.py COLOR_PARTS) */
+export type ColourPart = { key: string; label: string; help?: string };
+export const COLOUR = {
+  hook: { key: "hook", label: "Hook", help: "The hook's words. The key word is a lighter shade of it, unless it has its own." },
+  title: { key: "title", label: "Title" },
+  credit: { key: "credit", label: "Credit" },
+  screen: { key: "screen", label: "Screen", help: "The playlist, piano roll or waveform, its playhead and what's playing." },
+  box: { key: "box", label: "Waveform box" },
+  flower: { key: "flower", label: "Sakura", help: "The flower next to the title, and the hook's." },
+} satisfies Record<string, ColourPart>;
+export const COLOURS: ColourPart[] = [COLOUR.hook, COLOUR.title, COLOUR.credit, COLOUR.screen, COLOUR.box, COLOUR.flower];
+/** d's own part colours */
+export const coloursOf = (d: Dict): Dict =>
+  d.colors && typeof d.colors === "object" && !Array.isArray(d.colors) ? (d.colors as Dict) : {};
+
 /** your defaults for new projects: the Look & settings page's settings (not the project's files), as
  *  the Mac app's Template */
 export const TEMPLATE_KEYS = [
-  "type", "accent", "look", "boil", "peek_eye", "peek_size", "master", "gap", "fade", "fade_in", "fps", "x264_preset", "crf",
+  "type", "accent", "colors", "look", "boil", "peek_eye", "peek_size", "master", "gap", "fade", "fade_in", "fps", "x264_preset", "crf",
   ...SIZES.map((p) => p.key),
 ];
 export const templateOf = (top: Dict): Dict => pick(top, (k) => TEMPLATE_KEYS.includes(k));

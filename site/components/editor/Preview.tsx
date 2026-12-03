@@ -134,9 +134,10 @@ export function PreviewPane({
     return () => all.forEach((v) => URL.revokeObjectURL(v.still.url));
   }, []);
 
-  // a moment after each edit, so typing doesn't ask for a picture per key
+  // a moment after each edit, so typing doesn't ask for a picture per key (the video's own settings
+  // too: its colours, look and sizes are in every picture)
   const at = target ? chosen[target] : undefined;
-  const key = ask ? JSON.stringify([ask, at ?? null]) : "";
+  const key = ask ? JSON.stringify([ask, at ?? null, draft.top]) : "";
   useEffect(() => {
     if (!key) return;
     const a = JSON.parse(key)[0] as Ask;

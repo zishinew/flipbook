@@ -368,6 +368,15 @@ private struct OverlayControls: View {
                     }
                 }
             }
+            if !file && !base.clip && !(o.isLabel && o.str("style") == "ink") {    // (drawn ones: not your files or footage)
+                Field(label: "Colour") {
+                    AccentPicker(hex: Binding(get: { o.str("color") }, set: { v in
+                        let page = studio.top.str("accent") ?? VideoLook.defaultAccent
+                        list.update(i) { if let v, v.lowercased() != page.lowercased() { $0["color"] = .string(v) } else { $0.removeValue(forKey: "color") } }
+                    }), size: 16, fallback: studio.top.str("accent") ?? VideoLook.defaultAccent,
+                                 resetHelp: "Back to the video's colour", presets: PartColor.presets)
+                }
+            }
             Field(label: "Left – right", help: "Slide it across the frame. Or drag it on the preview.") {
                 ValueSlider(value: num("x", base.x, scale: 100), range: -25...125, step: 0.5, defaultValue: base.x * 100,
                             format: { where_($0, "left", "right") })

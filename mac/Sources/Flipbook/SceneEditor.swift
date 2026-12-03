@@ -324,6 +324,7 @@ struct PictureSection: View {
     let kind: String
     @AppStorage("fineTune") private var fineTune = false
     @AppStorage("sceneSizes") private var showSizes = false
+    @AppStorage("sceneColours") private var showColours = false
 
     var body: some View {
         EditorSection(title: "") {
@@ -335,7 +336,7 @@ struct PictureSection: View {
             case "waveform": waveform
             default: playlist
             }
-            if !(kind == "playlist" && d.wrappedValue.str("style") == "3d") { sizes }   // (3D has its own page)
+            if !(kind == "playlist" && d.wrappedValue.str("style") == "3d") { sizes; colours }   // (3D has its own page)
         }
     }
 
@@ -352,6 +353,20 @@ struct PictureSection: View {
             }
         }
         .padding(.top, kind == "playlist" ? 0 : 4)
+    }
+
+    /// this scene's colours: the video's (Look & settings) unless it has its own
+    @ViewBuilder private var colours: some View {
+        let parts = [PartColor.title, PartColor.credit, PartColor.screen]
+        let screen = ["pianoroll": "Piano roll", "waveform": "Waveform"][kind] ?? "Playlist"
+        let own = d.wrappedValue["colors"]?.object ?? [:]
+        Folded(title: "Colours", open: $showColours, changed: parts.contains { own[$0.key] != nil }) {
+            ForEach(parts, id: \.key) { part in
+                Field(label: part.key == PartColor.screen.key ? screen : part.label) {
+                    PartColorPicker(d: d, part: part.key, fallback: PartColor.video(studio.top, part.key))
+                }
+            }
+        }
     }
 
     @ViewBuilder private var playlist: some View {
@@ -543,6 +558,9 @@ struct ExtrasSection: View {
                     Field(label: "Box size") {
                         SizeSlider(d: d, part: PartSize.box, def: studio.top.num(PartSize.box.key) ?? 1)
                     }
+                    Field(label: "Box colour") {
+                        PartColorPicker(d: d, part: "box", fallback: PartColor.video(studio.top, "box"))
+                    }
                 }
             }
             OverlaysSection(d: d, key: "overlays", target: id.uuidString, viz: true)
@@ -551,6 +569,11 @@ struct ExtrasSection: View {
             EditorSection(title: "Decorations") {
                 Field(label: "Sakura flower", help: "A flower spinning next to the title.") {
                     Toggle("On", isOn: d.flag("flower", false)).toggleStyle(.square).font(Theme.font(13))
+                }
+                if d.wrappedValue.flag("flower") == true {
+                    Field(label: "Sakura colour") {
+                        PartColorPicker(d: d, part: "flower", fallback: PartColor.video(studio.top, "flower"))
+                    }
                 }
             }
         }

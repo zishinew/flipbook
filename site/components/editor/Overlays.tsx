@@ -6,7 +6,8 @@
 import { friendly } from "@/lib/friendly";
 import { useEffect, useRef, useState } from "react";
 import type { Dict, Info } from "@/lib/web-render";
-import { flag, num, str } from "@/lib/plan";
+import { flag, num, set, str } from "@/lib/plan";
+import { ColourPicker, PART_PRESETS } from "./SettingsEditor";
 import { Check, Field, NumberInput, Segments, Select, Slider, textButton } from "./ui";
 import { useStudio } from "./studio";
 
@@ -28,6 +29,8 @@ export type OverlayPreset = {
   count?: number;
   lo?: number;
   hi?: number;
+  /** footage (drawn in its own colours) */
+  clip?: boolean;
 };
 
 export const PRESETS: OverlayPreset[] = [
@@ -43,9 +46,9 @@ export const PRESETS: OverlayPreset[] = [
   { name: "underline", label: "Underline", w: 0.55, x: 0.5, y: 0.56, aspect: 0.2, enter: "fade" },
   { name: "burst", label: "Burst", w: 0.5, x: 0.5, y: 0.45, aspect: 1, enter: "cut" },
   { name: "vinyl", label: "Record", w: 0.26, x: 0.8, y: 0.84, aspect: 1 },
-  { name: "blossoms", label: "Pink blossoms", w: 1.2, x: 0.5, y: 0.13, aspect: 406 / 720, blend: "multiply", enter: "fade", feather: 0.3 },
-  { name: "white_blossoms", label: "White blossoms", w: 1.2, x: 0.5, y: 0.13, aspect: 406 / 720, blend: "multiply", enter: "fade", feather: 0.3 },
-  { name: "sakura_clip", label: "Sakura branch", w: 1.2, x: 0.5, y: 0.13, aspect: 406 / 720, blend: "multiply", enter: "fade", feather: 0.3 },
+  { name: "blossoms", label: "Pink blossoms", w: 1.2, x: 0.5, y: 0.13, aspect: 406 / 720, blend: "multiply", enter: "fade", feather: 0.3, clip: true },
+  { name: "white_blossoms", label: "White blossoms", w: 1.2, x: 0.5, y: 0.13, aspect: 406 / 720, blend: "multiply", enter: "fade", feather: 0.3, clip: true },
+  { name: "sakura_clip", label: "Sakura branch", w: 1.2, x: 0.5, y: 0.13, aspect: 406 / 720, blend: "multiply", enter: "fade", feather: 0.3, clip: true },
   { name: "viz_wave", label: "Waveform box", w: 560 / 1080, x: 0.5, y: 0.17, aspect: 170 / 560, enter: "fade", viz: true },
   { name: "viz_bars", label: "Bars", w: 0.62, x: 0.5, y: 0.17, aspect: 0.4, enter: "fade", viz: true, count: 24, lo: 4, hi: 96 },
   { name: "viz_mirror", label: "Mirrored bars", w: 0.72, x: 0.5, y: 0.17, aspect: 0.32, enter: "fade", viz: true, count: 32, lo: 6, hi: 128 },
@@ -112,8 +115,11 @@ export function OverlaysSection({
   onPick,
   onChange,
   now,
+  accent,
 }: {
   d: Dict;
+  /** the video's colour (Look & settings): a drawn overlay's own colour is kept apart from it */
+  accent: string;
   /** "overlays", or "intro_overlays" on the hook */
   dKey: string;
   hook: boolean;
@@ -189,6 +195,7 @@ export function OverlaysSection({
               i={i}
               hook={hook}
               zero={hook ? 0 : num(d, "start_bar", 0) * 4}
+              accent={accent}
               info={info}
               picked={picked === i}
               onPick={() => onPick(picked === i ? null : i)}
@@ -264,6 +271,7 @@ function OverlayRow({
   i,
   hook,
   zero,
+  accent,
   info,
   picked,
   onPick,
@@ -275,6 +283,7 @@ function OverlayRow({
   o: Dict;
   i: number;
   hook: boolean;
+  accent: string;
   /** the scene's start in the song, in beats: times show in the song's bars, like FL's playlist */
   zero: number;
   info: Info;
@@ -333,7 +342,7 @@ function OverlayRow({
           </svg>
         </button>
       </div>
-      {picked && <OverlayControls o={o} hook={hook} zero={zero} info={info} update={update} onDuplicate={onDuplicate} onOtherFile={onOtherFile} />}
+      {picked && <OverlayControls o={o} hook={hook} zero={zero} accent={accent} info={info} update={update} onDuplicate={onDuplicate} onOtherFile={onOtherFile} />}
     </div>
   );
 }
@@ -342,6 +351,7 @@ function OverlayControls({
   o,
   hook,
   zero,
+  accent,
   info,
   update,
   onDuplicate,
@@ -350,6 +360,7 @@ function OverlayControls({
   o: Dict;
   hook: boolean;
   zero: number;
+  accent: string;
   info: Info;
   update: (f: (o: Dict) => Dict) => void;
   onDuplicate: () => void;
@@ -450,6 +461,17 @@ function OverlayControls({
                 return y;
               })
             }
+          />
+        </Field>
+      )}
+      {!file && !base.clip && !(label && str(o, "style") === "ink") && ( // (drawn ones: not your files or footage)
+        <Field label="Colour">
+          <ColourPicker
+            small
+            value={str(o, "color") || undefined}
+            fallback={accent}
+            presets={PART_PRESETS}
+            onChange={(v) => update((x) => set(x, "color", v))}
           />
         </Field>
       )}

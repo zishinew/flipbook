@@ -120,6 +120,23 @@ def size_of(plan: dict, spec: dict, part: str) -> float:
     return min(hi, max(lo, v)) if math.isfinite(v) else 1.0
 
 
+# a part of the page in its own colour ("colors": {"<part>": "#rrggbb"} in a scene, or the plan's for every
+# scene; unset: the page's colour): the title, the credit, the screen (the playlist, piano roll or sample, with
+# its playhead and what's playing), the waveform box, the sakura and the hook's words
+COLOR_PARTS = ("title", "credit", "screen", "box", "flower", "hook")
+
+
+def colour_of(plan: dict, spec: dict, part: str):
+    """the scene's own colour for the part, else the video's; None: the page's"""
+    for d in (spec, plan):
+        c = d.get("colors") if isinstance(d, dict) else None
+        if isinstance(c, dict) and c.get(part):
+            rgb = S.parse_hex(c[part])
+            if rgb is not None:
+                return rgb
+    return None
+
+
 class El:
     t0 = 0.0
     side = "right"
@@ -190,11 +207,12 @@ def wrap_label(text: str, size: int, width: float, font_path=None, weight: int |
 
 
 def title_layout(spec, top: float, bottom: float, t0: float, font_path=None, x0: float = BX0, x1: float = BX1,
-                 kt: float = 1.0, kc: float = 1.0):
+                 kt: float = 1.0, kc: float = 1.0, ink_t=None, ink_c=None):
     """First title line sits above the column on the left; the rest of the title and the credit
     sit under it on the right, the way you'd caption a screenshot. A line too long for the column
     wraps: the first title line upward (its last line stays where the line was), the rest downward.
-    x0, x1: the screen's column. kt, kc: the title's and the credit's size (1: as usual)."""
+    x0, x1: the screen's column. kt, kc: the title's and the credit's size (1: as usual). ink_t, ink_c:
+    their own colours (None: the page's)."""
     lines = [ln for ln in (spec.get("title") or "").split("\n") if ln.strip()]
     sub = spec.get("subtitle") or ""
     span = max(x1 - x0, TEXT_MIN)          # (a narrow screen: the words may reach past its far edge)
@@ -204,19 +222,22 @@ def title_layout(spec, top: float, bottom: float, t0: float, font_path=None, x0:
         room = span - (110 * kt if spec.get("flower") else 0)   # the sakura sits level with it, on the right
         first = wrap_label(lines[0], ts, room, font_path)
         y0 = top - float(spec.get("title_gap", 26))
-        for i, ln in enumerate(first):
-            out.append(Label(ln, ts, x0, y0 - (len(first) - 1 - i) * 76 * kt, t0 + 0.04 * i, "l", font_path))
+        with S.inked(ink_t):
+            for i, ln in enumerate(first):
+                out.append(Label(ln, ts, x0, y0 - (len(first) - 1 - i) * 76 * kt, t0 + 0.04 * i, "l", font_path))
     y, last = bottom + 74 * kt, None
     for ln in lines[1:]:
         for part in wrap_label(ln, ts, span, font_path):
-            out.append(Label(part, ts, x1, y, t0 + 0.12, "r", font_path))
+            with S.inked(ink_t):
+                out.append(Label(part, ts, x1, y, t0 + 0.12, "r", font_path))
             last = y
             y += 84 * kt
     if sub:
         y = bottom + 64 * kc if last is None else last + 16 * kt + 72 * kc
         for i, part in enumerate(wrap_label(sub, cs, span, font_path, SUB_WEIGHT)):
-            out.append(Label(part, cs, x1, y, t0 + 0.2 + 0.04 * i, "r", font_path,
-                             weight=SUB_WEIGHT))       # the credit isn't bold
+            with S.inked(ink_c):
+                out.append(Label(part, cs, x1, y, t0 + 0.2 + 0.04 * i, "r", font_path,
+                                 weight=SUB_WEIGHT))   # the credit isn't bold
             y += 56 * kc
     return out
 
@@ -232,6 +253,7 @@ class Sakura:
     """The user's dithered sakura, re-inked pink: line work and dither in pink, fill stays white."""
 
     def __init__(self, image: str | None = None):
+        self.K = ACC_K                         # (the colour it's made in: the page's, or its part's)
         src = Image.open(image or SAKURA_IMAGE).convert("RGBA")
         a = np.asarray(src, np.float32) / 255.0
         alpha = a[..., 3]
@@ -252,7 +274,7 @@ class Sakura:
         a, b = c / k, s_ / k
         coeffs = (a, -b, self.c[0] - a * h + b * h, b, a, self.c[1] - b * h - a * h)
         d = np.asarray(self.D.transform((n, n), Image.AFFINE, coeffs, Image.BILINEAR), F32)
-        return np.clip(d * 1.9, 0, 1)[..., None] * ACC_K
+        return np.clip(d * 1.9, 0, 1)[..., None] * self.K
 
 
 class Flower(El):
@@ -361,7 +383,7 @@ class Hook:
 
     def __init__(self, text: str, times: list[float], dur: float, fps: int, font_path=None,
                  accent_font: str | None = None, accent_color=None, accent_word: str | None = None,
-                 images=None, restrikes=None, scale: float = 1.0):
+                 images=None, restrikes=None, scale: float = 1.0, flower=None):
         """scale: the words' size (1: as usual). accent_word: the key word, or several (each in its own font, colour and boil, on lines of
         their own; default the word after "make"). images: [{"word", "path", "size"}], a picture that pops in beside a word
         the moment it's sung. restrikes: times the first word cuts in again (the voice's stutter)."""
@@ -528,7 +550,8 @@ class Hook:
             for i, m, x0, y0 in made:
                 if i == keyed[-1]:
                     self.flower = (ox + x0 + m.shape[1] + 58 * scale, oy + y0 + 30 * scale, when(i) + 0.1)
-            self.sakura = Sakura()
+            with S.inked(flower):
+                self.sakura = Sakura()
         # the pictures pop in as their word is sung
         self.pics = [(pc, W / 2 if x0 is None else ox + x0 + pc.shape[1] / 2, oy + y0 + pc.shape[0] / 2, when(i))
                      for i, pc, x0, y0 in placed]
@@ -603,6 +626,7 @@ class SceneView:
         self.elements: list[El] = []
         # the parts' sizes, and the screen's column at its size (centred, like the usual one)
         self.ks = {part: size_of(plan, spec, part) for part in ("title", "credit", "screen", "box")}
+        self.inks = {part: colour_of(plan, spec, part) for part in COLOR_PARTS}   # (the screen's: render.build_scenes)
         self.bw = BW if self.ks["screen"] == 1.0 else int(round(BW * self.ks["screen"]))
         self.bx0 = (W - self.bw) // 2
         self.bx1 = self.bx0 + self.bw
@@ -624,15 +648,17 @@ class SceneView:
     def titles(self, top: float, bottom: float, t0: float) -> list[El]:
         """the title and credit around the screen (top to bottom), at their sizes"""
         return title_layout(self.spec, top, bottom, t0, self.font_path, self.bx0, self.bx1,
-                            self.ks["title"], self.ks["credit"])
+                            self.ks["title"], self.ks["credit"], self.inks["title"], self.inks["credit"])
 
     def prepare(self):
         """Called once the audio and timing are known (render.build_scenes)."""
         if self.intro_text:
-            self.hook = Hook(self.intro_text, self.word_times, self.lead, self.fps, self.font_path,
-                             self.spec.get("hook_font"), self.spec.get("hook_color"),
-                             self.spec.get("hook_accent"), self.spec.get("hook_images"),
-                             restrikes=self.stutter_hits, scale=size_of(self.ctx.plan, self.spec, "hook"))
+            with S.inked(self.inks["hook"]):
+                self.hook = Hook(self.intro_text, self.word_times, self.lead, self.fps, self.font_path,
+                                 self.spec.get("hook_font"), self.spec.get("hook_color"),
+                                 self.spec.get("hook_accent"), self.spec.get("hook_images"),
+                                 restrikes=self.stutter_hits, scale=size_of(self.ctx.plan, self.spec, "hook"),
+                                 flower=self.inks["flower"])
         self.build()
 
     def alpha(self, ct: float) -> float:
@@ -817,7 +843,8 @@ class PlaylistView(SceneView):
             y0 = self.top - float(self.spec.get("title_gap", 26))          # level with the title
             fsz = 92 if kt == 1.0 else int(round(92 * kt))
             right = self.bx0 + max(self.bw, TEXT_MIN)                       # the title's far end
-            self.elements.append(Flower(right - 34 * kt, y0 - 36 * kt, fsz, self.t(4), self.fps, self.side("right")))
+            with S.inked(self.inks["flower"]):
+                self.elements.append(Flower(right - 34 * kt, y0 - 36 * kt, fsz, self.t(4), self.fps, self.side("right")))
         self.box = None
         if self.spec.get("visualizer") and self.audio is not None:
             from .titles import WaveBox
@@ -832,8 +859,9 @@ class PlaylistView(SceneView):
             if below and cy - half < max(below) + 24:
                 cy = max(below) + 24 + half
             cy = min(cy, H - 24 - half)
-            self.box = WaveBox(mono, W / 2, cy, color=S.PINK,
-                               delay=0.0 if self.enter in ("drop", "cut") else 0.25, k=kb)
+            with S.inked(self.inks["box"]):
+                self.box = WaveBox(mono, W / 2, cy, color=S.PINK,
+                                   delay=0.0 if self.enter in ("drop", "cut") else 0.25, k=kb)
             self.elements.append(Visualizer(self.box))
 
 
@@ -843,6 +871,7 @@ class PlaylistView(SceneView):
 class Notes(El):
     def __init__(self, view, roll, t0, side):
         self.v, self.r, self.t0, self.side = view, roll, t0, side
+        self.deep = DEEP_K                     # what's playing: the screen's deeper shade
 
     def draw(self, ct, arr, op):
         if ct < self.t0:
@@ -858,7 +887,7 @@ class Notes(El):
             if s <= tick < s + ln:
                 a, b = max(0, x0 - sx), min(v.nw, x0 - sx + w0)
                 if b > a:
-                    K[y0:y0 + r.row - 2, a:b] = DEEP_K
+                    K[y0:y0 + r.row - 2, a:b] = self.deep
         x, blur = slide_x(ct, self.t0, v.nx, v.nw, self.side, v.fps)
         M.lay(arr, K, x, r.top, op, blur)
 
@@ -872,7 +901,7 @@ class Notes(El):
             if s <= tick < s + ln:
                 a, b = max(0, x0 - sx), min(v.nw, x0 - sx + w0)
                 if b > a:
-                    K[int(round(y0 * k)):int(round((y0 + r.row - 2) * k)), int(round(a * k)):int(round(b * k))] = DEEP_K
+                    K[int(round(y0 * k)):int(round((y0 + r.row - 2) * k)), int(round(a * k)):int(round(b * k))] = self.deep
         x, blur = slide_x(ct, self.t0, v.nx, v.nw, self.side, v.fps)
         M.lay(arr, K, x, r.top, op, blur, ready=True)
 
@@ -935,6 +964,7 @@ class Roll:
             lo -= 1
             hi += 1
         self.lo, self.hi = lo, hi
+        self.acc = ACC_K                       # the keys that are down: the screen's colour
         nk = hi - lo + 1
         self.row = int(np.clip(budget / nk, min_row, max_row))
         self.h = self.row * nk
@@ -966,7 +996,7 @@ class Roll:
     def keyboard(self, active):
         kw = self.v.kw
         K = np.empty((self.h, kw, 3), F32)
-        kw_ink, kb_ink, pk = M.ink(S.KEY_WHITE), M.ink(S.KEY_BLACK), ACC_K
+        kw_ink, kb_ink, pk = M.ink(S.KEY_WHITE), M.ink(S.KEY_BLACK), self.acc
         K[:] = kw_ink
         bx = int(kw * 0.6)
         for key in range(self.lo, self.hi + 1):

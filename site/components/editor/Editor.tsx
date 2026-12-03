@@ -355,6 +355,7 @@ export function Editor({
                 <>
                   <Section title="Visualizers">
                     <OverlaysSection
+                      accent={str(draft.top, "accent", DEFAULT_ACCENT)}
                       d={draft.intro}
                       dKey="intro_overlays"
                       hook
@@ -367,6 +368,7 @@ export function Editor({
                   </Section>
                   <Section title="Overlays">
                     <OverlaysSection
+                      accent={str(draft.top, "accent", DEFAULT_ACCENT)}
                       d={draft.intro}
                       dKey="intro_overlays"
                       hook
@@ -428,6 +430,7 @@ export function Editor({
               onListen={() => listenNow(scene.id)}
               visualizers={
                 <OverlaysSection
+                  accent={str(draft.top, "accent", DEFAULT_ACCENT)}
                   d={scene.d}
                   dKey="overlays"
                   hook={false}
@@ -445,6 +448,7 @@ export function Editor({
                   </Section>
                   <Section title="Overlays">
                     <OverlaysSection
+                      accent={str(draft.top, "accent", DEFAULT_ACCENT)}
                       d={scene.d}
                       dKey="overlays"
                       hook={false}

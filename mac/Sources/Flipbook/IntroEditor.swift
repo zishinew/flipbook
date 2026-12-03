@@ -369,8 +369,9 @@ struct LookSection: View {
             }
             Field(label: "Colour") {
                 HStack(spacing: 12) {
+                    let hook = studio.top["colors"]?.object?.str("hook")    // (a hook of its own colour: a tint of that)
                     let rgb = s["hook_color"]?.doubles
-                        ?? VideoLook.keyWordTint(accent: studio.top.str("accent"), look: studio.top.str("look"))
+                        ?? VideoLook.keyWordTint(accent: hook ?? studio.top.str("accent"), look: hook == nil ? studio.top.str("look") : nil)
                     ColorPicker("", selection: Binding(get: {
                         Color(red: rgb[0] / 255, green: rgb[1] / 255, blue: rgb[2] / 255)
                     }, set: { c in
@@ -383,8 +384,11 @@ struct LookSection: View {
                 }
             }
         }
-        EditorSection(title: "Size") {
-            Field(label: "Words") { SizeSlider(d: studio.topBinding, part: PartSize.hook) }
+        EditorSection(title: "Words") {
+            Field(label: "Size") { SizeSlider(d: studio.topBinding, part: PartSize.hook) }
+            Field(label: "Colour", help: "The whole video's hook (Look & settings, Colours).") {
+                PartColorPicker(d: studio.topBinding, part: "hook", fallback: studio.top.str("accent") ?? VideoLook.defaultAccent)
+            }
         }
         EditorSection(title: "Picture") {
             Field(label: "Picture", help: img == nil ? "A transparent PNG that pops in on a word of the hook. Tick the word it pops in on above." : nil) {

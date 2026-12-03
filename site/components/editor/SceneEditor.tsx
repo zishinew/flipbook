@@ -4,10 +4,10 @@
    SceneEditor.swift). Every change goes through `settle`, so a piano roll follows its sounds. */
 import { useState } from "react";
 import type { Dict, Info } from "@/lib/web-render";
-import { SIZE, channelName, flag, ints, num, scenePatterns, set, storePatterns, str } from "@/lib/plan";
+import { COLOUR, SIZE, channelName, coloursOf, flag, ints, num, scenePatterns, set, storePatterns, str } from "@/lib/plan";
 import { ChannelPicker, SongMap, TrackPicker } from "./Pickers";
 import { Check, Field, Folded, Menu, NumberInput, Section, Segments, Select, Slider, Tabs, TextInput, textButton, useStored } from "./ui";
-import { SizeSlider } from "./SettingsEditor";
+import { PartColour, SizeSlider, videoColour } from "./SettingsEditor";
 
 export type SceneTab = "picture" | "sound" | "transition" | "extras";
 
@@ -121,9 +121,14 @@ export function SceneEditor({
                   </Field>
                 )}
                 {kind === "playlist" && flag(d, "visualizer") && str(d, "style") !== "3d" && (
-                  <Field label="Box size">
-                    <SizeSlider d={d} part={SIZE.box} def={num(top, SIZE.box.key, 1)} onChange={onChange} />
-                  </Field>
+                  <>
+                    <Field label="Box size">
+                      <SizeSlider d={d} part={SIZE.box} def={num(top, SIZE.box.key, 1)} onChange={onChange} />
+                    </Field>
+                    <Field label="Box colour">
+                      <PartColour d={d} part="box" fallback={videoColour(top, "box")} onChange={onChange} />
+                    </Field>
+                  </>
                 )}
                 {visualizers}
               </Section>
@@ -136,6 +141,11 @@ export function SceneEditor({
                       </Check>
                     </div>
                   </Field>
+                  {flag(d, "flower") && (
+                    <Field label="Sakura colour">
+                      <PartColour d={d} part="flower" fallback={videoColour(top, "flower")} onChange={onChange} />
+                    </Field>
+                  )}
                 </Section>
               )}
               {extras}
@@ -311,7 +321,12 @@ function PictureSection({ d, info, kind, top, onChange }: { d: Dict; info: Info;
         <Segments value={kind} onChange={setKind} options={[["playlist", "Playlist"], ["pianoroll", "Piano roll"], ["waveform", "Sample waveform"]]} />
       </Field>
       {kind === "pianoroll" ? <PianoRoll d={d} info={info} onChange={onChange} /> : kind === "waveform" ? <Waveform d={d} info={info} onChange={onChange} /> : <Playlist d={d} info={info} onChange={onChange} />}
-      {!(kind === "playlist" && str(d, "style") === "3d") && <Sizes d={d} kind={kind} top={top} onChange={onChange} />}
+      {!(kind === "playlist" && str(d, "style") === "3d") && (
+        <>
+          <Sizes d={d} kind={kind} top={top} onChange={onChange} />
+          <Colours d={d} kind={kind} top={top} onChange={onChange} />
+        </>
+      )}
     </>
   );
 }
@@ -326,6 +341,23 @@ function Sizes({ d, kind, top, onChange }: { d: Dict; kind: string; top: Dict; o
       {parts.map((p) => (
         <Field key={p.key} label={p === SIZE.screen ? screen : p.label}>
           <SizeSlider d={d} part={p} def={num(top, p.key, 1)} onChange={onChange} />
+        </Field>
+      ))}
+    </Folded>
+  );
+}
+
+/** this scene's colours: the video's (Look & settings) unless it has its own */
+function Colours({ d, kind, top, onChange }: { d: Dict; kind: string; top: Dict; onChange: (d: Dict) => void }) {
+  const [open, setOpen] = useStored("sceneColours", false);
+  const parts = [COLOUR.title, COLOUR.credit, COLOUR.screen];
+  const screen = kind === "pianoroll" ? "Piano roll" : kind === "waveform" ? "Waveform" : "Playlist";
+  const own = coloursOf(d);
+  return (
+    <Folded title="Colours" open={open} onOpen={setOpen} changed={parts.some((p) => own[p.key] !== undefined)}>
+      {parts.map((p) => (
+        <Field key={p.key} label={p === COLOUR.screen ? screen : p.label}>
+          <PartColour d={d} part={p.key} fallback={videoColour(top, p.key)} onChange={onChange} />
         </Field>
       ))}
     </Folded>

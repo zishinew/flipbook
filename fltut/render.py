@@ -263,20 +263,22 @@ def build_scenes(ctx: Ctx, log=print, prepare: bool = True):
         play, raw = scene_audio(ctx, spec, pre, gain)
         if k == "waveform" and spec is not shown[idx]:               # its own sound, not what it stacks on
             raw = scene_raw(ctx, shown[idx])
-        if k == "playlist" and spec.get("style") == "cam":
-            from .camview import CameraPlaylistView
-            v = CameraPlaylistView(ctx, spec, idx)
-        elif k == "playlist" and spec.get("style") == "3d":
-            from .stage_view import Stage3DView
-            v = Stage3DView(ctx, spec, idx)
-        elif k == "playlist":
-            v = views.PlaylistView(ctx, spec, idx)
-        elif k == "pianoroll":
-            v = views.PianoRollView(ctx, spec, idx)
-        elif k == "waveform":
-            v = views.WaveformView(ctx, spec, idx, raw)
-        else:
-            raise ValueError(f"unknown scene kind {k}")
+        screen = views.colour_of(ctx.plan, spec, "screen")     # (the screen is made in its own colour, if it has one)
+        with S.inked(screen):
+            if k == "playlist" and spec.get("style") == "cam":
+                from .camview import CameraPlaylistView
+                v = CameraPlaylistView(ctx, spec, idx)
+            elif k == "playlist" and spec.get("style") == "3d":
+                from .stage_view import Stage3DView
+                v = Stage3DView(ctx, spec, idx)
+            elif k == "playlist":
+                v = views.PlaylistView(ctx, spec, idx)
+            elif k == "pianoroll":
+                v = views.PianoRollView(ctx, spec, idx)
+            elif k == "waveform":
+                v = views.WaveformView(ctx, spec, idx, raw)
+            else:
+                raise ValueError(f"unknown scene kind {k}")
         if last and "fade_out" not in spec:
             v.fade_out = 2.5
         seamless = bool(spec.get("seamless")) and idx > 0
@@ -365,7 +367,8 @@ def build_scenes(ctx: Ctx, log=print, prepare: bool = True):
         v.track = np.concatenate([lead, content])
         R.attach(v, spec, 60.0 / ctx.proj.tempo, 900 + idx, log, pictures=prepare)   # memes + their sounds
         if prepare:                                    # (audio-only renders skip building the pictures)
-            v.prepare()
+            with S.inked(screen):
+                v.prepare()
             O.attach(v, spec, 60.0 / ctx.proj.tempo, log)                             # GIFs, videos, presets
         scenes.append(v)
     return scenes

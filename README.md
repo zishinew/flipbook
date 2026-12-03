@@ -91,8 +91,8 @@ decoding the audio and video and encoding the MP4. On a Mac, the app:
    - **Each scene:** title and credit, the part of the song (drag the pink window over a mini FL playlist,
      drag its edge for the length), then four tabs. **Picture:** what it shows (playlist, piano roll
      pattern or sample waveform; flat or camera look, tracks shown); the playhead, bars on screen and room
-     under the title fold under *Fine-tune* (a pink dot when one is changed), and *Sizes* gives this scene
-     its own title, credit and screen size (the video's until changed). A piano roll follows the
+     under the title fold under *Fine-tune* (a pink dot when one is changed), and *Sizes* and *Colours* give
+     this scene its own title, credit and screen size and colour (the video's until changed). A piano roll follows the
      sounds you tick: each sound brings the pattern it plays in those bars, unticking it takes that pattern
      away, and moving the bars swaps in the pattern that plays there (**Show another pattern** stacks a
      second one under the first; in JSON, `"patterns": [5, 6]`). **Sound:** what it plays (full mix, or
@@ -106,20 +106,21 @@ decoding the audio and video and encoding the MP4. On a Mac, the app:
      makes the same previews and prints them as JSON. **In & out:** build / drop / cut, silence, fade,
      carrying straight on from the scene before, drop FX and build-up FX; **Build-up** (*Over the scene
      before*) plays it over everything the scene before plays, with no gap. **Extras:** visualizers (the
-     playlist's waveform box and its size, and any number more of six kinds; see Visualizers below), the playlist's
-     sakura, reactions (memes with their sound) and overlays (GIFs, videos and drawn loops over the
+     playlist's waveform box, its size and colour, and any number more of six kinds; see Visualizers below), the playlist's
+     sakura (and its colour), reactions (memes with their sound) and overlays (GIFs, videos and drawn loops over the
      scene; see Overlays below). The whole scene as JSON is in the scene's ⋯ menu.
    - **Intro:** the hook, then tabs: **Words**, a table of its words (when each appears, the key word, the
-     word the picture pops in on), then the key word's font and colour, the words' size, and the picture and its size;
+     word the picture pops in on), then the key word's font and colour, the words' size and colour, and the picture and its size;
      **Voice**, the line (with play), its volume and effects, and the EQ folded under them; **Into the
      drop**, how many beats the beat fades in for before the drop; **Extras**, visualizers and overlays
      over the hook (until the drop unless you give it a length).
    - **Look & settings:** anything wrong first (missing samples), then the kind of video (see above), then the look (colour: six to pick from
      or any colour; style: Filled, Outline, Tint or Mono; hand-drawn wobble; the mascot; *Sizes*, folded:
-     the title, credit, screen and waveform box for the whole video), the sound (master chain, the silence
+     the title, credit, screen and waveform box for the whole video; *Colours*, folded: the hook, title,
+     credit, screen, waveform box and sakura each in their own colour), the sound (master chain, the silence
      between scenes, fades folded), the video file (where it saves, 30/60 fps, final or draft), the
      project's files (.flp, stems folder), and **Save as my defaults**: new projects start with this page's
-     kind of video, look, sizes, sound and video settings (*Forget my defaults* goes back to Flipbook's). The web app keeps
+     kind of video, look, sizes, colours, sound and video settings (*Forget my defaults* goes back to Flipbook's). The web app keeps
      its defaults in the browser.
    - **Preview** (the column on the right; ⌥⌘P hides it): the scene you're editing as it will look in the
      video, redrawn a moment after each change. Drag the line under it to move through the scene (bar and
@@ -194,6 +195,14 @@ waveform, 0.6 to 1.4), `box_scale` (the waveform box under it, 0.4 to 1.9) and `
 0.5 to 1.5). 1 is the usual size. Set at the top of the plan they size the whole video; a scene's own value wins
 for that scene (`hook_scale` is read from the top or the first scene). The 3D look keeps its own layout.
 
+**Colours**: `colors` gives a part of the page its own colour, `{"hook", "title", "credit", "screen", "box",
+"flower": "#rrggbb"}` (`screen` is the playlist, piano roll or waveform with its playhead and what's playing;
+`flower` the sakura by the title and the hook's). At the top of the plan it colours the whole video; a scene's own
+`colors` wins for that scene. Unset, a part is in `accent`. Each part gets the deep shade and tints worked out from
+its colour, as `accent` does; the hook's key word is a lighter tint of the hook's colour unless `hook_color` is
+set. In the mono look a part with its own colour is drawn filled in it. A label, preset or visualizer overlay
+takes `"color"` the same way (not your own files or the footage clips). `style.inked` draws each part in its colour.
+
 **Speed**: the video is cut into 2-second parts that forked processes draw and encode at the same time, then
 joined without re-encoding (`render._render_parallel`). Every frame depends only on its time, so a part can start
 anywhere: the glacier tutorial (1:40 at 60 fps) renders in about 3 minutes on an M4 instead of 18. numpy is kept
@@ -249,7 +258,7 @@ pair to add one. `image` / `sound` on a reaction use your own file instead.
 **Overlays**: your own GIFs, videos and pictures, labels, or a preset, laid over a scene where you put them (each scene's
 **Overlays** tab, and the intro's). **Add a label or overlay** offers **Label** first: your own words in the titles'
 type, boiling with the page, starting where the preview is, in one of three looks (plain pink, white on a pink
-box, dark), any number of lines, sized by dragging its corner (`{"src": "label", "text", "style": "plain" | "box" |
+box, dark) and any colour, any number of lines, sized by dragging its corner (`{"src": "label", "text", "style": "plain" | "box" |
 "ink", "size"}`, 1 = the titles' size; no `w`, it's as wide as its words). Then the presets, drawn in the page's pink and boiling like
 it: **Sakura** (the dithered flower, spinning), **Falling petals**, **Sparkles**, **Hearts** and **Music notes**
 (drifting up), **Confetti**, **Circle it**, **Arrow** and **Underline** (they draw themselves on, for pointing at a

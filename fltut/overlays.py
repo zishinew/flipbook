@@ -853,13 +853,17 @@ class Overlay:
         seed = int(spec.get("seed", 0) or 0) * 7919 + 1300 + 7 * index + zlib.crc32(src.encode()) % 1000
         cls = PRESETS.get(src)
         self.preset, self.media = None, None
+        # a drawn one (a label, a preset, a visualizer) in its own colour; None: the page's
+        self.color = S.parse_hex(spec.get("color")) if cls is not None and not issubclass(cls, Clip) else None
         if cls is Label:
-            self.preset = Label(seed, str(spec.get("text") or ""), str(spec.get("style") or "plain"),
-                                float(spec.get("size", 1) or 1))
+            with S.inked(self.color):
+                self.preset = Label(seed, str(spec.get("text") or ""), str(spec.get("style") or "plain"),
+                                    float(spec.get("size", 1) or 1))
         elif cls is not None and issubclass(cls, Clip):
             self.media = load_media(_clip_path(cls.file), grade=True)
         elif cls is not None:
-            self.preset = cls(seed)
+            with S.inked(self.color):
+                self.preset = cls(seed)
         else:
             if not src or not os.path.exists(os.path.expanduser(src)):
                 raise FileNotFoundError(src or "no file")
@@ -944,7 +948,8 @@ class Overlay:
         dh = max(2, round(dw * self.aspect))
         u = lt if self.listens else (lt - self.t0) * self.speed      # (a visualizer: where the music is)
         if self.preset is not None:
-            im = Image.fromarray(self.preset.frame(u, dw, dh, self.beat), "RGBA")
+            with S.inked(self.color):
+                im = Image.fromarray(self.preset.frame(u, dw, dh, self.beat), "RGBA")
         else:
             im = Image.fromarray(self.media.at(u), "RGBA")
             im = im.resize((dw, dh), Image.LANCZOS if dw < im.width else Image.BILINEAR)
@@ -1013,7 +1018,8 @@ def attach(v, spec: dict, beat: float, log=print) -> None:
             try:
                 ov = Overlay(o, i, t0, t1, beat, hook)
                 if ov.listens:
-                    ov.preset.listen(v, ov.bars)
+                    with S.inked(ov.color):
+                        ov.preset.listen(v, ov.bars)
             except Exception as e:                    # a missing or unreadable file mustn't stop the render
                 log(f"overlay {os.path.basename(str(o.get('src')))!r} left out: {e}")
                 continue

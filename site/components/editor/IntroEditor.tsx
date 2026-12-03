@@ -3,11 +3,11 @@
    comes in under it into the drop (as IntroEditor.swift and IntroTimeline.swift). */
 import { useEffect, useRef, useState } from "react";
 import type { Dict, Info } from "@/lib/web-render";
-import { SIZE, num, set, str } from "@/lib/plan";
+import { SIZE, coloursOf, num, set, str } from "@/lib/plan";
 import { VoiceEQ, eqChanged } from "./VoiceEQ";
 import { Check, Field, Folded, NumberInput, Section, Segments, Select, Slider, Tabs, textButton, useStored } from "./ui";
 import { usePlayButton, useStudio, type Studio } from "./studio";
-import { SizeSlider } from "./SettingsEditor";
+import { DEFAULT_ACCENT, PartColour, SizeSlider } from "./SettingsEditor";
 
 const wordKey = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 const words = (d: Dict) => str(d, "intro_text").split(/\s+/).filter(Boolean);
@@ -398,9 +398,10 @@ function Look({ d, top, onChange, onTop }: { d: Dict; top: Dict; onChange: (d: D
   const fontInput = useRef<HTMLInputElement>(null);
   const preview = useFileURL(img && typeof img.path === "string" ? img.path : "", files);
   const font = str(d, "hook_font");
-  const accent = str(top, "accent", "#ff2d6f");
+  const accent = str(top, "accent", DEFAULT_ACCENT);
+  const hook = str(coloursOf(top), "hook"); // (a hook of its own colour: a tint of that)
   const rgb = Array.isArray(d.hook_color) ? (d.hook_color as number[]) : null;
-  const hex = rgb ? `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}` : tint(accent, str(top, "look"));
+  const hex = rgb ? `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}` : tint(hook || accent, hook ? "" : str(top, "look"));
   return (
     <>
     <Section title="Key word">
@@ -449,9 +450,12 @@ function Look({ d, top, onChange, onTop }: { d: Dict; top: Dict; onChange: (d: D
         </div>
       </Field>
     </Section>
-    <Section title="Size">
-      <Field label="Words">
+    <Section title="Words">
+      <Field label="Size">
         <SizeSlider d={top} part={SIZE.hook} onChange={onTop} />
+      </Field>
+      <Field label="Colour" help="The whole video's hook (Look & settings, Colours).">
+        <PartColour d={top} part="hook" fallback={accent} onChange={onTop} />
       </Field>
     </Section>
     <Section title="Picture">

@@ -10,6 +10,7 @@ struct SettingsEditor: View {
     @Environment(Studio.self) private var studio
     @AppStorage("showFades") private var showFades = false
     @AppStorage("showSizes") private var showSizes = false
+    @AppStorage("showColours") private var showColours = false
     @State private var template = Template.saved
 
     var body: some View {
@@ -50,7 +51,7 @@ struct SettingsEditor: View {
                 }
             }
             EditorSection(title: "Look") {
-                Field(label: "Colour", help: "The one colour the video is drawn in: titles, clips, notes, the visualizer, the petals.") {
+                Field(label: "Colour", help: "The colour the video is drawn in: titles, clips, notes, the visualizer, the petals. Each part can have its own below.") {
                     AccentPicker(hex: Binding(get: { s.str("accent") }, set: { v in
                         if let v, v.lowercased() != VideoLook.defaultAccent {
                             t.wrappedValue["accent"] = .string(v)
@@ -89,6 +90,17 @@ struct SettingsEditor: View {
                     }
                     Text("A scene can change its own in its Picture and Extras tabs.")
                         .font(Theme.font(11.5)).foregroundStyle(Theme.muted)
+                        .padding(.leading, Theme.labelWidth + 16)
+                }
+                Folded(title: "Colours", open: $showColours, changed: s["colors"] != nil) {
+                    ForEach(PartColor.all, id: \.key) { part in
+                        Field(label: part.label, help: part.help) {
+                            PartColorPicker(d: t, part: part.key, fallback: s.str("accent") ?? VideoLook.defaultAccent)
+                        }
+                    }
+                    Text("Unset, a part is in the colour above. A scene can change its own in its Picture and Extras tabs.")
+                        .font(Theme.font(11.5)).foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, Theme.labelWidth + 16)
                 }
             }
@@ -178,6 +190,45 @@ enum PartSize {
     static let all = [hook, title, credit, screen, box]
 }
 
+/// the parts of the page that can have their own colour: "colors": {"<part>": "#rrggbb"} in the plan
+/// (every scene) or in a scene (just it); unset, the video's colour (fltut/views.py COLOR_PARTS)
+enum PartColor {
+    struct Part {
+        let key: String
+        let label: String
+        var help: String? = nil
+    }
+    static let hook = Part(key: "hook", label: "Hook", help: "The hook's words. The key word is a lighter shade of it, unless it has its own.")
+    static let title = Part(key: "title", label: "Title")
+    static let credit = Part(key: "credit", label: "Credit")
+    static let screen = Part(key: "screen", label: "Screen", help: "The playlist, piano roll or waveform, its playhead and what's playing.")
+    static let box = Part(key: "box", label: "Waveform box")
+    static let flower = Part(key: "flower", label: "Sakura", help: "The flower next to the title, and the hook's.")
+    static let all = [hook, title, credit, screen, box, flower]
+    /// the look's colours, and black
+    static let presets = VideoLook.presets + [("#1d1d1f", "Black")]
+
+    /// what a part is drawn in when a scene doesn't set it: the video's colour for it, else the video's colour
+    static func video(_ top: Dict, _ key: String) -> String {
+        top["colors"]?.object?.str(key) ?? top.str("accent") ?? VideoLook.defaultAccent
+    }
+}
+
+/// a part's own colour (in `d`'s "colors"); at `fallback` (what it's drawn in anyway) the key is left out
+struct PartColorPicker: View {
+    let d: Binding<Dict>
+    let part: String
+    let fallback: String
+
+    var body: some View {
+        AccentPicker(hex: Binding(get: { d.wrappedValue["colors"]?.object?.str(part) }, set: { v in
+            var c = d.wrappedValue["colors"]?.object ?? [:]
+            if let v, v.lowercased() != fallback.lowercased() { c[part] = .string(v) } else { c.removeValue(forKey: part) }
+            if c.isEmpty { d.wrappedValue.removeValue(forKey: "colors") } else { d.wrappedValue["colors"] = .object(c) }
+        }), size: 16, fallback: fallback, resetHelp: "Back to the video's colour", presets: PartColor.presets)
+    }
+}
+
 /// a part's size in percent; at `def` (the usual size, or the video's for a scene) the key is left out
 struct SizeSlider: View {
     let d: Binding<Dict>
@@ -195,7 +246,7 @@ struct SizeSlider: View {
 /// your defaults for new projects: the Look & settings page's settings (not the project's files),
 /// kept in the app's preferences
 enum Template {
-    static let keys = ["type", "accent", "look", "boil", "peek_eye", "peek_size", "master", "gap", "fade", "fade_in",
+    static let keys = ["type", "accent", "colors", "look", "boil", "peek_eye", "peek_size", "master", "gap", "fade", "fade_in",
                        "fps", "x264_preset", "crf"] + PartSize.all.map(\.key)
 
     static func of(_ top: Dict) -> Dict { top.filter { keys.contains($0.key) } }
@@ -292,13 +343,17 @@ struct AccentPicker: View {
     @Binding var hex: String?
     /// each square's side
     var size: CGFloat = 18
+    /// what it is when it isn't set
+    var fallback = VideoLook.defaultAccent
+    var resetHelp = "Back to the pink"
+    var presets = VideoLook.presets
     @State private var hovered: String?
 
     var body: some View {
-        let current = (hex ?? VideoLook.defaultAccent).lowercased()
-        let custom = !VideoLook.presets.contains { $0.0 == current }
+        let current = (hex ?? fallback).lowercased()
+        let custom = !presets.contains { $0.0 == current }
         HStack(spacing: 4) {
-            ForEach(VideoLook.presets, id: \.0) { p in
+            ForEach(presets, id: \.0) { p in
                 let on = p.0 == current
                 Button { withAnimation(Motion.quick) { hex = p.0 } } label: {
                     Rectangle().fill(VideoLook.color(p.0)).frame(width: size, height: size)
@@ -340,7 +395,7 @@ struct AccentPicker: View {
                     .padding(.leading, 4)
             }
             if hex != nil {
-                ResetButton(help: "Back to the pink") { hex = nil }.padding(.leading, 2)
+                ResetButton(help: resetHelp) { hex = nil }.padding(.leading, 2)
             }
         }
     }

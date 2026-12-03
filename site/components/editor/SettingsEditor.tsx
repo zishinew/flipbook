@@ -4,7 +4,22 @@
 import { friendly } from "@/lib/friendly";
 import { useEffect, useRef, useState } from "react";
 import type { Dict, Info } from "@/lib/web-render";
-import { SIZE, SIZES, VIDEO_TYPES, flag, num, sameTemplate, set, str, templateOf, videoType, videoTypeHelp, type Part } from "@/lib/plan";
+import {
+  COLOURS,
+  SIZE,
+  SIZES,
+  VIDEO_TYPES,
+  coloursOf,
+  flag,
+  num,
+  sameTemplate,
+  set,
+  str,
+  templateOf,
+  videoType,
+  videoTypeHelp,
+  type Part,
+} from "@/lib/plan";
 import * as kept from "@/lib/store";
 import { Check, Field, Folded, Section, Segments, Slider, Spinner, light, textButton, useStored } from "./ui";
 import { useStudio } from "./studio";
@@ -18,6 +33,10 @@ export const ACCENTS: [string, string][] = [
   ["#2a62ff", "Blue"],
   ["#7b3cf0", "Violet"],
 ];
+/** for a part of the page: the look's colours, and black */
+export const PART_PRESETS: [string, string][] = [...ACCENTS, ["#1d1d1f", "Black"]];
+/** what a part is drawn in when a scene doesn't set it: the video's colour for it, else the video's colour */
+export const videoColour = (top: Dict, part: string) => str(coloursOf(top), part) || str(top, "accent", DEFAULT_ACCENT);
 const LOOKS: [string, string][] = [
   ["filled", "Filled"],
   ["outline", "Outline"],
@@ -45,11 +64,11 @@ export function SettingsEditor({
   onType?: (type: string) => void;
   planning?: boolean;
 }) {
-  const accent = str(top, "accent", DEFAULT_ACCENT).toLowerCase();
   const look = LOOKS.some(([l]) => l === top.look) ? str(top, "look") : "filled";
   const peek = flag(top, "peek_eye", true);
   const [showFades, setShowFades] = useStored("showFades", false);
   const [showSizes, setShowSizes] = useStored("showSizes", false);
+  const [showColours, setShowColours] = useStored("showColours", false);
   // your defaults for new projects (kept in this browser): undefined while they're read
   const [template, setTemplate] = useState<Dict | null | undefined>(undefined);
   useEffect(() => {
@@ -89,32 +108,8 @@ export function SettingsEditor({
       </Section>
 
       <Section title="Look">
-        <Field label="Colour" help="The one colour the video is drawn in.">
-          <div className="flex flex-wrap items-center gap-2">
-            {ACCENTS.map(([hex, name]) => (
-              <button
-                key={hex}
-                type="button"
-                title={name}
-                onClick={() => onChange(set(top, "accent", hex === DEFAULT_ACCENT ? undefined : hex))}
-                className={`size-8 rounded-full transition-shadow ${accent === hex ? "shadow-[0_0_0_2px_white,0_0_0_4px_var(--color-ink)]" : ""}`}
-                style={{ background: hex }}
-              />
-            ))}
-            <label
-              title="Your own"
-              className={`relative size-8 cursor-pointer overflow-hidden rounded-full bg-[conic-gradient(red,yellow,lime,cyan,blue,magenta,red)] ${
-                ACCENTS.some(([h]) => h === accent) ? "" : "shadow-[0_0_0_2px_white,0_0_0_4px_var(--color-ink)]"
-              }`}
-            >
-              <input
-                type="color"
-                className="absolute inset-0 cursor-pointer opacity-0"
-                value={accent}
-                onChange={(e) => onChange(set(top, "accent", e.target.value.toLowerCase() === DEFAULT_ACCENT ? undefined : e.target.value))}
-              />
-            </label>
-          </div>
+        <Field label="Colour" help="The colour the video is drawn in. Each part can have its own below.">
+          <ColourPicker value={str(top, "accent") || undefined} onChange={(v) => onChange(set(top, "accent", v))} />
         </Field>
         <Field label="Style" help={LOOK_HELP[look]}>
           <Segments value={look} options={LOOKS} onChange={(v) => onChange(set(top, "look", v === "filled" ? undefined : v))} />
@@ -134,6 +129,16 @@ export function SettingsEditor({
             </Field>
           ))}
           <p className="text-[13px] text-muted sm:pl-[174px]">A scene can change its own in its Picture and Extras tabs.</p>
+        </Folded>
+        <Folded title="Colours" open={showColours} onOpen={setShowColours} changed={top.colors !== undefined}>
+          {COLOURS.map((p) => (
+            <Field key={p.key} label={p.label} help={p.help}>
+              <PartColour d={top} part={p.key} fallback={str(top, "accent", DEFAULT_ACCENT)} onChange={onChange} />
+            </Field>
+          ))}
+          <p className="text-[13px] text-muted sm:pl-[174px]">
+            Unset, a part is in the colour above. A scene can change its own in its Picture and Extras tabs.
+          </p>
         </Folded>
       </Section>
 
@@ -199,6 +204,72 @@ export function SettingsEditor({
         </Field>
       </Section>
     </div>
+  );
+}
+
+/** a few colours, then any colour; unset, it's `fallback` (as the Mac app's AccentPicker) */
+export function ColourPicker({
+  value,
+  fallback = DEFAULT_ACCENT,
+  presets = ACCENTS,
+  small = false,
+  onChange,
+}: {
+  value?: string;
+  fallback?: string;
+  presets?: [string, string][];
+  small?: boolean;
+  /** the colour, or undefined back at `fallback` */
+  onChange: (hex: string | undefined) => void;
+}) {
+  const current = (value ?? fallback).toLowerCase();
+  const custom = !presets.some(([h]) => h === current);
+  const pick = (hex: string) => onChange(hex.toLowerCase() === fallback.toLowerCase() ? undefined : hex.toLowerCase());
+  const ring = "shadow-[0_0_0_2px_white,0_0_0_4px_var(--color-ink)]";
+  const size = small ? "size-6" : "size-8";
+  return (
+    <div className={`flex flex-wrap items-center ${small ? "h-10 gap-2.5" : "gap-2"}`}>
+      {presets.map(([hex, name]) => (
+        <button
+          key={hex}
+          type="button"
+          title={name}
+          onClick={() => pick(hex)}
+          className={`${size} rounded-full transition-shadow ${current === hex ? ring : ""}`}
+          style={{ background: hex }}
+        />
+      ))}
+      <label
+        title={custom ? current.toUpperCase() : "Your own"}
+        className={`relative ${size} cursor-pointer overflow-hidden rounded-full ${custom ? ring : "bg-[conic-gradient(red,yellow,lime,cyan,blue,magenta,red)]"}`}
+        style={custom ? { background: current } : undefined}
+      >
+        <input type="color" className="absolute inset-0 cursor-pointer opacity-0" value={current} onChange={(e) => pick(e.target.value)} />
+      </label>
+      {value !== undefined && small && (
+        <button type="button" className={`${textButton} ml-1`} onClick={() => onChange(undefined)}>
+          Reset
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** a part's own colour (in `d`'s "colors"); at `fallback` (what it's drawn in anyway) the key is left out
+ *  (as the Mac app's PartColorPicker) */
+export function PartColour({ d, part, fallback, onChange }: { d: Dict; part: string; fallback: string; onChange: (d: Dict) => void }) {
+  const own = coloursOf(d);
+  return (
+    <ColourPicker
+      small
+      value={str(own, part) || undefined}
+      fallback={fallback}
+      presets={PART_PRESETS}
+      onChange={(v) => {
+        const c = set(own, part, v);
+        onChange(set(d, "colors", Object.keys(c).length ? c : undefined));
+      }}
+    />
   );
 }
 

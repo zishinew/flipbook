@@ -3,6 +3,7 @@ everything, set in their site's type (Geist, heavy, like the osunn wordmark)."""
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
 from functools import lru_cache
 
 import numpy as np
@@ -94,23 +95,61 @@ def _deep(rgb):
     return tuple(int(round(c * 255)) for c in (r, g, b))
 
 
+_page = (DEFAULT_ACCENT, "filled")   # the plan's own accent and look (set_look), under any part's own colour
+
+
 def set_look(accent=None, look=None) -> None:
     """use this accent (hex or rgb; None: the default pink) and look ("filled", "outline", "tint",
     "mono") for everything drawn from here on"""
-    global PINK, PINK_DEEP, PINK_SOFT, ACCENT, ACCENT_COLOR, LOOK
+    global _page
+    _page = (parse_hex(accent) or DEFAULT_ACCENT, look if look in LOOKS else "filled")
+    _apply(*_page)
+
+
+def _state():
+    return PINK, PINK_DEEP, PINK_SOFT, ACCENT, ACCENT_COLOR, LOOK
+
+
+def _derive(accent, look) -> tuple:
+    """(PINK, PINK_DEEP, PINK_SOFT, ACCENT, ACCENT_COLOR, LOOK) for this accent and look"""
     rgb = parse_hex(accent) or DEFAULT_ACCENT
-    LOOK = look if look in LOOKS else "filled"
+    look = look if look in LOOKS else "filled"
     if rgb == DEFAULT_ACCENT:
         deep, soft, light = (212, 19, 76), (255, 196, 212), (255, 128, 168)
     else:
         deep, soft, light = _deep(rgb), _mix(rgb, BG, 0.72), _mix(rgb, BG, 0.395)
-    ACCENT, PINK_SOFT = rgb, soft
-    if LOOK == "mono":              # black ink; the accent only on what's playing and the key word
-        PINK, PINK_DEEP, ACCENT_COLOR = MONO_INK, rgb, rgb
-    else:
-        PINK, PINK_DEEP, ACCENT_COLOR = rgb, deep, light
+    if look == "mono":              # black ink; the accent only on what's playing and the key word
+        return MONO_INK, rgb, soft, rgb, rgb, look
+    return rgb, deep, soft, rgb, light, look
+
+
+def _set(state) -> None:
+    global PINK, PINK_DEEP, PINK_SOFT, ACCENT, ACCENT_COLOR, LOOK
+    PINK, PINK_DEEP, PINK_SOFT, ACCENT, ACCENT_COLOR, LOOK = state
     for fn in _refreshers:
         fn()
+
+
+def _apply(accent, look) -> None:
+    _set(_derive(accent, look))
+
+
+@contextmanager
+def inked(color=None):
+    """one part of the page in its own colour (hex or rgb): what's made in here (its blocks, the
+    playhead and what's playing, in that colour's shades) takes it. None: the page's own colour. A part
+    with its own colour is drawn in it in the mono look too (as solid blocks, the playing ones deeper)."""
+    rgb = parse_hex(color)
+    want = _derive(*_page) if rgb is None else _derive(rgb, "filled" if _page[1] == "mono" else _page[1])
+    before = _state()
+    if want == before:                     # (nothing to change: the usual case, no colours set)
+        yield
+        return
+    _set(want)
+    try:
+        yield
+    finally:
+        _set(before)
 
 
 def use(plan: dict) -> None:

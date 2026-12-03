@@ -5,7 +5,7 @@
 import { friendly } from "@/lib/friendly";
 import { useEffect, useRef, useState } from "react";
 import type { Info } from "@/lib/web-render";
-import { trackLabel } from "@/lib/plan";
+import { VIDEO_TYPES, sectionHelp, trackLabel, videoTypeBlurb } from "@/lib/plan";
 import { dark, textButton } from "./ui";
 import { play as playSound, playingTime, stop, usePlaying, useStudio } from "./studio";
 
@@ -14,16 +14,21 @@ const RULER = 24;
 const MIN_BAR_PX = 6;
 const KEY = "section";
 
+/** setting up a new project: the kind of video is picked here too, and Start plans it */
+export type Setup = { name: string; kind: string; onKind: (k: string) => void; onCancel: () => void };
+
 export function SectionPane({
   info,
   section,
   planning,
   onReplan,
+  setup,
 }: {
   info: Info;
   section: [number, number];
   planning: boolean;
   onReplan: (s: [number, number]) => void;
+  setup?: Setup;
 }) {
   const studio = useStudio();
   const [win, setWin] = useState(section);
@@ -91,11 +96,36 @@ export function SectionPane({
   const atDrop = a === drop[0] && b === drop[1];
   return (
     <div className="flex flex-col gap-7">
-      <div>
-        <span className="text-[11px] font-semibold tracking-[0.12em] text-pink uppercase">Part of the song</span>
-        <h3 className="mt-3 text-[30px] leading-[1.15] font-semibold tracking-[-0.02em] text-ink">Which part has everything playing?</h3>
-        <p className="mt-2 text-[16px] text-muted">The scenes come from these bars, usually the drop. Drag the window or its edges. Space plays it.</p>
-      </div>
+      {setup ? (
+        <div>
+          <span className="block truncate text-[11px] font-semibold tracking-[0.12em] text-pink uppercase">New project · {setup.name}</span>
+          <h3 className="mt-3 text-[30px] leading-[1.15] font-semibold tracking-[-0.02em] text-ink">What kind of video?</h3>
+          <div className="mt-5 grid max-w-[760px] gap-2.5 sm:grid-cols-3">
+            {VIDEO_TYPES.map(([k, name]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setup.onKind(k)}
+                aria-pressed={setup.kind === k}
+                className={`flex min-h-[92px] flex-col items-start gap-1.5 rounded-[16px] px-4 py-3.5 text-left transition-colors ${
+                  setup.kind === k ? "bg-ink text-white" : "bg-field text-ink hover:bg-[#ececec]"
+                }`}
+              >
+                <span className="text-[15px] font-semibold">{name}</span>
+                <span className={`text-[13px] leading-snug ${setup.kind === k ? "text-white/75" : "text-muted"}`}>{videoTypeBlurb(k)}</span>
+              </button>
+            ))}
+          </div>
+          <h4 className="mt-9 text-[20px] font-medium text-ink">Which part of the song?</h4>
+          <p className="mt-2 max-w-[640px] text-[15px] text-muted">{sectionHelp(setup.kind)} Drag the window or its edges. Space plays it.</p>
+        </div>
+      ) : (
+        <div>
+          <span className="text-[11px] font-semibold tracking-[0.12em] text-pink uppercase">Part of the song</span>
+          <h3 className="mt-3 text-[30px] leading-[1.15] font-semibold tracking-[-0.02em] text-ink">Which part has everything playing?</h3>
+          <p className="mt-2 text-[16px] text-muted">The scenes come from these bars, usually the drop. Drag the window or its edges. Space plays it.</p>
+        </div>
+      )}
       <SongPlaylist
         info={info}
         value={win}
@@ -143,12 +173,30 @@ export function SectionPane({
             Back to the drop
           </button>
         )}
-        <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2">
-          {changed && !planning && <span className="text-[13px] text-muted">New scenes from these bars. Your opening line and colour stay.</span>}
-          <button className={dark} disabled={!changed || planning} onClick={() => onReplan(win)}>
-            {planning ? "Planning…" : "Use these bars"}
-          </button>
-        </div>
+        {setup ? (
+          <div className="ml-auto flex flex-wrap items-center gap-x-5 gap-y-2">
+            <button type="button" className={textButton} disabled={planning} onClick={setup.onCancel}>
+              Cancel
+            </button>
+            <button
+              className={dark}
+              disabled={planning}
+              onClick={() => {
+                halt();
+                onReplan(win);
+              }}
+            >
+              {planning ? "Planning…" : "Start"}
+            </button>
+          </div>
+        ) : (
+          <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2">
+            {changed && !planning && <span className="text-[13px] text-muted">New scenes from these bars. Your opening line and colour stay.</span>}
+            <button className={dark} disabled={!changed || planning} onClick={() => onReplan(win)}>
+              {planning ? "Planning…" : "Use these bars"}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -198,7 +246,7 @@ function hash(a: number, b: number): number {
 }
 
 /** what's drawn inside a clip, the way FL previews it: a pattern's notes as dashes, audio as a waveform */
-function marks(start: number, pattern: number, row: number, x: number, y: number, w: number, h: number, barW: number): Path2D {
+export function marks(start: number, pattern: number, row: number, x: number, y: number, w: number, h: number, barW: number): Path2D {
   const p = new Path2D();
   const top = y + 3;
   const ih = h - 6;

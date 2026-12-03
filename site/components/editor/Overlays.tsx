@@ -5,6 +5,7 @@
    section. */
 import { friendly } from "@/lib/friendly";
 import { useEffect, useRef, useState } from "react";
+import { TimeMap } from "./TimeMap";
 import type { Dict, Info } from "@/lib/web-render";
 import { flag, num, set, str } from "@/lib/plan";
 import { ColourPicker, PART_PRESETS } from "./SettingsEditor";
@@ -115,6 +116,7 @@ export function OverlaysSection({
   onPick,
   onChange,
   now,
+  playhead,
   accent,
 }: {
   d: Dict;
@@ -125,6 +127,8 @@ export function OverlaysSection({
   hook: boolean;
   /** where the preview is in this scene, in seconds (a new label starts there) */
   now?: () => number | null;
+  /** what's on the preview of this scene, in seconds (the playhead over an overlay's time) */
+  playhead?: () => number | null;
   /** the visualizers, or everything else */
   viz?: boolean;
   info: Info;
@@ -195,6 +199,10 @@ export function OverlaysSection({
               i={i}
               hook={hook}
               zero={hook ? 0 : num(d, "start_bar", 0) * 4}
+              bars={Math.max(0.25, num(d, "bars", 8))}
+              placed={typeof d.start_bar === "number"}
+              shown={playhead}
+              onSettled={() => onPick(i)}
               accent={accent}
               info={info}
               picked={picked === i}
@@ -271,6 +279,10 @@ function OverlayRow({
   i,
   hook,
   zero,
+  bars,
+  placed,
+  shown,
+  onSettled,
   accent,
   info,
   picked,
@@ -286,6 +298,13 @@ function OverlayRow({
   accent: string;
   /** the scene's start in the song, in beats: times show in the song's bars, like FL's playlist */
   zero: number;
+  /** how long the scene is, in bars */
+  bars: number;
+  /** it plays a stretch of the song (not a sample on its own) */
+  placed: boolean;
+  shown?: () => number | null;
+  /** its time was dragged */
+  onSettled: () => void;
   info: Info;
   picked: boolean;
   onPick: () => void;
@@ -342,15 +361,25 @@ function OverlayRow({
           </svg>
         </button>
       </div>
-      {picked && <OverlayControls o={o} hook={hook} zero={zero} accent={accent} info={info} update={update} onDuplicate={onDuplicate} onOtherFile={onOtherFile} />}
+      {picked && <OverlayControls o={o} hook={hook} zero={zero} bars={bars} placed={placed} shown={shown} onSettled={onSettled} accent={accent} info={info} update={update} onDuplicate={onDuplicate} onOtherFile={onOtherFile} />}
     </div>
   );
+}
+
+/** "Bar 105, beat 1": a moment in the song's bars, from 0 */
+function spot(b: number): string {
+  const bar = Math.floor(b + 1e-9);
+  return `Bar ${bar + 1}, beat ${+((b - bar) * 4 + 1).toFixed(2)}`;
 }
 
 function OverlayControls({
   o,
   hook,
   zero,
+  bars,
+  placed,
+  shown,
+  onSettled,
   accent,
   info,
   update,
@@ -360,6 +389,10 @@ function OverlayControls({
   o: Dict;
   hook: boolean;
   zero: number;
+  bars: number;
+  placed: boolean;
+  shown?: () => number | null;
+  onSettled: () => void;
   accent: string;
   info: Info;
   update: (f: (o: Dict) => Dict) => void;
@@ -371,7 +404,6 @@ function OverlayControls({
   const file = base === FILE;
   const beat = 60 / info.tempo;
   const at = num(o, "at", 0);
-  const song = zero + at;
   const n = num(o, "beats", 0);
   // a number of the overlay's; its default leaves the key out (x, y and w always stay)
   const setNum = (k: string, def: number) => (v: number | undefined) =>
@@ -394,6 +426,21 @@ function OverlayControls({
       const y = { ...x };
       if (v <= 0) delete y.at;
       else y.at = r4(v);
+      return y;
+    });
+  // when it's up, in the song's bars: [from, to) is the scene
+  const from = zero / 4;
+  const to = from + bars;
+  const ws = Math.min(to - 0.25, from + at / 4);
+  const win: [number, number] = [ws, n > 0 ? Math.min(to, ws + n / 4) : to];
+  const setWindow = (s0: number, e0: number) =>
+    update((x) => {
+      const y = { ...x };
+      const a = r4((s0 - from) * 4);
+      if (a <= 0) delete y.at;
+      else y.at = a;
+      if (e0 >= to - 1e-6) delete y.beats;
+      else y.beats = Math.max(0.25, r4((e0 - s0) * 4));
       return y;
     });
   const where = (v: number, lo: string, hi: string) => {
@@ -491,39 +538,41 @@ function OverlayControls({
         </Field>
       )}
       {hook ? (
-        <Field label="Starts" help="Seconds into the hook">
-          <NumberInput value={Math.round(at * beat * 10) / 10} min={0} max={60} step={0.1} unit="s" onChange={(v) => setAt(v / beat)} />
-        </Field>
+        <>
+          <Field label="Starts" help="Seconds into the hook">
+            <NumberInput value={Math.round(at * beat * 10) / 10} min={0} max={60} step={0.1} unit="s" onChange={(v) => setAt(v / beat)} />
+          </Field>
+          <Field label="Stays">
+            <div className="flex flex-wrap items-center gap-3">
+              <Segments
+                value={n > 0}
+                options={[
+                  [false, "Until the drop"],
+                  [true, "For"],
+                ]}
+                onChange={(v) =>
+                  update((x) => {
+                    const y = { ...x };
+                    if (v) y.beats = 8;
+                    else delete y.beats;
+                    return y;
+                  })
+                }
+              />
+              {n > 0 && <NumberInput value={n} min={0.25} max={512} step={1} unit="beats" onChange={(v) => update((x) => ({ ...x, beats: Math.max(0.25, v) }))} />}
+            </div>
+          </Field>
+        </>
       ) : (
-        <Field label="Starts" help="The bar and beat it comes in on, as in FL's playlist">
-          <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted">
-            Bar
-            <NumberInput value={Math.floor(song / 4) + 1} min={Math.floor(zero / 4) + 1} max={9999} onChange={(v) => setAt((v - 1) * 4 + (song % 4) - zero)} />
-            beat
-            <NumberInput value={(song % 4) + 1} min={1} max={4.75} step={0.25} onChange={(v) => setAt(Math.floor(song / 4) * 4 + v - 1 - zero)} />
+        <Field label="When" help="Drag the pink window to when it's up, or its edges to when it comes in and goes, as in FL's playlist.">
+          <div className="flex flex-col gap-2.5">
+            <div className="pt-2 text-[14px] text-ink tabular-nums">
+              {spot(win[0])} → {win[1] >= to - 1e-6 ? "the end" : spot(win[1]).toLowerCase()}
+            </div>
+            <TimeMap info={placed ? info : null} from={from} to={to} start={win[0]} end={win[1]} onChange={setWindow} onSettled={onSettled} playhead={shown} />
           </div>
         </Field>
       )}
-      <Field label="Stays">
-        <div className="flex flex-wrap items-center gap-3">
-          <Segments
-            value={n > 0}
-            options={[
-              [false, hook ? "Until the drop" : "To the end"],
-              [true, "For"],
-            ]}
-            onChange={(v) =>
-              update((x) => {
-                const y = { ...x };
-                if (v) y.beats = 8;
-                else delete y.beats;
-                return y;
-              })
-            }
-          />
-          {n > 0 && <NumberInput value={n} min={0.25} max={512} step={1} unit="beats" onChange={(v) => update((x) => ({ ...x, beats: Math.max(0.25, v) }))} />}
-        </div>
-      </Field>
       <Field label="Comes in" help="Pops in with a bounce, fades, slides in from the nearest side, or just cuts.">
         <Segments
           value={str(o, "enter", base.enter ?? "pop")}

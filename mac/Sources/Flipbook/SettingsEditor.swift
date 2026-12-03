@@ -278,6 +278,24 @@ enum VideoType {
 
     static func normal(_ t: String?) -> String { all.contains { $0.0 == t } ? t! : "tutorial" }
 
+    /// what it is, in a line (setting up a project)
+    static func blurb(_ t: String) -> String {
+        switch t {
+        case "buildup": return "The sounds stack up one by one, with no gaps, into the whole beat."
+        case "showcase": return "The beat playing, over FL's playlist."
+        default: return "Each instrument, loop and the drums on its own, then the whole beat."
+        }
+    }
+
+    /// what the part of the song is for, in this kind of video
+    static func sectionHelp(_ t: String) -> String {
+        switch normal(t) {
+        case "buildup": return "The sounds stack up from these bars, so pick where everything plays: usually the drop."
+        case "showcase": return "The video plays these bars: usually the drop."
+        default: return "Each instrument, loop and the drums gets its scene from these bars, so pick where everything plays: usually the drop."
+        }
+    }
+
     static func help(_ t: String?) -> String {
         switch normal(t) {
         case "buildup": return "The hook, then the sounds stacking up one by one with no gaps, into the whole beat."

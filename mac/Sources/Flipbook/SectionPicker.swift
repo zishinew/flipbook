@@ -13,6 +13,8 @@ struct SectionPicker: View {
     let changing: Bool
     @State private var start: Double
     @State private var end: Double
+    /// the kind of video (setting up a new project)
+    @State private var kind = VideoType.normal(Template.saved?.str("type"))
     @State private var player = SongPlayer()
 
     init(info: ProjectInfo, name: String, section: (Int, Int)? = nil) {
@@ -30,18 +32,19 @@ struct SectionPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(changing ? "PART OF THE SONG" : "NEW PROJECT \u{00B7} \(name)").font(Theme.font(11, .semibold)).tracking(1.4)
-                    .foregroundStyle(Theme.pink).lineLimit(1).truncationMode(.middle)
-                Text("Which part of the song?").font(Theme.font(30, .medium)).foregroundStyle(Theme.ink)
-                Text(changing
-                     ? "The scenes come from these bars, so pick where everything plays: usually the drop. Drag the pink window or its edges, and play it to check. Your opening line and colour stay."
-                     : "Each instrument, loop and the drums gets its scene from these bars, so pick where everything plays: usually the drop. Drag the pink window or its edges, and play it to check.")
-                    .font(Theme.font(14)).foregroundStyle(Theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 600, alignment: .leading)
+            if changing {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("PART OF THE SONG").font(Theme.font(11, .semibold)).tracking(1.4).foregroundStyle(Theme.pink)
+                    Text("Which part of the song?").font(Theme.font(30, .medium)).foregroundStyle(Theme.ink)
+                    Text("The scenes come from these bars, so pick where everything plays: usually the drop. Drag the pink window or its edges, and play it to check. Your opening line and colour stay.")
+                        .font(Theme.font(14)).foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: 600, alignment: .leading)
+                }
+                .padding(.bottom, 28)
+            } else {
+                setup
             }
-            .padding(.bottom, 28)
             SectionMap(info: info, start: $start, end: $end, player: player) {
                 if player.playing { play() }                // moved while playing: from its new start
             }
@@ -52,6 +55,32 @@ struct SectionPicker: View {
         .background(Color.white)
         .task { await player.load(info.path) }
         .onDisappear { player.stop() }
+    }
+
+    /// a new project: the kind of video, then the part of the song
+    private var setup: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("NEW PROJECT \u{00B7} \(name)").font(Theme.font(11, .semibold)).tracking(1.4)
+                .foregroundStyle(Theme.pink).lineLimit(1).truncationMode(.middle)
+            Text("What kind of video?").font(Theme.font(30, .medium)).foregroundStyle(Theme.ink)
+                .padding(.top, 10)
+            HStack(spacing: 10) {
+                ForEach(VideoType.all, id: \.0) { k in
+                    KindTile(name: k.1, help: VideoType.blurb(k.0), on: kind == k.0) { kind = k.0 }
+                }
+            }
+            .frame(maxWidth: 760)
+            .padding(.top, 18)
+            Text("Which part of the song?").font(Theme.font(20, .medium)).foregroundStyle(Theme.ink)
+                .padding(.top, 34)
+            Text(VideoType.sectionHelp(kind) + " Drag the pink window or its edges, and play it to check.")
+                .font(Theme.font(14)).foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 600, alignment: .leading)
+                .padding(.top, 8)
+                .animation(nil, value: kind)
+        }
+        .padding(.bottom, 24)
     }
 
     private var bar: some View {
@@ -94,15 +123,46 @@ struct SectionPicker: View {
             Button("Cancel") { player.stop(); studio.chooseSection(nil) }
                 .buttonStyle(.quiet)
                 .keyboardShortcut(.cancelAction)
-            Button("Use These Bars") { player.stop(); studio.chooseSection((Int(start), Int(end))) }
-                .buttonStyle(PinkButtonStyle())
-                .keyboardShortcut(.defaultAction)
+            Button(changing ? "Use These Bars" : "Start") {
+                player.stop()
+                studio.chooseSection((Int(start), Int(end)), kind: changing ? nil : kind)
+            }
+            .buttonStyle(PinkButtonStyle())
+            .keyboardShortcut(.defaultAction)
         }
         .padding(.top, 18)
         .overlay(alignment: .top) { Rectangle().fill(Theme.hair).frame(height: 1) }
     }
 
     private func play() { player.play(from: start * spb, to: end * spb) }
+}
+
+/// one kind of video to pick, setting up a project: its name and what it is, inked when it's the one
+private struct KindTile: View {
+    let name: String
+    let help: String
+    let on: Bool
+    let pick: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: pick) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(name).font(Theme.font(15, .semibold))
+                Text(help).font(Theme.font(12.5)).opacity(on ? 0.78 : 1)
+                    .foregroundStyle(on ? Color.white : Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(on ? Color.white : Theme.ink)
+            .frame(maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
+            .padding(.horizontal, 16).padding(.vertical, 14)
+            .background(on ? Theme.ink : hover ? Theme.field.opacity(0.7) : Theme.field)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .animation(Motion.quick, value: on)
+    }
 }
 
 /// FL's playlist, the whole song: tracks named down the side, clips over a bar ruler (each drawn the
@@ -161,14 +221,14 @@ struct SectionMap: View {
     }
 
     /// a small deterministic hash, for drawing the same pattern the same way every time
-    private static func hash(_ a: Int, _ b: Int) -> Int {
+    static func hash(_ a: Int, _ b: Int) -> Int {
         var h = UInt64(bitPattern: Int64(a &* 73_856_093 ^ b &* 19_349_663))
         h ^= h >> 13; h = h &* 0x5bd1e995; h ^= h >> 15
         return Int(h & 0x7fff_ffff)
     }
 
     /// what's drawn inside a clip: a pattern's notes, or an audio clip's waveform
-    private func inside(_ c: ClipInfo, row: Int, in r: CGRect, barW: CGFloat) -> Path {
+    static func inside(_ c: ClipInfo, row: Int, in r: CGRect, barW: CGFloat) -> Path {
         var p = Path()
         let top = r.minY + 3, h = r.height - 6
         guard h >= 4, r.width >= 4 else { return p }
@@ -240,7 +300,7 @@ struct SectionMap: View {
                 for c in t.clips {
                     let rect = CGRect(x: x(c.start) + 0.5, y: y, width: max(1, x(c.end) - x(c.start) - 1.5), height: rowH - 2)
                     let shape = Path(roundedRect: rect, cornerRadius: min(2, rect.height / 4))
-                    let marks = inside(c, row: r, in: rect, barW: barW)
+                    let marks = Self.inside(c, row: r, in: rect, barW: barW)
                     ctx.fill(shape, with: .color(Color(white: 0.86)))
                     ctx.fill(marks, with: .color(Color(white: 0.64)))
                     let a = max(c.start, start), e = min(c.end, end)
@@ -354,6 +414,195 @@ struct SectionMap: View {
             }
         }
         .frame(width: 10, height: 32)
+        .shadow(color: .black.opacity(0.15), radius: 2, y: 1)
+    }
+}
+
+/// When an overlay is up, picked the way the song's section is: the scene's bars as a small FL
+/// playlist (the tracks playing in them), the overlay's stretch in a pink window to drag about or by
+/// its edges. Snaps to beats. Everything in the song's bars, from 0
+struct TimeMap: View {
+    let info: ProjectInfo?
+    /// the scene's bars: [from, to)
+    let from: Double
+    let to: Double
+    let start: Double
+    let end: Double
+    /// the preview's playhead, in the song's bars
+    var playhead: Double?
+    /// a new start and end, while it's dragged
+    let change: (Double, Double) -> Void
+    var settled: () -> Void = {}
+
+    @State private var mode: Mode?
+    private enum Mode { case move(grab: Double), left, right }
+
+    private let ruler: CGFloat = 20
+    private let step = 0.25
+
+    /// the tracks with something playing in the scene (the 8 that play most), in the song's order
+    private var rows: [(Int, TrackInfo)] {
+        let on = (info?.tracks ?? []).enumerated().map { (i, t) in
+            (i, t, t.clips.reduce(0.0) { $0 + max(0, min($1.end, to) - max($1.start, from)) })
+        }.filter { $0.2 > 0 }
+        let keep = Set(on.sorted { $0.2 > $1.2 }.prefix(8).map(\.0))
+        return on.filter { keep.contains($0.0) }.map { ($0.0, $0.1) }
+    }
+
+    var body: some View {
+        GeometryReader { g in
+            map(width: max(10, g.size.width))
+        }
+        .frame(height: 86)
+    }
+
+    private func map(width w: CGFloat) -> some View {
+        let span = max(step, to - from)
+        let x = { (b: Double) -> CGFloat in CGFloat((b - from) / span) * w }
+        let barAt = { (px: CGFloat) -> Double in from + Double(px / w) * span }
+        let snap = { (b: Double) -> Double in (b / step).rounded() * step }
+        let rows = rows
+        return Canvas { ctx, size in
+            ctx.clip(to: Path(CGRect(origin: .zero, size: size)))
+            let barW = x(from + 1) - x(from)
+            let bodyH = size.height - ruler - 3
+            let n = CGFloat(max(1, rows.count))
+            let rowH = max(2, min(12, floor(bodyH / n) - 1))
+            ctx.fill(Path(CGRect(x: 0, y: ruler, width: size.width, height: size.height - ruler)), with: .color(Color(white: 0.985)))
+            // the overlay's stretch, washed pink under the clips
+            ctx.fill(Path(CGRect(x: x(start), y: ruler, width: x(end) - x(start), height: size.height - ruler)),
+                     with: .color(Theme.pink.opacity(0.08)))
+            // the ruler: the song's bar numbers, a tick on every beat when there's room
+            let every: Double = barW > 26 ? 1 : barW * 2 > 26 ? 2 : barW * 4 > 26 ? 4 : 8
+            var b = ceil(from)
+            while b < to {
+                ctx.fill(Path(CGRect(x: x(b), y: ruler - 6, width: 1, height: 6)), with: .color(Color(white: 0.8)))
+                if (b - floor(from)).truncatingRemainder(dividingBy: every) == 0 {
+                    ctx.draw(Text("\(Int(b) + 1)").font(Theme.font(10)).foregroundColor(Theme.faint),
+                             at: CGPoint(x: x(b) + 3, y: 3), anchor: .topLeading)
+                }
+                if barW / 4 >= 5 {
+                    for q in 1...3 {
+                        let t = b + Double(q) / 4
+                        if t < to { ctx.fill(Path(CGRect(x: x(t), y: ruler - 3, width: 1, height: 3)), with: .color(Color(white: 0.86))) }
+                    }
+                }
+                ctx.fill(Path(CGRect(x: x(b), y: ruler + 1, width: 1, height: size.height - ruler)), with: .color(Color(white: 0.94)))
+                b += 1
+            }
+            ctx.fill(Path(CGRect(x: 0, y: ruler, width: size.width, height: 1)), with: .color(Theme.hair))
+            // the clips: grey with what's in them, pink while the overlay's up
+            for (k, (r, t)) in rows.enumerated() {
+                let y = ruler + 3 + CGFloat(k) * (rowH + 1)
+                for c in t.clips where c.end > from && c.start < to {
+                    let rect = CGRect(x: x(c.start) + 0.5, y: y, width: max(1, x(c.end) - x(c.start) - 1.5), height: rowH)
+                    let shape = Path(roundedRect: rect, cornerRadius: min(2, rect.height / 4))
+                    let marks = SectionMap.inside(c, row: r, in: rect, barW: barW)
+                    ctx.fill(shape, with: .color(Color(white: 0.86)))
+                    ctx.fill(marks, with: .color(Color(white: 0.64)))
+                    let a = max(c.start, start), e = min(c.end, end)
+                    if e > a {
+                        ctx.drawLayer { l in
+                            l.clip(to: Path(CGRect(x: x(a), y: rect.minY, width: max(1, x(e) - x(a)), height: rect.height)))
+                            l.fill(shape, with: .color(Theme.pink))
+                            l.fill(marks, with: .color(.white.opacity(0.9)))
+                        }
+                    }
+                }
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            // the window: the rest faded back, pink edges with grips, how long it's up on the ruler
+            GeometryReader { g in
+                let s0 = x(start), s1 = x(end), h = g.size.height - ruler
+                ZStack(alignment: .topLeading) {
+                    Rectangle().fill(.white.opacity(0.55)).frame(width: max(0, s0), height: h).offset(y: ruler)
+                    Rectangle().fill(.white.opacity(0.55)).frame(width: max(0, w - s1), height: h).offset(x: s1, y: ruler)
+                    Rectangle().fill(Theme.pinkDeep).frame(width: 2, height: h).offset(x: s0 - 1, y: ruler)
+                    Rectangle().fill(Theme.pinkDeep).frame(width: 2, height: h).offset(x: s1 - 1, y: ruler)
+                    grip.offset(x: min(max(s0 - 4, 0), w - 8), y: ruler + h / 2 - 11)
+                    grip.offset(x: min(max(s1 - 4, 0), w - 8), y: ruler + h / 2 - 11)
+                    // on the ruler, under its numbers
+                    Rectangle().fill(Theme.pinkDeep)
+                        .frame(width: max(2, s1 - s0 + 1), height: 4)
+                        .offset(x: s0 - 1, y: ruler - 4)
+                }
+                .animation(mode == nil ? Motion.snappy : nil, value: start)
+                .animation(mode == nil ? Motion.snappy : nil, value: end)
+            }
+            .allowsHitTesting(false)
+        }
+        .overlay(alignment: .topLeading) {
+            // the preview's playhead
+            if let p = playhead, p >= from, p <= to {
+                let px = x(p)
+                ZStack(alignment: .topLeading) {
+                    Path { q in
+                        q.move(to: CGPoint(x: px - 4, y: ruler - 6))
+                        q.addLine(to: CGPoint(x: px + 4, y: ruler - 6))
+                        q.addLine(to: CGPoint(x: px, y: ruler))
+                        q.closeSubpath()
+                    }
+                    .fill(Theme.ink)
+                    Rectangle().fill(Theme.ink).frame(width: 1.5, height: 86 - ruler).offset(x: px - 0.75, y: ruler)
+                }
+                .allowsHitTesting(false)
+            }
+        }
+        .contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 0).onChanged { v in
+            if mode == nil {
+                let x0 = v.startLocation.x
+                let dl = abs(x0 - x(start)), dr = abs(x0 - x(end))
+                if dl < 7, dl <= dr, !(x0 > x(start) && dr < 7) {
+                    mode = .left
+                } else if dr < 7 {
+                    mode = .right
+                } else if x0 > x(start), x0 < x(end) {
+                    mode = .move(grab: barAt(x0) - start)
+                } else {                                    // somewhere else: it comes in there
+                    let len = end - start
+                    let s = max(from, min(to - len, floor(barAt(x0) / step) * step))
+                    change(s, s + len)
+                    mode = .move(grab: barAt(x0) - s)
+                    return
+                }
+            }
+            switch mode {
+            case .left:
+                change(max(from, min(end - step, snap(barAt(v.location.x)))), end)
+            case .right:
+                change(start, max(start + step, min(to, snap(barAt(v.location.x)))))
+            case .move(let grab):
+                let len = end - start
+                let s = max(from, min(to - len, snap(barAt(v.location.x) - grab)))
+                change(s, s + len)
+            case nil: break
+            }
+        }.onEnded { _ in
+            mode = nil
+            settled()
+        })
+        .onContinuousHover { phase in
+            if case .active(let p) = phase {
+                if abs(p.x - x(start)) < 7 || abs(p.x - x(end)) < 7 { NSCursor.resizeLeftRight.set() }
+                else if p.x > x(start), p.x < x(end) { NSCursor.openHand.set() }
+                else { NSCursor.pointingHand.set() }
+            } else {
+                NSCursor.arrow.set()
+            }
+        }
+    }
+
+    private var grip: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 2).fill(Theme.pinkDeep)
+            HStack(spacing: 2) {
+                Rectangle().fill(.white.opacity(0.85)).frame(width: 1, height: 8)
+                Rectangle().fill(.white.opacity(0.85)).frame(width: 1, height: 8)
+            }
+        }
+        .frame(width: 8, height: 22)
         .shadow(color: .black.opacity(0.15), radius: 2, y: 1)
     }
 }

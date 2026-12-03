@@ -68,6 +68,7 @@ final class Studio {
     var openedHook: (text: String, times: JSON?)?
     /// the new project's section picker, waiting for an answer
     @ObservationIgnored private var sectionWaiter: CheckedContinuation<(Int, Int)?, Never>?
+    @ObservationIgnored private var pickedKind: String?
 
     var hasPlan: Bool { !top.isEmpty || !scenes.isEmpty }
 
@@ -94,13 +95,15 @@ final class Studio {
 
     var projectPath: String? { top.str("project") }
 
-    /// fresh: a plan Flipbook just made, which takes your defaults (Template)
-    func load(_ url: URL, inspecting: Bool = true, fresh: Bool = false) throws {
+    /// fresh: a plan Flipbook just made, which takes your defaults (Template), as the kind of video
+    /// it was planned as (`type`, chosen when it was set up)
+    func load(_ url: URL, inspecting: Bool = true, fresh: Bool = false, type: String? = nil) throws {
         let data = try Data(contentsOf: url)
         guard case .object(var d) = try JSONDecoder().decode(JSON.self, from: data) else {
             throw Backend.Failure(message: "That file isn't a tutorial plan.")
         }
         if fresh { Template.apply(to: &d) }
+        if let type { d["type"] = .string(type) }
         let raw = d.removeValue(forKey: "scenes")?.array?.compactMap(\.object) ?? []
         guard d["project"] != nil else { throw Backend.Failure(message: "That file isn't a tutorial plan (no \"project\").") }
         let first = raw.firstIndex { $0["intro_text"] != nil } ?? raw.firstIndex { $0.flag("skip") != true }
@@ -198,26 +201,22 @@ final class Studio {
                 let found = try JSONDecoder().decode(ProjectInfo.self, from: Data(try await Backend.run(["inspect", url.path, "--json"]).utf8))
                 finishStep("\(Int(found.tempo.rounded())) BPM · \(Int(found.song_bars.rounded(.up))) bars")
                 try? await Task.sleep(for: .milliseconds(260))
-                // which part of the song the instruments, loops and drums come from: the drop Flipbook
-                // finds (Part of the song in the sidebar changes it), else you pick it
-                let section: (Int, Int)
-                if let s = found.suggested_section, s.count == 2, s[1] > s[0] {
-                    section = (Int(s[0].rounded()), Int(s[1].rounded()))
-                } else {
-                    guard let picked = await pickSection(found) else {
-                        reset()
-                        withAnimation(.easeOut(duration: 0.25)) { opening = nil }
-                        return
-                    }
-                    section = picked
+                // set it up: the kind of video, and the part of the song it comes from (the drop
+                // Flipbook finds, to start with). Look & settings and Part of the song change them later.
+                pickedKind = nil
+                guard let section = await pickSection(found) else {
+                    reset()
+                    withAnimation(.easeOut(duration: 0.25)) { opening = nil }
+                    return
                 }
+                let kind = VideoType.normal(pickedKind ?? Template.saved?.str("type"))
                 step("Planning from bars \(section.0 + 1)\u{2013}\(section.1)")
                 let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("fltut-new-\(UUID().uuidString).json")
                 _ = try await Backend.run(["plan", url.path, "--out", tmp.path, "--section", "\(section.0 + 1)-\(section.1)",
-                                           "--type", VideoType.normal(Template.saved?.str("type"))])
-                try load(tmp, inspecting: false, fresh: true)
+                                           "--type", kind])
+                try load(tmp, inspecting: false, fresh: true, type: kind)
                 planURL = nil                                   // untitled until saved
-                let base = url.deletingPathExtension().lastPathComponent + " tutorial"
+                let base = url.deletingPathExtension().lastPathComponent + " " + (VideoType.all.first { $0.0 == kind }?.1.lowercased() ?? "tutorial")
                 videoURL = url.deletingLastPathComponent().appendingPathComponent(base + ".mp4")
                 saved = Data()                                  // a new plan counts as unsaved
                 info = found
@@ -266,11 +265,13 @@ final class Studio {
         }
     }
 
-    /// the section picker's answer: (first bar, end bar), or nil to go back
+    /// the section picker's answer: (first bar, end bar), or nil to go back; setting up a new
+    /// project, the kind of video too
     @MainActor
-    func chooseSection(_ s: (Int, Int)?) {
+    func chooseSection(_ s: (Int, Int)?, kind: String? = nil) {
         guard let c = sectionWaiter else { return }
         sectionWaiter = nil
+        pickedKind = kind
         withAnimation(.easeInOut(duration: 0.35)) { opening?.picking = nil }
         repicking = nil
         c.resume(returning: s)

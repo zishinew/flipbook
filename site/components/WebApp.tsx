@@ -5,7 +5,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Editor, type Pane } from "@/components/editor/Editor";
 import { LoadingContext, StudioContext, type Studio } from "@/components/editor/studio";
 import { dark, Spinner } from "@/components/editor/ui";
-import { fromPlan, toPlan, withTemplate, type Draft } from "@/lib/plan";
+import { fromPlan, toPlan, videoType, withTemplate, type Draft } from "@/lib/plan";
+import { SectionPane } from "@/components/editor/SectionPane";
 import * as kept from "@/lib/store";
 import {
   Session,
@@ -31,6 +32,8 @@ type Kept = { plan: Plan; channels: number; tracks: number; at: number };
 type State =
   | { kind: "idle" }
   | { kind: "opening"; project: Project; progress: Progress }
+  /** a new project: the kind of video and the part of the song are picked, then it's planned */
+  | { kind: "setup"; project: Project; info: Info; plan: Plan; type: string; planning: boolean }
   | ({ kind: "editing" } & Editing)
   | { kind: "error"; message: string };
 
@@ -66,7 +69,7 @@ export function WebApp() {
   // the plan being edited, for the preview's calls (they're made from callbacks, after renders)
   const draftNow = useRef<Draft | null>(null);
   useEffect(() => {
-    draftNow.current = state.kind === "editing" ? state.draft : null;
+    draftNow.current = state.kind === "editing" ? state.draft : state.kind === "setup" ? fromPlan(state.plan) : null;
   });
   // Undo and Redo: the plan before each edit (a slider dragged or a burst of typing counts once)
   const hist = useRef<{ undo: Draft[]; redo: Draft[]; at: number }>({ undo: [], redo: [], at: 0 });
@@ -215,11 +218,32 @@ export function WebApp() {
         await s.restoreUploads();
         if (session.current === s)
           setState({ kind: "editing", project, info, draft: fromPlan({ ...k.plan, project: plan.project }), pane: "intro", planning: false, restored: true });
-      } else if (session.current === s) setState({ kind: "editing", project, info, draft: fromPlan(plan), pane: "intro", planning: false });
+      } else if (session.current === s) setState({ kind: "setup", project, info, plan, type: videoType(plan.type), planning: false });
     } catch (e) {
       if (session.current === s) fail(e);
     }
   }, []);
+
+  // set up: the kind of video and the bars picked, planned (again, unless they're what it was planned as)
+  async function begin(sec: [number, number]) {
+    if (state.kind !== "setup") return;
+    const s = session.current!;
+    const { project, info, type } = state;
+    const was = Array.isArray(state.plan.section) ? (state.plan.section as number[]) : info.suggested_section;
+    setState({ ...state, planning: true });
+    try {
+      let plan = state.plan;
+      if (sec[0] !== was[0] || sec[1] !== was[1] || type !== videoType(plan.type)) {
+        plan = withTemplate(await s.replan(sec, type), (await kept.get<Dict>("template")) ?? undefined);
+        if (session.current !== s) return;
+      }
+      plan = { ...plan, type } as Plan;
+      suggested.current = plan;
+      setState({ kind: "editing", project, info, draft: fromPlan(plan), pane: "intro", planning: false });
+    } catch (e) {
+      if (session.current === s) fail(e);
+    }
+  }
 
   function fail(e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
@@ -339,7 +363,7 @@ export function WebApp() {
   }
 
   // a project open (being edited, made or done): the page is the app, no hero above it
-  const wide = state.kind === "editing";
+  const wide = state.kind === "editing" || state.kind === "setup";
   // with a project open the editor is the page: it fills the window under the bar, each column
   // scrolling on its own, so the preview and Make my video never scroll away
   return (
@@ -394,6 +418,25 @@ export function WebApp() {
                 {state.progress.stage === "loading" ? "The first time takes a moment." : `${state.project.name}.flp`}
               </Note>
             </Center>
+          ) : state.kind === "setup" ? (
+            <StudioContext.Provider value={studio}>
+              <LoadingContext.Provider value={loading}>
+                <div data-lenis-prevent className="pane-scroll min-h-0 flex-1 overflow-y-auto p-5 sm:p-9">
+                  <SectionPane
+                    info={state.info}
+                    section={Array.isArray(state.plan.section) ? (state.plan.section as [number, number]) : state.info.suggested_section}
+                    planning={state.planning}
+                    onReplan={(w) => void begin(w)}
+                    setup={{
+                      name: state.project.name,
+                      kind: state.type,
+                      onKind: (type) => setState((st) => (st.kind === "setup" ? { ...st, type } : st)),
+                      onCancel: reset,
+                    }}
+                  />
+                </div>
+              </LoadingContext.Provider>
+            </StudioContext.Provider>
           ) : state.kind === "editing" ? (
             <StudioContext.Provider value={studio}>
               <LoadingContext.Provider value={loading}>

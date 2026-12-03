@@ -101,6 +101,23 @@ export function videoTypeHelp(t: unknown): string {
   }
 }
 
+/** what it is, in a line (setting up a project; as the Mac app's VideoType.blurb) */
+export function videoTypeBlurb(t: string): string {
+  switch (t) {
+    case "buildup": return "The sounds stack up one by one, with no gaps, into the whole beat.";
+    case "showcase": return "The beat playing, over FL's playlist.";
+    default: return "Each instrument, loop and the drums on its own, then the whole beat.";
+  }
+}
+/** what the part of the song is for, in this kind of video */
+export function sectionHelp(t: unknown): string {
+  switch (videoType(t)) {
+    case "buildup": return "The sounds stack up from these bars, so pick where everything plays: usually the drop.";
+    case "showcase": return "The video plays these bars: usually the drop.";
+    default: return "Each instrument, loop and the drums gets its scene from these bars, so pick where everything plays: usually the drop.";
+  }
+}
+
 /** what scene `id` plays: its own sounds, plus (when it stacks) everything the scene before it in the
  *  video plays (fltut/plan.py stacked_audio) */
 export function playingAudio(draft: Draft, id: string): unknown {

@@ -43,8 +43,9 @@ the arrangement, or per-channel audio, so it can't build these scenes. This tool
 ## Use it
 
 **In a browser** (Windows or Mac, in Chrome or Edge): open the site's `/app` page and drop your project
-folder, or FL's *File ▸ Export ▸ Project data files* zip. It opens on the video it planned from the drop, in
-the same editor as the Mac app: **Look & settings** and **Part of the song** at the top of the list, then the
+folder, or FL's *File ▸ Export ▸ Project data files* zip. It first asks what kind of video (tutorial, build-up,
+showcase) and which bars of the song (the drop it found, in a pink window over the playlist), then opens on the
+video planned from them, in the same editor as the Mac app: **Look & settings** and **Part of the song** at the top of the list, then the
 intro and the scenes in the order they play (the ones left out folded under them). Each scene has four tabs,
 Picture, Sound, In & out and Extras (decorations, reactions, overlays; not the footage clips); the intro has
 Words, Voice, Into the drop and Extras. Press play under the preview and the scene (or the hook into the drop)
@@ -78,7 +79,8 @@ decoding the audio and video and encoding the MP4. On a Mac, the app:
    right-click for Show in Finder / Play the Video. A plan that moved asks you to find it. *File ▸ Open
    Recent* has the same list. **Projects** in the top bar (or ⇧⌘W) closes the plan and goes back there,
    asking to save first if it changed.
-3. It opens the editor on the video it planned. A new project plans from the drop it finds without asking;
+3. A new project first asks what kind of video and which bars (the drop it found, in a pink window over the
+   playlist: drag it or its edges, play it with space), then opens the editor on the video planned from them;
    **Part of the song** (top of the sidebar) shows the whole playlist with a pink window over the bars
    (drag it or its edges, play it with space) and plans the scenes again from the bars you pick, keeping
    the intro and the look.
@@ -270,8 +272,10 @@ blossom clips from `fltut/assets/footage` (**Pink blossoms**, **White blossoms**
 grade, across the top with their edges melting into the page); and **Your own GIF, video or picture…**
 (`.gif .webp .png .apng .jpg`, `.mp4 .mov .m4v .webm`; a `.webm` or `.mov` keeps its see-through parts).
 Pick one in the list to set it up: where its middle goes and its size (or drag it about on the preview, and drag
-the pink square at its corner to size it; it snaps to the middle), the bar and beat it comes in on and how long
-it stays (to the end of the scene, or a number of beats; bars are the song's, as in FL), how it comes in and goes (pop, fade, slide in from the
+the pink square at its corner to size it; it snaps to the middle), when it's up (**When**: the scene's bars as a
+small FL playlist with the overlay's stretch in a pink window; drag it, or its edges to when it comes in and goes,
+snapping to beats; its right edge at the scene's end keeps it up to the end; bars are the song's, as in FL; over
+the hook it's seconds in and until the drop or a number of beats), how it comes in and goes (pop, fade, slide in from the
 nearest side, cut), blend (multiply: white goes see-through; screen: black does), opacity, turn, mirror, speed,
 soft edges, **Boil with the page** for your own files (drawn under the page's wobble), **Shuffle** for the
 presets made of many little things, the eye to leave one out. Clicking one on the preview picks it. They're drawn

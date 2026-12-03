@@ -106,8 +106,12 @@ export function Editor({
   const pick = (target: string, items: Dict[]) => (i: number | null) => {
     setPicked((p) => ({ ...p, [target]: i }));
     if (i === null) return;
+    const beat = 60 / info.tempo;
+    const start = (typeof items[i]?.at === "number" ? (items[i].at as number) : 0) * beat;
+    const n = typeof items[i]?.beats === "number" ? (items[i].beats as number) : 0;
+    if (target !== "intro" && preview.current?.reveal(target, start, n > 0 ? start + n * beat : Infinity)) return; // (the clip)
     const b = boxes.current[target]?.find((x) => x.i === i);
-    if (b && !b.on) setChosen((c) => ({ ...c, [target]: (typeof items[i]?.at === "number" ? (items[i].at as number) : 0) * (60 / info.tempo) + 0.4 }));
+    if (b && !b.on) setChosen((c) => ({ ...c, [target]: start + 0.4 }));
   };
   const handles = ((): Handles | undefined => {
     if (scene) {
@@ -439,6 +443,7 @@ export function Editor({
                   picked={picked[scene.id] ?? null}
                   onPick={pick(scene.id, overlayItems(scene.d, "overlays"))}
                   onChange={(d) => setScene(scene.id, d)}
+                  playhead={() => preview.current?.shown(scene.id) ?? null}
                 />
               }
               extras={
@@ -457,6 +462,7 @@ export function Editor({
                       onPick={pick(scene.id, overlayItems(scene.d, "overlays"))}
                       onChange={(d) => setScene(scene.id, d)}
                       now={() => preview.current?.now(scene.id) ?? null}
+                      playhead={() => preview.current?.shown(scene.id) ?? null}
                     />
                   </Section>
                 </>

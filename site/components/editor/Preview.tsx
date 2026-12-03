@@ -45,8 +45,17 @@ export function loadingNote(p: Progress | null) {
 export type Handles = { items: Dict[]; picked: number | null; onPick: (i: number | null) => void; onMove: (i: number, o: Dict) => void };
 
 /** what the editor can ask of the preview: play what it shows, pause it */
-/** now: where the preview is in that pane ("intro" or a scene's id), in seconds from its start */
-export type PreviewControls = { play: () => void; pause: () => void; now: (target: string) => number | null };
+/** now: where the preview is in that pane ("intro" or a scene's id), in seconds from its start;
+ *  reveal: the clip (while it's showing that pane) goes to `start` if it's outside start..end; false if
+ *  there's no clip showing */
+export type PreviewControls = {
+  play: () => void;
+  pause: () => void;
+  now: (target: string) => number | null;
+  /** what's on the preview in that pane, in seconds: the clip where it is, else the picture's moment */
+  shown: (target: string) => number | null;
+  reveal: (target: string, start: number, end: number) => boolean;
+};
 
 export function PreviewPane({
   ref,
@@ -361,7 +370,23 @@ export function PreviewPane({
     vid.current?.pause();
     setPlaying(false);
   };
-  useImperativeHandle(ref, () => ({ play: () => void play(), pause, now: (x: string) => (x === target ? t : null) }));
+  // now: what you're looking at, the clip where it is, else where you moved the picture to, else the
+  // scene's start (not the picture's own moment in the middle: a new label there missed the start)
+  useImperativeHandle(ref, () => ({
+    play: () => void play(),
+    pause,
+    now: (x: string) => (x !== target ? null : clipShown ? clipTime : (at ?? 0)),
+    shown: (x: string) => (x !== target ? null : clipShown ? (vid.current?.currentTime ?? clipTime) : current || at !== undefined ? t : null),
+    reveal: (x: string, start: number, end: number) => {
+      const v = vid.current;
+      if (x !== target || !clipShown || !v) return false;
+      if (v.currentTime < start || v.currentTime >= end) {
+        v.currentTime = Math.min(start + 0.4, Math.max(0, (v.duration || start + 0.4) - 0.05));
+        setClipTime(v.currentTime);
+      }
+      return true;
+    },
+  }));
   const toggle = () => (makingHere && !clipShown ? cancel() : clipShown && playing ? pause() : void play());
   // the still's own line: move through the scene
   const scrubber = target && (

@@ -96,6 +96,10 @@ struct OverlayList {
 
     /// the scene's start in the song, in beats: times show in the song's bars, like FL's playlist
     var zero: Double { (d.wrappedValue.num("start_bar") ?? 0) * 4 }
+    /// how long the scene is, in bars
+    var bars: Double { max(0.25, d.wrappedValue.num("bars") ?? 8) }
+    /// it plays a stretch of the song (not a sample on its own)
+    var placed: Bool { d.wrappedValue.num("start_bar") != nil }
 
     func update(_ i: Int, _ f: (inout Dict) -> Void) {
         var list = items
@@ -154,8 +158,12 @@ struct OverlaysSection: View {
         var o: Dict = ["src": .string(src), "x": .number(base.x), "y": .number(base.y), "w": .number(base.w)]
         if src == "label" {                                    // (as wide as its words: no "w")
             o = ["src": .string(src), "text": .string("your words"), "x": .number(base.x), "y": .number(base.y)]
-            if !hook, let at = Stills.shared.at, Stills.shared.shown == target, let beat = studio.info?.beatSeconds, beat > 0 {
-                let b = (at / beat * 4 + 1e-6).rounded(.down) / 4      // where the preview is, to the 16th (up by then)
+            // where you're looking: the clip where it is, else where you moved the picture to, else the
+            // scene's start (not the picture's own moment in the middle: a label there missed the start)
+            let pp = PanePlayer.shared
+            let now = pp.showing && pp.target == target ? pp.time : Stills.shared.chosen[target]
+            if !hook, let at = now, let beat = studio.info?.beatSeconds, beat > 0 {
+                let b = (at / beat * 4 + 1e-6).rounded(.down) / 4      // to the 16th (up by then)
                 if b > 0 { o["at"] = .number(b) }
             }
         }
@@ -309,9 +317,13 @@ private struct OverlayRow: View {
     private func pick(_ on: Bool) {
         withAnimation(Motion.snappy) { stills.picked[target] = on ? i : nil }
         guard on else { return }
-        // the preview goes to a moment it's up, if it isn't up now
-        if let b = stills.boxes.first(where: { $0.i == i }), stills.shown == target, !b.on {
-            let beat = studio.info?.beatSeconds ?? 0.5
+        // the preview goes to a moment it's up, if it isn't up now: the clip, while it's showing
+        let beat = studio.info?.beatSeconds ?? 0.5
+        let pp = PanePlayer.shared
+        if !hook, pp.showing, pp.target == target {
+            let s = (o.num("at") ?? 0) * beat, n = o.num("beats") ?? 0
+            if pp.time < s || (n > 0 && pp.time >= s + n * beat) { pp.seek(min(s + 0.4, max(0, pp.duration - 0.05))) }
+        } else if let b = stills.boxes.first(where: { $0.i == i }), stills.shown == target, !b.on {
             stills.scrub(target, to: (o.num("at") ?? 0) * beat + 0.4)
         }
     }
@@ -401,33 +413,36 @@ private struct OverlayControls: View {
                     }), range: 0...60, step: 0.1, unit: "s", width: 48)
                 }
             } else {
-                let zero = list.zero, at = zero + (o.num("at") ?? 0)    // in the song's beats
-                Field(label: "Starts", help: "The bar and beat it comes in on, as in FL's playlist") {
-                    HStack(spacing: 8) {
-                        Text("Bar").font(Theme.font(12)).foregroundStyle(Theme.muted)
-                        NumberField(value: Binding(get: { floor(at / 4) + 1 }, set: { v in
-                            setAt((v - 1) * 4 + at.truncatingRemainder(dividingBy: 4))
-                        }), range: (floor(zero / 4) + 1)...9999, width: 44)
-                        Text("beat").font(Theme.font(12)).foregroundStyle(Theme.muted)
-                        NumberField(value: Binding(get: { at.truncatingRemainder(dividingBy: 4) + 1 }, set: { v in
-                            setAt(floor(at / 4) * 4 + v - 1)
-                        }), range: 1...4.75, step: 0.25, width: 46)
+                let from = list.zero / 4, to = from + list.bars
+                let s = min(to - 0.25, from + (o.num("at") ?? 0) / 4)
+                let n = o.num("beats") ?? 0
+                let e = n > 0 ? min(to, s + n / 4) : to
+                Field(label: "When", help: "Drag the pink window to when it's up, or its edges to when it comes in and goes, as in FL's playlist") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("\(Self.spot(s)) \u{2192} \(e >= to - 1e-6 ? "the end" : Self.spot(e).lowercased())")
+                            .font(Theme.font(13)).monospacedDigit()
+                        TimeMap(info: list.placed ? studio.info : nil, from: from, to: to,
+                                start: s, end: e, playhead: playhead(from: from, to: to, beat: beat),
+                                change: { setWindow($0, $1, from: from, to: to) },
+                                settled: reveal)
                     }
                 }
             }
-            let n = o.num("beats") ?? 0
-            Field(label: "Stays") {
-                HStack(spacing: 10) {
-                    Segments(selection: Binding(get: { n > 0 }, set: { v in
-                        list.update(i) { if v { $0["beats"] = .number(8) } else { $0.removeValue(forKey: "beats") } }
-                    }), options: [(false, hook ? "Until the drop" : "To the end"), (true, "For")])
-                    if n > 0 {
-                        NumberField(value: Binding(get: { n }, set: { v in list.update(i) { $0["beats"] = .number(max(0.25, v)) } }),
-                                    range: 0.25...512, step: 1, unit: "beats", width: 44)
-                            .transition(.opacity)
+            if hook {
+                let n = o.num("beats") ?? 0
+                Field(label: "Stays") {
+                    HStack(spacing: 10) {
+                        Segments(selection: Binding(get: { n > 0 }, set: { v in
+                            list.update(i) { if v { $0["beats"] = .number(8) } else { $0.removeValue(forKey: "beats") } }
+                        }), options: [(false, "Until the drop"), (true, "For")])
+                        if n > 0 {
+                            NumberField(value: Binding(get: { n }, set: { v in list.update(i) { $0["beats"] = .number(max(0.25, v)) } }),
+                                        range: 0.25...512, step: 1, unit: "beats", width: 44)
+                                .transition(.opacity)
+                        }
                     }
+                    .animation(Motion.quick, value: n > 0)
                 }
-                .animation(Motion.quick, value: n > 0)
             }
             Field(label: "Comes in", help: "How it comes in and goes: pops in with a bounce, fades, slides in from the nearest side, or just cuts") {
                 Segments(selection: text("enter", base.enter), options: [("pop", "Pop"), ("fade", "Fade"), ("slide", "Slide"), ("cut", "Cut")])
@@ -495,10 +510,39 @@ private struct OverlayControls: View {
         return "\(d < 0 ? lo : hi) \(Int(abs(d).rounded()))"
     }
 
-    /// `v` in the song's beats
-    private func setAt(_ v: Double) {
-        let at = v - list.zero
-        list.update(i) { if at <= 0 { $0.removeValue(forKey: "at") } else { $0["at"] = .number(at) } }
+    /// "Bar 105, beat 1": a moment in the song's bars, from 0
+    static func spot(_ b: Double) -> String {
+        let bar = floor(b + 1e-9)
+        return "Bar \(Int(bar) + 1), beat \(String(format: "%g", ((b - bar) * 4 * 100).rounded() / 100 + 1))"
+    }
+
+    /// it's up from `s` to `e` (the song's bars); to the scene's end, it stays to the end
+    private func setWindow(_ s: Double, _ e: Double, from: Double, to: Double) {
+        list.update(i) { o in
+            let at = round4((s - from) * 4)
+            if at <= 0 { o.removeValue(forKey: "at") } else { o["at"] = .number(at) }
+            if e >= to - 1e-6 { o.removeValue(forKey: "beats") } else { o["beats"] = .number(max(0.25, round4((e - s) * 4))) }
+        }
+    }
+
+    /// where the preview is, in the song's bars: the clip's playhead, or the still's moment
+    private func playhead(from: Double, to: Double, beat: Double) -> Double? {
+        let pp = PanePlayer.shared, stills = Stills.shared
+        if pp.showing, pp.target == target { return from + pp.time / beat / 4 }
+        guard stills.shown == target else { return nil }
+        return stills.chosen[target].map { from + $0 / beat / 4 } ?? (from + to) / 2
+    }
+
+    /// after a drag: the preview goes to a moment it's up, if it isn't up now
+    private func reveal() {
+        let beat = studio.info?.beatSeconds ?? 0.5
+        let pp = PanePlayer.shared, stills = Stills.shared
+        let s = (o.num("at") ?? 0) * beat, n = o.num("beats") ?? 0
+        if pp.showing, pp.target == target {
+            if pp.time < s || (n > 0 && pp.time >= s + n * beat) { pp.seek(min(s + 0.4, max(0, pp.duration - 0.05))) }
+        } else if stills.shown == target {
+            stills.scrub(target, to: s + 0.4)
+        }
     }
 
     /// a number of the overlay's; its default leaves the key out

@@ -768,7 +768,9 @@ def stem_prefixes(files) -> list[str]:
 def find_stem_files(proj: Project, stem_dir: str | None = None) -> list[str]:
     """Stem files for a project: the given folder, else a 'stems'-style subfolder plus FL's
     default spot, right next to the .flp as '<name>_Insert 3.wav' / '<name>_Master.wav', where
-    <name> is the project's, or else whatever the newest export there was called."""
+    <name> is the project's, or else whatever the newest export there was called. A plain export
+    of the whole beat there ('<name>.wav', File > Export > Wave file without split mixer tracks)
+    counts too: match_stems takes it as the master."""
     if stem_dir:
         return discover_stems(stem_dir) if os.path.isdir(stem_dir) else []
     files: list[str] = []
@@ -789,7 +791,10 @@ def find_stem_files(proj: Project, stem_dir: str | None = None) -> list[str]:
     if not mine:                                  # exported under another name
         others = stem_prefixes(names)
         mine = named(others[0]) if others else []
-    return files + mine
+    samples = {re.split(r"[\\/]", c.sample_path)[-1].lower() for c in proj.channels.values() if c.sample_path}
+    whole = [f for f in names if os.path.splitext(os.path.basename(f))[0].lower() == proj.name.lower()
+             and os.path.basename(f).lower() not in samples]     # (not a sample that shares its name)
+    return files + mine + whole
 
 
 def match_stems(proj: Project, files: list[str]) -> tuple[dict[int, str], str | None]:
@@ -926,13 +931,14 @@ def build_sources(proj: Project, stem_dir: str | None = None, log=print) -> Sour
         src.mix = np.zeros((length, 2), np.float32)
         src.mix[:min(len(a), length)] = a[:length]
         src.mix_origin = "stem"
+    if master and stems:                          # (fitted against real stems, not placeholder synths)
         src.master_fx = _cached_fit(proj, master, stem_files, lambda: fit_master(src.solo(list(src.channel_audio)), src.mix),
                                     what=(sorted(src.channel_origin.items()), sorted(stems.items())))
         if src.master_fx:
             f = src.master_fx
             log(f"master chain: {f['gain_db']:+.1f} dB into a clipper at {20 * math.log10(f['ceil']):.1f} dBFS"
                 f" (knee {f['knee']:g}), matches your master to {f['residual_db']:.1f} dB")
-    else:
+    if not master:
         src.mix = src.solo(list(src.channel_audio.keys()))
         src.mix_origin = "sum"
         peak = float(np.abs(src.mix).max() or 1.0)

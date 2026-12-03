@@ -56,9 +56,11 @@ It's this same renderer, run by Pyodide in the page (`fltut/web.py`; the page si
 `site/lib/web-render.ts`, `site/public/flipbook-worker.js` and `site/components/editor/`), with the browser
 decoding the audio and video and encoding the MP4. On a Mac, the app:
 
-1. **Optional, for real synth sounds:** in FL, *File ▸ Export ▸ Wave file*, tick **Split mixer tracks**, and leave
-   it saving next to the `.flp` (FL's default) or in a `stems` folder there. It's found automatically. Without stems, samples, drums and
-   loops still render from your own files, and VST channels (Serum etc.) get a placeholder synth.
+1. **Optional, for the real sound:** in FL, *File ▸ Export ▸ Wave file*, and leave it saving next to the `.flp`
+   (FL's default) or in a `stems` folder there. It's found automatically. Tick **Split mixer tracks** for videos that
+   play sounds on their own (tutorial, build-up); a showcase only plays the whole beat, so the plain export
+   (`<project>.wav`) is enough. Without an export, samples, drums and loops still render from your own files, and
+   VST channels (Serum etc.) get a placeholder synth.
 2. Open **Flipbook** (a native Mac app, source in `mac/`). `./make_mac_app.sh` builds it and installs it
    as `/Applications/Flipbook.app`, replacing the one there, so Spotlight finds it (`FLIPBOOK_APP=/path/Flipbook.app`
    installs it somewhere else; an open Flipbook keeps running until you reopen it). Run `mac/make_signing_cert.sh`
@@ -145,7 +147,8 @@ The old Tk window is still there as `python3 -m fltut gui` if the Mac app can't 
 master's effects, so a drums-only section used to be the raw, peaky stems next to your mastered, clipped
 full mix. The renderer now fits your master (how hard it drives into its clipper, and its ceiling) by
 comparing the summed stems with `…_Master.wav`, and runs every soloed sound through it, like soloing it in
-FL with the master on. The fit is cached until the project or exports change. Off for the whole plan with
+FL with the master on. The fit is cached until the project or exports change, and needs the split stems (a
+plain export of the whole beat has nothing to fit against). Off for the whole plan with
 `"master": false`, or per scene (Settings / a scene's Sound section in the app). It copies the clipping and
 limiting, not EQ or stereo effects on the master.
 

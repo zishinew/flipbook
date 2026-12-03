@@ -15,6 +15,7 @@ from PIL import Image
 
 from . import audio as A
 from . import boil, flp, views
+from . import plan as planmod
 from . import motion as M
 from . import overlays as O
 from . import reactions as R
@@ -109,11 +110,12 @@ def scene_gain(ctx: Ctx, spec: dict, knob: bool = True) -> float:
     """the gain that brings the scene's own stretch of audio to its loudness target (times its
     volume knob). Perceived loudness (LUFS), not RMS: RMS is mostly the 808, so a full beat matched
     by it sounds quieter than a lone melody at the same number."""
-    if id(spec) not in ctx._gains:
+    got = ctx._gains.get(id(spec))
+    if got is None or got[0] is not spec:             # (kept with its spec: an id can be reused)
         full, s0, target, n = _source(ctx, spec)
         lufs = A.lufs(master_fx(ctx, spec)(_cut(full, s0, s0 + n)))
-        ctx._gains[id(spec)] = min(10 ** ((target - lufs) / 20), 10 ** (18 / 20))
-    g = ctx._gains[id(spec)]
+        got = ctx._gains[id(spec)] = (spec, min(10 ** ((target - lufs) / 20), 10 ** (18 / 20)))
+    g = got[1]
     return g * db_gain(spec) if knob else g
 
 
@@ -129,6 +131,22 @@ def scene_audio(ctx: Ctx, spec: dict, pre: float = 0.0, gain: float | None = Non
     npre = int(round(pre * SR))
     play = A.soft_limit(fx(_cut(full, s0 - npre, s0 + n)) * g)
     return play.astype(np.float32), seg
+
+
+def scene_raw(ctx: Ctx, spec: dict) -> np.ndarray:
+    """the scene's own sounds over its bars, for its waveform (a stacked scene plays more than it shows)"""
+    full, s0, target, n = _source(ctx, spec)
+    return master_fx(ctx, spec)(_cut(full, s0, s0 + n))
+
+
+def with_stacks(specs: list[dict]) -> list[dict]:
+    """the scenes as they play: one that stacks ("stack") plays everything the scene before it plays
+    too (plan.stacked_audio)"""
+    out = []
+    for i, s in enumerate(specs):
+        a = planmod.stacked_audio(specs, i)
+        out.append(s if a == s.get("audio", "mix") else {**s, "audio": a})
+    return out
 
 
 def scene_tail(ctx: Ctx, spec: dict, gain: float, secs: float) -> np.ndarray:
@@ -217,7 +235,8 @@ def pre_drop_gain(spec: dict, n: int) -> np.ndarray:
 
 
 def build_scenes(ctx: Ctx, log=print, prepare: bool = True):
-    specs = [s for s in ctx.plan["scenes"] if not s.get("skip")]
+    shown = [s for s in ctx.plan["scenes"] if not s.get("skip")]
+    specs = ctx.playing = with_stacks(shown)          # (kept on ctx: the gains are cached by them)
     scenes = []
     carry = ring = None
     for idx, spec in enumerate(specs):
@@ -226,9 +245,24 @@ def build_scenes(ctx: Ctx, log=print, prepare: bool = True):
         pre = float(spec.get("pre_roll", 0.25)) if (idx == 0 and spec.get("intro_text")) else 0.0
         nxt = specs[idx + 1] if idx + 1 < len(specs) else None
         into = bool(nxt is not None and nxt.get("seamless"))         # runs straight into the next scene
-        # runs on at the next scene's loudness match, so nothing jumps at the cut; its own knob on top
-        gain = scene_gain(ctx, nxt, knob=False) * db_gain(spec) if into else None
+        # runs on at the loudness match of where the run of seamless scenes ends (the drop, the whole
+        # beat), so nothing jumps at a cut and a build-up's sounds come in at their level in the beat;
+        # its own knob on top
+        end = idx + 1
+        while into and end + 1 < len(specs) and specs[end + 1].get("seamless"):
+            end += 1
+        gain = scene_gain(ctx, specs[end], knob=False) * db_gain(spec) if into else None
+        top = idx                                     # a build-up: the scenes that stack on each other
+        while top + 1 < len(specs) and specs[top + 1].get("stack"):
+            top += 1
+        if top > idx or spec.get("stack"):            # all at the level the last (and fullest) one has
+            g = scene_gain(ctx, specs[top], knob=False)   # in the beat: each sound comes in at its level
+            if isinstance(specs[top].get("audio", "mix"), list):
+                g = min(g * 10 ** (SOLO_UNDER / 20), 10 ** (18 / 20))
+            gain = g * db_gain(spec)
         play, raw = scene_audio(ctx, spec, pre, gain)
+        if k == "waveform" and spec is not shown[idx]:               # its own sound, not what it stacks on
+            raw = scene_raw(ctx, shown[idx])
         if k == "playlist" and spec.get("style") == "cam":
             from .camview import CameraPlaylistView
             v = CameraPlaylistView(ctx, spec, idx)

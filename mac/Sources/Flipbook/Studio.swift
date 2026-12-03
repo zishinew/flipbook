@@ -213,7 +213,8 @@ final class Studio {
                 }
                 step("Planning from bars \(section.0 + 1)\u{2013}\(section.1)")
                 let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("fltut-new-\(UUID().uuidString).json")
-                _ = try await Backend.run(["plan", url.path, "--out", tmp.path, "--section", "\(section.0 + 1)-\(section.1)"])
+                _ = try await Backend.run(["plan", url.path, "--out", tmp.path, "--section", "\(section.0 + 1)-\(section.1)",
+                                           "--type", VideoType.normal(Template.saved?.str("type"))])
                 try load(tmp, inspecting: false, fresh: true)
                 planURL = nil                                   // untitled until saved
                 let base = url.deletingPathExtension().lastPathComponent + " tutorial"
@@ -292,18 +293,36 @@ final class Studio {
             repicking = found
         }
         guard let s = picked, s.0 != section?.0 || s.1 != section?.1 else { return }
+        await replan(s, type: videoType, toIntro: true)
+    }
+
+    /// the kind of video the scenes were planned as (fltut plan --type)
+    var videoType: String { VideoType.normal(top.str("type")) }
+
+    /// another kind of video: the scenes planned again as it, from the same bars
+    @MainActor
+    func changeType(_ type: String) async {
+        guard type != videoType, info != nil, sectionWaiter == nil, !busy, !replanning, let s = section else { return }
+        await replan(s, type: type, toIntro: false)
+    }
+
+    /// the scenes planned again from bars s as that kind of video (the intro and the plan's settings stay)
+    @MainActor
+    private func replan(_ s: (Int, Int), type: String, toIntro: Bool) async {
+        guard let flp = projectPath else { return }
         replanning = true
         defer { replanning = false }
         do {
             let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("fltut-replan-\(UUID().uuidString).json")
-            _ = try await Backend.run(["plan", flp, "--out", tmp.path, "--section", "\(s.0 + 1)-\(s.1)"])
+            _ = try await Backend.run(["plan", flp, "--out", tmp.path, "--section", "\(s.0 + 1)-\(s.1)", "--type", type])
             guard case .object(let d) = try JSONDecoder().decode(JSON.self, from: Data(contentsOf: tmp)) else { return }
             try? FileManager.default.removeItem(at: tmp)
             let raw = d["scenes"]?.array?.compactMap(\.object) ?? []
             withAnimation(Motion.snappy) {
                 scenes = raw.map { SceneItem(d: $0.filter { !introKeys.contains($0.key) }) }
                 top["section"] = d["section"] ?? .array([.number(Double(s.0)), .number(Double(s.1))])
-                pane = .intro
+                top["type"] = .string(type)
+                if toIntro { pane = .intro } else if case .scene = pane { pane = .intro }
             }
         } catch {
             alert = "Couldn't plan from bars \(s.0 + 1)\u{2013}\(s.1):\n\(error.localizedDescription)"
@@ -708,15 +727,34 @@ final class Studio {
         } else {
             guard let i = scenes.firstIndex(where: { $0.id.uuidString == target }), i < sc.count else { return nil }
             one = sc[i].filter { !introKeys.contains($0.key) }
+            one["audio"] = playing(scenes[i].id)                // (a build-up's sounds under it too)
             name = "\u{201C}" + (scenes[i].d.str("title") ?? "scene").replacingOccurrences(of: "\n", with: " ") + "\u{201D}"
         }
         one.removeValue(forKey: "skip")
+        one.removeValue(forKey: "stack")
         one.removeValue(forKey: "seamless")
         d["scenes"] = .array([.object(one)])
         d["fps"] = .number(30)
         d["quick"] = .bool(true)
         d.removeValue(forKey: "video")
         return (d, name)
+    }
+
+    /// what scene `id` plays: its own sounds, plus (when it stacks) everything the scene before it in
+    /// the video plays (fltut/plan.py stacked_audio)
+    func playing(_ id: UUID) -> JSON? {
+        let inc = scenes.filter { $0.d.flag("skip") != true }
+        guard let i = inc.firstIndex(where: { $0.id == id }) else { return scenes.first { $0.id == id }?.d["audio"] }
+        return Self.stacked(inc.map(\.d), i)
+    }
+
+    static func stacked(_ list: [Dict], _ i: Int) -> JSON {
+        let own = list[i]["audio"] ?? .string("mix")
+        guard i > 0, list[i].flag("stack") == true, let mine = own.ints else { return own }
+        let under = stacked(list, i - 1)
+        if under.string == "mix" { return .string("mix") }
+        guard let u = under.ints else { return own }
+        return .ints(Set(mine).union(u).sorted())
     }
 
     /// what a preview clip is made from, to tell whether it's still right

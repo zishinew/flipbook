@@ -34,6 +34,21 @@ struct SettingsEditor: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            EditorSection(title: "Video") {
+                Field(label: "Kind", help: "Plans the scenes again as this kind of video, from the same part of the song. The intro and this page stay.") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 10) {
+                            Segments(selection: Binding(get: { studio.videoType }, set: { v in
+                                Task { await studio.changeType(v) }
+                            }), options: VideoType.all)
+                            .disabled(studio.info == nil || studio.busy || studio.replanning)
+                            if studio.replanning { ProgressView().controlSize(.mini) }
+                        }
+                        Text(VideoType.help(studio.videoType)).font(Theme.font(12)).foregroundStyle(Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
             EditorSection(title: "Look") {
                 Field(label: "Colour", help: "The one colour the video is drawn in: titles, clips, notes, the visualizer, the petals.") {
                     AccentPicker(hex: Binding(get: { s.str("accent") }, set: { v in
@@ -114,7 +129,7 @@ struct SettingsEditor: View {
             }
             EditorSection(title: "New projects") {
                 let mine = Template.of(s)
-                Field(label: "Defaults", help: "New projects start with this page\u{2019}s look, sizes, sound and video settings.") {
+                Field(label: "Defaults", help: "New projects start as this kind of video, with this page\u{2019}s look, sizes, sound and video settings.") {
                     HStack(spacing: 14) {
                         Button(template == mine ? "Saved as your defaults" : "Save as my defaults") {
                             Template.save(mine)
@@ -180,7 +195,7 @@ struct SizeSlider: View {
 /// your defaults for new projects: the Look & settings page's settings (not the project's files),
 /// kept in the app's preferences
 enum Template {
-    static let keys = ["accent", "look", "boil", "peek_eye", "peek_size", "master", "gap", "fade", "fade_in",
+    static let keys = ["type", "accent", "look", "boil", "peek_eye", "peek_size", "master", "gap", "fade", "fade_in",
                        "fps", "x264_preset", "crf"] + PartSize.all.map(\.key)
 
     static func of(_ top: Dict) -> Dict { top.filter { keys.contains($0.key) } }
@@ -203,6 +218,21 @@ enum Template {
     static func apply(to top: inout Dict) {
         guard let t = saved else { return }
         for k in keys { top[k] = t[k] }
+    }
+}
+
+/// the kinds of video a plan starts as (fltut/plan.py TYPES, "type" in the plan)
+enum VideoType {
+    static let all: [(String, String)] = [("tutorial", "Tutorial"), ("buildup", "Build-up"), ("showcase", "Showcase")]
+
+    static func normal(_ t: String?) -> String { all.contains { $0.0 == t } ? t! : "tutorial" }
+
+    static func help(_ t: String?) -> String {
+        switch normal(t) {
+        case "buildup": return "The hook, then the sounds stacking up one by one with no gaps, into the whole beat."
+        case "showcase": return "The hook, then the playlist of the part of the song, the whole beat playing."
+        default: return "The hook, then each instrument, loop and the drums on its own, then the whole beat."
+        }
     }
 }
 

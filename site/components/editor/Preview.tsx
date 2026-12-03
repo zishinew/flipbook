@@ -6,7 +6,7 @@
 import { friendly } from "@/lib/friendly";
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { Dict, LiveClip, OverlayBox, Progress, Still, StillRequest } from "@/lib/web-render";
-import { clipPlan, flag, num, sceneTitle, str, toPlan, type Draft } from "@/lib/plan";
+import { alone, clipPlan, flag, num, sceneTitle, str, toPlan, type Draft } from "@/lib/plan";
 import { presetOf } from "./Overlays";
 import { Range, Spinner, textButton, useStored } from "./ui";
 import { stop, useLoading, useStudio } from "./studio";
@@ -21,7 +21,7 @@ export function stillRequest(draft: Draft, pane: string): Ask | null {
     const last = included.length > 0 && included[included.length - 1].id === item.id;
     return {
       target: item.id,
-      req: { scene: item.d, intro: false, last, width: 600 },
+      req: { scene: alone(draft, item.id, item.d), intro: false, last, width: 600 },
     };
   }
   const first = included[0] ?? draft.scenes[0];
@@ -45,7 +45,8 @@ export function loadingNote(p: Progress | null) {
 export type Handles = { items: Dict[]; picked: number | null; onPick: (i: number | null) => void; onMove: (i: number, o: Dict) => void };
 
 /** what the editor can ask of the preview: play what it shows, pause it */
-export type PreviewControls = { play: () => void; pause: () => void };
+/** now: where the preview is in that pane ("intro" or a scene's id), in seconds from its start */
+export type PreviewControls = { play: () => void; pause: () => void; now: (target: string) => number | null };
 
 export function PreviewPane({
   ref,
@@ -359,7 +360,7 @@ export function PreviewPane({
     vid.current?.pause();
     setPlaying(false);
   };
-  useImperativeHandle(ref, () => ({ play: () => void play(), pause }));
+  useImperativeHandle(ref, () => ({ play: () => void play(), pause, now: (x: string) => (x === target ? t : null) }));
   const toggle = () => (makingHere && !clipShown ? cancel() : clipShown && playing ? pause() : void play());
   // the still's own line: move through the scene
   const scrubber = target && (
@@ -594,12 +595,21 @@ const FRAME = 1080 / 1920;
 function OverlayHandles({ handles, boxes }: { handles: Handles; boxes: OverlayBox[] }) {
   const { items, picked, onPick, onMove } = handles;
   const layer = useRef<HTMLDivElement>(null);
-  const grab = useRef<{ i: number; resize: boolean; x: number; y: number; w: number; px: number; py: number; moved: boolean } | null>(null);
+  const grab = useRef<{ i: number; resize: boolean; x: number; y: number; w: number; px: number; py: number; moved: boolean; size?: number } | null>(null);
   const [guide, setGuide] = useState<{ x: boolean; y: boolean } | null>(null);
   // its height over its width as fractions of the frame: as the engine drew it, else the preset's shape
   const ratio = (i: number) => {
     const b = boxes.find((x) => x.i === i);
     return b && b.w > 0 ? b.h / b.w : presetOf(str(items[i], "src")).aspect * FRAME;
+  };
+  // a label's width and height: as the engine drew it, else a guess from its words
+  const labelSize = (i: number, o: Dict): [number, number] => {
+    const b = boxes.find((x) => x.i === i);
+    if (b && b.w > 0) return [b.w, b.h];
+    const k = num(o, "size", 1);
+    const lines = str(o, "text").split("\n");
+    const longest = Math.max(1, ...lines.map((l) => l.length));
+    return [(longest * 0.52 * 62 * k) / 1080, ((Math.max(1, lines.length) * 1.23 - 0.2) * 62 * k) / 1920];
   };
   const rects = items
     .map((o, i) => {
@@ -607,8 +617,9 @@ function OverlayHandles({ handles, boxes }: { handles: Handles; boxes: OverlayBo
       const base = presetOf(str(o, "src"));
       const x = num(o, "x", base.x);
       const y = num(o, "y", base.y);
-      const w = num(o, "w", base.w);
-      const h = w * ratio(i);
+      let w = num(o, "w", base.w);
+      let h = w * ratio(i);
+      if (o.src === "label") [w, h] = labelSize(i, o);   // as wide as its words
       return { i, x, y, w, h, l: x - w / 2, t: y - h / 2 };
     })
     .filter((r): r is NonNullable<typeof r> => !!r);
@@ -624,7 +635,7 @@ function OverlayHandles({ handles, boxes }: { handles: Handles; boxes: OverlayBo
         const p = at(e);
         const sel = rects.find((r) => r.i === picked);
         if (sel && Math.hypot((p.fx - (sel.l + sel.w)) * p.w, (p.fy - (sel.t + sel.h)) * p.h) < 12) {
-          grab.current = { i: sel.i, resize: true, x: sel.x, y: sel.y, w: sel.w, px: p.fx, py: p.fy, moved: false };
+          grab.current = { i: sel.i, resize: true, x: sel.x, y: sel.y, w: sel.w, px: p.fx, py: p.fy, moved: false, size: num(items[sel.i], "size", 1) };
         } else {
           const hit = [...rects].reverse().find((r) => p.fx >= r.l && p.fx <= r.l + r.w && p.fy >= r.t && p.fy <= r.t + r.h);
           if (!hit) return;
@@ -640,7 +651,10 @@ function OverlayHandles({ handles, boxes }: { handles: Handles; boxes: OverlayBo
         if (!g.moved && Math.hypot((p.fx - g.px) * p.w, (p.fy - g.py) * p.h) < 2) return;
         g.moved = true;
         const o = items[g.i];
-        if (g.resize) {
+        if (g.resize && o.src === "label") {           // a label: its words bigger
+          const k = Math.min(4, Math.max(0.2, ((g.size ?? 1) * 2 * Math.abs(p.fx - g.x)) / Math.max(g.w, 1e-3)));
+          onMove(g.i, { ...o, size: Math.round(k * 20) / 20 });
+        } else if (g.resize) {
           const w = Math.min(2, Math.max(0.03, Math.max(2 * Math.abs(p.fx - g.x), (2 * Math.abs(p.fy - g.y)) / Math.max(ratio(g.i), 1e-3))));
           onMove(g.i, { ...o, w: r3(w) });
         } else {

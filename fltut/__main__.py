@@ -62,6 +62,9 @@ def _plan_args(p: argparse.ArgumentParser):
     p.add_argument("--final-bars", type=int, default=12)
     p.add_argument("--section", help="the bars the instrument, loop and drum scenes come from, as FL numbers them: "
                                      "'17-32' (the drop, say). Left out, each comes from where it first plays")
+    p.add_argument("--type", default="tutorial", choices=planmod.TYPES,
+                   help="tutorial: each sound on its own; buildup: the sounds stacking up with no gaps into the "
+                        "whole beat; showcase: the playlist of the section, the whole beat playing")
     p.add_argument("--out")
 
 
@@ -81,7 +84,7 @@ def _make_plan(a) -> dict:
     pl = planmod.make_plan(proj, hook=a.hook, credits=a.credits, loop_credit=a.loop_credit,
                            preview_bars=a.preview_bars, element_bars=a.element_bars,
                            drum_bars=a.drum_bars, final_bars=a.final_bars, fps=a.fps, stem_dir=a.stems,
-                           gap=a.gap, section=parse_section(a.section))
+                           gap=a.gap, section=parse_section(a.section), kind=a.type)
     v = pl["scenes"][0].get("intro_voice") if pl["scenes"] else None
     print(f"intro voice: {os.path.basename(v)}" if v else
           f"no voice line matches {a.hook!r}: add an mp3 named like 'miku {a.hook}.mp3' to fltut/voices")

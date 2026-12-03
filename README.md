@@ -22,6 +22,19 @@ From that it builds the scenes on its own:
 | **hard hitting drums + atmospheric sounds** | playlist, drum/fx tracks only | drums + fx, solo |
 | **final beat!** (+ credits) | playlist + visualizer | full mix, 12 bars, slow fade out |
 
+That's the **tutorial**, one of three kinds of video (`"type"` in the plan, `fltut plan --type`, or **Kind**
+at the top of Look & settings, which plans the scenes again from the same part of the song):
+
+- **Tutorial**: the table above.
+- **Build-up**: the hook, then the same bars over and over with one sound added each time (loops, then each
+  instrument as it comes in, then the drums), no gaps, into the whole beat. Each layer is `"stack": true`
+  (it plays everything the scene before it plays, plus its own sounds) and `"seamless": true`; the levels
+  rise layer by layer up to the full beat.
+- **Showcase**: the hook, then the playlist of the part of the song, the whole beat playing.
+
+They're only starting points: every scene can be changed, added or taken out, so a showcase can become a
+tutorial, or a "how to" with labels and the camera aimed at what you're talking about.
+
 ## Why it's an app, not a plugin on the master
 
 A VST/FL plugin on the master only receives the summed audio. FL doesn't give plugins the notes, patterns,
@@ -91,7 +104,8 @@ decoding the audio and video and encoding the MP4. On a Mac, the app:
      play in the scene's bars are greyed, with the bar they first play at on hover; ticking one moves the
      bars to where it first plays (the start of its 4-bar phrase). `fltut sounds <flp> [--stems DIR]`
      makes the same previews and prints them as JSON. **In & out:** build / drop / cut, silence, fade,
-     carrying straight on from the scene before, drop FX and build-up FX. **Extras:** visualizers (the
+     carrying straight on from the scene before, drop FX and build-up FX; **Build-up** (*Over the scene
+     before*) plays it over everything the scene before plays, with no gap. **Extras:** visualizers (the
      playlist's waveform box and its size, and any number more of six kinds; see Visualizers below), the playlist's
      sakura, reactions (memes with their sound) and overlays (GIFs, videos and drawn loops over the
      scene; see Overlays below). The whole scene as JSON is in the scene's ⋯ menu.
@@ -100,12 +114,12 @@ decoding the audio and video and encoding the MP4. On a Mac, the app:
      **Voice**, the line (with play), its volume and effects, and the EQ folded under them; **Into the
      drop**, how many beats the beat fades in for before the drop; **Extras**, visualizers and overlays
      over the hook (until the drop unless you give it a length).
-   - **Look & settings:** anything wrong first (missing samples), then the look (colour: six to pick from
+   - **Look & settings:** anything wrong first (missing samples), then the kind of video (see above), then the look (colour: six to pick from
      or any colour; style: Filled, Outline, Tint or Mono; hand-drawn wobble; the mascot; *Sizes*, folded:
      the title, credit, screen and waveform box for the whole video), the sound (master chain, the silence
      between scenes, fades folded), the video file (where it saves, 30/60 fps, final or draft), the
      project's files (.flp, stems folder), and **Save as my defaults**: new projects start with this page's
-     look, sizes, sound and video settings (*Forget my defaults* goes back to Flipbook's). The web app keeps
+     kind of video, look, sizes, sound and video settings (*Forget my defaults* goes back to Flipbook's). The web app keeps
      its defaults in the browser.
    - **Preview** (the column on the right; ⌥⌘P hides it): the scene you're editing as it will look in the
      video, redrawn a moment after each change. Drag the line under it to move through the scene (bar and
@@ -141,6 +155,7 @@ python3 -m fltut make ~/prod/wip/flower/flower.flp --credits "@yearofziova + @_s
 python3 -m fltut info  project.flp          # what was read + planned scenes
 python3 -m fltut plan  project.flp          # write the plan JSON only, edit it, then:
 python3 -m fltut plan  project.flp --section 17-32   # instruments, loops and drums from bars 17-32 (the drop)
+python3 -m fltut plan  project.flp --type buildup    # tutorial (default), buildup or showcase
 python3 -m fltut render "project tutorial.json"
 python3 -m fltut render plan.json --audio-only --out x.wav   # just the soundtrack
 python3 -m fltut inspect project.flp --json               # what the Mac app offers as choices
@@ -151,7 +166,7 @@ python3 -m fltut voice plan.json --spectrum               # its spectrum going i
 
 Plan JSON knobs per scene: `title`, `subtitle`, `start_bar`, `bars`, `audio` (`"mix"`, `"sample"`, or a list of
 channel indexes), `tracks`, `visible_bars` (zoom), `flower`, `visualizer`, `enter` (`"cut"` or `"pop"`), `gap`,
-`fade_out`, `skip`, `style` (`"cam"`, `"3d"`), `shot_bars`, `playhead`, `title_gap`, `ring_out`, `seamless`,
+`fade_out`, `skip`, `style` (`"cam"`, `"3d"`), `shot_bars`, `aims` (see below), `playhead`, `title_gap`, `ring_out`, `seamless`, `stack`,
 `drop_fx`, `drop_fx_bar`, `gain_db` (the scene's volume on top of the automatic level match), `master` (false: skip the master chain),
 `reactions` (`[{"name", "at", "db", "where", "image", "sound", "size", "duck"}]`, see below; `"reaction": "name"` for one, a bar in),
 `overlays` (`[{"src", "x", "y", "w", "at", "beats", "enter", "blend", "opacity", "rotate", "flip", "speed", "feather", "wobble", "seed", "bars", "off"}]`, see below; the visualizers are in it too); on the first scene `intro_overlays` (the same, over the hook), `hook_accent` (the key word, or a list of them; `[]` for none; unset: the word after "make"), `hook_images` (`[{"word", "path",
@@ -209,6 +224,12 @@ notes. The playhead sits at the very left (`"playhead": 0.03`), the title has ro
 (`title_gap`), and the visualizer is the pink box with the white waveform under it. Angles are in
 `fltut/camview.py`.
 
+**Aiming the camera**: a camera scene's **Aim at** points it at one pattern for a while instead of its usual
+angles: it whips in to a close angle on that track, follows the clip just ahead of the playhead, and whips back
+out. Pick the pattern, the bar and beat it starts on (the song's bars, as in FL), how many beats it holds and
+how close it gets. In JSON: `"aims": [{"track", "at" (beats from the scene's start), "beats" (8), "zoom" (1;
+0.5 to 2), "bar", "off"}]`.
+
 **Drums into the final beat**: the drums scene ends on a drop the song builds into (its own risers,
 transitions, crashes and rolls, found by name), and the final beat follows with `"seamless": true`: no gap,
 no fade, the drums keep playing at the same level and the rest of the beat comes in. The build-up channels
@@ -216,7 +237,7 @@ are listed in the drums scene's `"ring_out"`; their tails ring on over the start
 lands like the drop.
 
 **Reactions**: a meme and its sound effect on a scene, like a reaction to the sound that just came in
-(each scene's **Reactions** in the app: pick one, the bar and beat it lands on, its volume and where it sits;
+(each scene's **Reactions** in the app: pick one, the bar and beat it lands on (the song's bars, as in FL), its volume and where it sits;
 **Play** previews the sound). The sound is mixed in at -6 dBFS peak plus `db`, with the music dipping 3 dB under
 it (`duck`); the picture pops in on it with an overshoot and a tilt, holds while it plays and pops out, boiling
 on its own. It goes under the FL picture (in the biggest empty space below it for as long as it's up, shrunk
@@ -225,8 +246,11 @@ higher or lower in the space, tilted its own way. `where` puts it in the middle,
 `fltut/assets/reactions/`: a `.wav` and a picture (`.png`, `.jpg`, `.webp`, `.gif`) with the same name; drop in a
 pair to add one. `image` / `sound` on a reaction use your own file instead.
 
-**Overlays**: your own GIFs, videos and pictures, or a preset, laid over a scene where you put them (each scene's
-**Overlays** tab, and the intro's). **Add an overlay** offers the presets, drawn in the page's pink and boiling like
+**Overlays**: your own GIFs, videos and pictures, labels, or a preset, laid over a scene where you put them (each scene's
+**Overlays** tab, and the intro's). **Add a label or overlay** offers **Label** first: your own words in the titles'
+type, boiling with the page, starting where the preview is, in one of three looks (plain pink, white on a pink
+box, dark), any number of lines, sized by dragging its corner (`{"src": "label", "text", "style": "plain" | "box" |
+"ink", "size"}`, 1 = the titles' size; no `w`, it's as wide as its words). Then the presets, drawn in the page's pink and boiling like
 it: **Sakura** (the dithered flower, spinning), **Falling petals**, **Sparkles**, **Hearts** and **Music notes**
 (drifting up), **Confetti**, **Circle it**, **Arrow** and **Underline** (they draw themselves on, for pointing at a
 part of the FL picture), **Burst** (lines that pop out on every beat) and **Record** (a spinning vinyl); the three
@@ -235,7 +259,7 @@ grade, across the top with their edges melting into the page); and **Your own GI
 (`.gif .webp .png .apng .jpg`, `.mp4 .mov .m4v .webm`; a `.webm` or `.mov` keeps its see-through parts).
 Pick one in the list to set it up: where its middle goes and its size (or drag it about on the preview, and drag
 the pink square at its corner to size it; it snaps to the middle), the bar and beat it comes in on and how long
-it stays (to the end of the scene, or a number of beats), how it comes in and goes (pop, fade, slide in from the
+it stays (to the end of the scene, or a number of beats; bars are the song's, as in FL), how it comes in and goes (pop, fade, slide in from the
 nearest side, cut), blend (multiply: white goes see-through; screen: black does), opacity, turn, mirror, speed,
 soft edges, **Boil with the page** for your own files (drawn under the page's wobble), **Shuffle** for the
 presets made of many little things, the eye to leave one out. Clicking one on the preview picks it. They're drawn

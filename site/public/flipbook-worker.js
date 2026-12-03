@@ -20,11 +20,13 @@ from fltut import web
 def open_project(args):
     a = json.loads(args)
     return json.dumps({"info": web.project_info(a["project"]),
-                       "plan": web.plan_project(a["project"], fps=int(a.get("fps") or 60))})
+                       "plan": web.plan_project(a["project"], fps=int(a.get("fps") or 60),
+                                                kind=a.get("type") or "tutorial")})
 
 def plan(args):
     a = json.loads(args)
-    return json.dumps(web.plan_project(a["project"], fps=int(a.get("fps") or 60), section=a.get("section")))
+    return json.dumps(web.plan_project(a["project"], fps=int(a.get("fps") or 60), section=a.get("section"),
+                                       kind=a.get("type") or "tutorial"))
 
 def needs(plan_json):
     web.reset()
@@ -147,13 +149,13 @@ const handlers = {
   },
 
   // the project's sounds, tracks, patterns and voice lines, and the plan it suggests
-  open({ project, fps }) {
-    return { result: JSON.parse(api.get("open_project")(JSON.stringify({ project, fps }))) };
+  open({ project, fps, kind }) {
+    return { result: JSON.parse(api.get("open_project")(JSON.stringify({ project, fps, type: kind }))) };
   },
 
   // the suggested plan, with its scenes from `section` ([first bar, end bar))
-  plan({ project, section, fps }) {
-    return { result: JSON.parse(api.get("plan")(JSON.stringify({ project, section, fps }))) };
+  plan({ project, section, fps, kind }) {
+    return { result: JSON.parse(api.get("plan")(JSON.stringify({ project, section, fps, type: kind }))) };
   },
 
   // the audio a plan plays (forgetting the last render's)

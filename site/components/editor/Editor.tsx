@@ -5,7 +5,7 @@
    with a play button. The plan is kept here as a Draft (lib/plan.ts). */
 import { useRef, useState } from "react";
 import type { Dict, Info, OverlayBox } from "@/lib/web-render";
-import { channelName, duplicate, estimateSeconds, ints, kindName, newScene, num, sceneTitle, settle, str, type Draft } from "@/lib/plan";
+import { channelName, duplicate, estimateSeconds, ints, kindName, newScene, num, playingAudio, sceneTitle, settle, str, type Draft } from "@/lib/plan";
 import { IntroEditor } from "./IntroEditor";
 import { ListenBar, PreviewPane, loadingNote, useListen, type Handles, type PreviewControls } from "./Preview";
 import { OverlaysSection, overlayItems, storeOverlays } from "./Overlays";
@@ -44,7 +44,8 @@ export function Editor({
   pane: Pane;
   onPane: (p: Pane) => void;
   planning: boolean;
-  onReplan: (section: [number, number]) => void;
+  /** plan the scenes again: from other bars, or (null) the same ones as another kind of video */
+  onReplan: (section: [number, number] | null, type?: string) => void;
   onRender: () => void;
   /** the video's being made (Make my video waits) */
   making?: boolean;
@@ -380,7 +381,13 @@ export function Editor({
             />
           ) : pane === "settings" ? (
             <div className="flex flex-col gap-10">
-              <SettingsEditor top={draft.top} info={info} onChange={(top) => onDraft({ ...draft, top })} />
+              <SettingsEditor
+                top={draft.top}
+                info={info}
+                onChange={(top) => onDraft({ ...draft, top })}
+                onType={(t) => onReplan(null, t)}
+                planning={planning}
+              />
               <Section title="Plan file">
                 <p className="-mt-2 text-[13px] text-faint">Your edits are kept in this browser. Save them as a file to open on another computer or in the Mac app.</p>
                 <div className="flex flex-wrap gap-3">
@@ -413,6 +420,7 @@ export function Editor({
               first={sceneIndex === firstIn}
               info={info}
               top={draft.top}
+              playing={playingAudio(draft, scene.id)}
               tab={tab}
               onTab={setTab}
               onChange={(d) => setScene(scene.id, d)}
@@ -444,6 +452,7 @@ export function Editor({
                       picked={picked[scene.id] ?? null}
                       onPick={pick(scene.id, overlayItems(scene.d, "overlays"))}
                       onChange={(d) => setScene(scene.id, d)}
+                      now={() => preview.current?.now(scene.id) ?? null}
                     />
                   </Section>
                 </>

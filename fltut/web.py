@@ -268,7 +268,7 @@ def _windowed(name):
 
 
 # ---------------------------------------------------------------------------- the video's sounds, shared
-MEMO_FUNCS = ("scene_audio", "scene_tail", "scene_ring", "drop_fx", "scene_gain")
+MEMO_FUNCS = ("scene_audio", "scene_tail", "scene_ring", "drop_fx", "scene_gain", "scene_raw")
 _memo: dict | None = None          # being recorded (the worker that loads the audio)
 _given: dict | None = None         # recorded elsewhere (every other worker)
 
@@ -376,12 +376,14 @@ def voice_for(hook: str) -> str | None:
     return max(lines, key=lambda kp: len(kp[0]))[1] if lines else None
 
 
-def plan_project(project: str, hook: str = HOOK, fps: int = 60, section=None, credits: str = "") -> dict:
+def plan_project(project: str, hook: str = HOOK, fps: int = 60, section=None, credits: str = "",
+                 kind: str = "tutorial") -> dict:
     """the plan the Mac app would suggest: the scenes from `section` ([first bar, end bar), from 0),
     or from the drop without one"""
     proj = flp.load(project)
     sec = (int(section[0]), int(section[1])) if section else planmod.suggest_section(proj)
-    pl = planmod.make_plan(proj, hook=hook, credits=credits, fps=fps, section=sec if sec[1] > sec[0] else None)
+    pl = planmod.make_plan(proj, hook=hook, credits=credits, fps=fps, section=sec if sec[1] > sec[0] else None,
+                           kind=kind)
     return edit(pl, hook=hook)
 
 

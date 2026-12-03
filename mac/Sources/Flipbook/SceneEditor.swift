@@ -30,7 +30,7 @@ struct SceneEditor: View {
                         VStack(alignment: .leading, spacing: 30) {    // (a tab with several sections lays them out)
                             switch tab {
                             case .picture: PictureSection(d: d, info: info, kind: kind)
-                            case .sound: SoundSection(d: d, info: info, kind: kind, plan: studio.topBinding)
+                            case .sound: SoundSection(d: d, info: info, kind: kind, plan: studio.topBinding, id: id)
                             case .transition: TransitionSection(d: d, info: info, first: n == 1, plan: studio.topBinding)
                             case .extras: ExtrasSection(d: d, info: info, kind: kind, id: id)
                             }
@@ -235,10 +235,12 @@ struct SongSection: View {
 // MARK: sound
 
 struct SoundSection: View {
+    @Environment(Studio.self) private var studio
     let d: Binding<Dict>
     let info: ProjectInfo
     let kind: String
     let plan: Binding<Dict>
+    var id: UUID?
 
     private enum Source: String { case mix, sounds, sample }
 
@@ -264,6 +266,24 @@ struct SoundSection: View {
                             }
                             ChannelPicker(selection: d.ints("audio"), channels: info.channels,
                                           window: (s.num("start_bar") ?? 0, s.num("bars") ?? 4))
+                        }
+                    }
+                }
+            }
+            if source == .sounds, let id, (studio.index(of: id) ?? 0) > 0 {
+                Field(label: "Build-up", help: "Plays over everything the scene before it plays, with no gap between them: a beat that builds up a sound at a time.") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Toggle("Over the scene before", isOn: Binding(get: { s.flag("stack") == true }, set: { v in
+                            if v { d.wrappedValue["stack"] = .bool(true); d.wrappedValue["seamless"] = .bool(true) }
+                            else { d.wrappedValue.removeValue(forKey: "stack") }
+                        }))
+                        .toggleStyle(.square).font(Theme.font(13))
+                        if s.flag("stack") == true {
+                            let all = studio.playing(id)
+                            let extra = (all?.ints.map(Set.init)?.subtracting(s["audio"]?.ints ?? []).count) ?? 0
+                            Text(all?.string == "mix" ? "Over the full mix" : extra == 0 ? "Nothing else plays under it"
+                                 : "Plus \(extra) sound\(extra == 1 ? "" : "s") from the scenes before")
+                                .font(Theme.font(12)).foregroundStyle(Theme.muted)
                         }
                     }
                 }
@@ -348,6 +368,7 @@ struct PictureSection: View {
                 NumberField(value: d.number("shot_bars", 2), range: 0.5...16, step: 0.5, unit: "bars")
             }
         }
+        if style == "cam" { CameraAims(d: d, info: info) }
         let allTracks = s["tracks"] == nil || s.str("tracks") == "all"
         Field(label: "Tracks shown") {
             Segments(selection: Binding(get: { allTracks }, set: { all in

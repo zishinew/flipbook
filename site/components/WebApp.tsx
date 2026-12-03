@@ -203,9 +203,11 @@ export function WebApp() {
     setSteps({ undo: 0, redo: 0 });
     setState({ kind: "opening", project, progress: { stage: "loading" } });
     try {
-      const opened = await s.open((progress) => setState({ kind: "opening", project, progress }));
+      const template = await kept.get<Dict>("template");
+      const kind = typeof template?.type === "string" ? template.type : undefined;
+      const opened = await s.open((progress) => setState({ kind: "opening", project, progress }), kind);
       const info = opened.info;
-      const plan = withTemplate(opened.plan, await kept.get<Dict>("template"));   // with your defaults
+      const plan = withTemplate(opened.plan, template);   // with your defaults
       suggested.current = plan;
       // the plan from your last visit, if it was made for this project
       const k = await kept.get<Kept>(`plan:${project.name}`);
@@ -228,21 +230,24 @@ export function WebApp() {
 
   const edit = (f: (e: Editing) => Editing) => setState((st) => (st.kind === "editing" ? { ...st, ...f(st) } : st));
 
-  // a new section plans the scenes again (in the worker); the intro and settings stay
-  async function replan(sec: [number, number]) {
+  // a new section or kind of video plans the scenes again (in the worker); the intro and settings stay
+  async function replan(sec: [number, number] | null, type?: string) {
     if (state.kind !== "editing") return;
     const s = session.current!;
     const id = ++planned.current;
+    const top = state.draft.top;
+    const kind = type ?? (typeof top.type === "string" ? top.type : "tutorial");
+    const at = sec ?? (Array.isArray(top.section) ? (top.section as [number, number]) : state.info.suggested_section);
     edit((e) => ({ ...e, planning: true }));
     try {
-      const plan = await s.replan(sec);
+      const plan = await s.replan(at, kind);
       if (planned.current !== id || session.current !== s) return;
       const fresh = fromPlan(plan);
       remember();
       edit((e) => ({
         ...e,
         planning: false,
-        draft: { top: { ...e.draft.top, section: fresh.top.section }, intro: e.draft.intro, scenes: fresh.scenes },
+        draft: { top: { ...e.draft.top, section: fresh.top.section, type: kind }, intro: e.draft.intro, scenes: fresh.scenes },
       }));
     } catch (e) {
       if (session.current === s) fail(e);

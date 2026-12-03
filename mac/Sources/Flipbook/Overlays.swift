@@ -27,6 +27,7 @@ struct OverlayPreset: Identifiable {
     var id: String { name }
 
     static let all: [OverlayPreset] = [
+        .init(name: "label", label: "Label", symbol: "textformat", w: 0.3, x: 0.5, y: 0.72, aspect: 0.3),
         .init(name: "sakura", label: "Sakura", symbol: "camera.macro", w: 0.3, x: 0.8, y: 0.14, aspect: 1),
         .init(name: "petals", label: "Falling petals", symbol: "leaf", w: 1, x: 0.5, y: 0.5, aspect: 16 / 9, enter: "fade", particles: true),
         .init(name: "sparkles", label: "Sparkles", symbol: "sparkles", w: 0.5, x: 0.5, y: 0.3, aspect: 1, particles: true),
@@ -70,8 +71,14 @@ extension Dictionary where Key == String, Value == JSON {
 
     var overlayTitle: String {
         let src = str("src") ?? ""
+        if src == "label" {
+            let t = (str("text") ?? "").split(separator: "\n").joined(separator: " ")
+            return t.isEmpty ? "Label" : "\u{201C}\(t)\u{201D}"
+        }
         return OverlayPreset.named(src)?.label ?? (src as NSString).lastPathComponent
     }
+
+    var isLabel: Bool { str("src") == "label" }
 }
 
 /// a scene's (or the hook's) overlays, read from and written to the plan
@@ -86,6 +93,9 @@ struct OverlayList {
     func store(_ list: [Dict]) {
         if list.isEmpty { d.wrappedValue.removeValue(forKey: key) } else { d.wrappedValue[key] = .array(list.map { .object($0) }) }
     }
+
+    /// the scene's start in the song, in beats: times show in the song's bars, like FL's playlist
+    var zero: Double { (d.wrappedValue.num("start_bar") ?? 0) * 4 }
 
     func update(_ i: Int, _ f: (inout Dict) -> Void) {
         var list = items
@@ -121,8 +131,8 @@ struct OverlaysSection: View {
         EditorSection(title: "") {
             if items.isEmpty {
                 Text(viz ? "Bars, rings and waves that move with the music. Add as many as you like, then drag them about on the preview."
-                     : hook ? "GIFs, videos and drawn loops over the hook. Add one, then drag it about on the preview."
-                     : "GIFs, videos and drawn loops over this scene, like the sakura. Add one, then drag it about on the preview.")
+                     : hook ? "Labels, GIFs, videos and drawn loops over the hook. Add one, then drag it about on the preview."
+                     : "Labels, GIFs, videos and drawn loops over this scene, like the sakura. Add one, then drag it about on the preview.")
                     .font(Theme.font(12)).foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -142,6 +152,13 @@ struct OverlaysSection: View {
         let base = OverlayPreset.named(src) ?? .file
         var all = list.items
         var o: Dict = ["src": .string(src), "x": .number(base.x), "y": .number(base.y), "w": .number(base.w)]
+        if src == "label" {                                    // (as wide as its words: no "w")
+            o = ["src": .string(src), "text": .string("your words"), "x": .number(base.x), "y": .number(base.y)]
+            if !hook, let at = Stills.shared.at, Stills.shared.shown == target, let beat = studio.info?.beatSeconds, beat > 0 {
+                let b = (at / beat * 4 + 1e-6).rounded(.down) / 4      // where the preview is, to the 16th (up by then)
+                if b > 0 { o["at"] = .number(b) }
+            }
+        }
         if OverlayPreset.named(src) == nil, let n = all.last?.num("x"), all.last?.overlayBase.name == "" {
             o["x"] = .number(round4(min(0.8, n + 0.08)))           // (a second file doesn't land exactly on the first)
         }
@@ -186,8 +203,9 @@ struct AddOverlayMenu: View {
                     Button { add(p.name) } label: { Label(p.label, systemImage: p.symbol) }
                 }
             } else {
+                Button { add("label") } label: { Label("Label", systemImage: "textformat") }
                 Section("Drawn in the pink") {
-                    ForEach(OverlayPreset.all.filter { !$0.clip && !$0.viz }) { p in
+                    ForEach(OverlayPreset.all.filter { !$0.clip && !$0.viz && $0.name != "label" }) { p in
                         Button { add(p.name) } label: { Label(p.label, systemImage: p.symbol) }
                     }
                 }
@@ -202,7 +220,7 @@ struct AddOverlayMenu: View {
                 }
             }
         } label: {
-            Label(empty ? (viz ? "Add a visualizer" : "Add an overlay") : "Add another", systemImage: "plus")
+            Label(empty ? (viz ? "Add a visualizer" : "Add a label or overlay") : "Add another", systemImage: "plus")
         }
         .menuStyle(.borderlessButton).fixedSize().font(Theme.font(13))
     }
@@ -280,9 +298,9 @@ private struct OverlayRow: View {
 
     private var caption: String {
         let beat = studio.info?.beatSeconds ?? 0.5
-        let at = o.num("at") ?? 0
+        let at = o.num("at") ?? 0, song = list.zero + at
         let start = hook ? String(format: "from %.1f s", at * beat)
-            : "bar \(Int(at / 4) + 1), beat \(String(format: "%g", at.truncatingRemainder(dividingBy: 4) + 1))"
+            : "bar \(Int(song / 4) + 1), beat \(String(format: "%g", song.truncatingRemainder(dividingBy: 4) + 1))"
         let n = o.num("beats") ?? 0
         let stays = n > 0 ? "for \(String(format: "%g", n)) beats" : hook ? "until the drop" : "to the end"
         return "\(start) · \(stays)"
@@ -324,6 +342,19 @@ private struct OverlayControls: View {
         let file = OverlayPreset.named(src) == nil
         let beat = studio.info?.beatSeconds ?? 0.5
         VStack(alignment: .leading, spacing: 14) {
+            if o.isLabel {
+                Field(label: "Words", help: "A new line starts a new line") {
+                    TextField("Your words", text: Binding(get: { o.str("text") ?? "" }, set: { v in list.update(i) { $0["text"] = .string(v) } }),
+                              axis: .vertical)
+                        .textFieldStyle(.plain).font(Theme.font(14)).lineLimit(1...5)
+                        .padding(.horizontal, 8).padding(.vertical, 6)
+                        .background(Rectangle().fill(Theme.field))
+                        .frame(maxWidth: 300)
+                }
+                Field(label: "Look") {
+                    Segments(selection: text("style", "plain"), options: [("plain", "Plain"), ("box", "Box"), ("ink", "Dark")])
+                }
+            }
             if base.viz {
                 Field(label: "Kind") {
                     FlatPicker(selection: Binding(get: { src }, set: { v in
@@ -345,8 +376,14 @@ private struct OverlayControls: View {
                 ValueSlider(value: num("y", base.y, scale: 100), range: -25...125, step: 0.5, defaultValue: base.y * 100,
                             format: { where_($0, "top", "bottom") })
             }
-            Field(label: "Size", help: "Its width, in % of the frame's width. Or drag its corner on the preview.") {
-                ValueSlider(value: num("w", base.w, scale: 100), range: 3...200, step: 1, defaultValue: base.w * 100, unit: "%")
+            if o.isLabel {
+                Field(label: "Size", help: "100% is the titles' size. Or drag its corner on the preview.") {
+                    ValueSlider(value: num("size", 1, scale: 100), range: 20...400, step: 5, defaultValue: 100, unit: "%")
+                }
+            } else {
+                Field(label: "Size", help: "Its width, in % of the frame's width. Or drag its corner on the preview.") {
+                    ValueSlider(value: num("w", base.w, scale: 100), range: 3...200, step: 1, defaultValue: base.w * 100, unit: "%")
+                }
             }
             if hook {
                 Field(label: "Starts", help: "Seconds into the hook") {
@@ -355,13 +392,13 @@ private struct OverlayControls: View {
                     }), range: 0...60, step: 0.1, unit: "s", width: 48)
                 }
             } else {
-                let at = o.num("at") ?? 0
-                Field(label: "Starts", help: "The bar and beat of the scene it comes in on (FL's numbers)") {
+                let zero = list.zero, at = zero + (o.num("at") ?? 0)    // in the song's beats
+                Field(label: "Starts", help: "The bar and beat it comes in on, as in FL's playlist") {
                     HStack(spacing: 8) {
                         Text("Bar").font(Theme.font(12)).foregroundStyle(Theme.muted)
                         NumberField(value: Binding(get: { floor(at / 4) + 1 }, set: { v in
                             setAt((v - 1) * 4 + at.truncatingRemainder(dividingBy: 4))
-                        }), range: 1...999, width: 40)
+                        }), range: (floor(zero / 4) + 1)...9999, width: 44)
                         Text("beat").font(Theme.font(12)).foregroundStyle(Theme.muted)
                         NumberField(value: Binding(get: { at.truncatingRemainder(dividingBy: 4) + 1 }, set: { v in
                             setAt(floor(at / 4) * 4 + v - 1)
@@ -386,7 +423,7 @@ private struct OverlayControls: View {
             Field(label: "Comes in", help: "How it comes in and goes: pops in with a bounce, fades, slides in from the nearest side, or just cuts") {
                 Segments(selection: text("enter", base.enter), options: [("pop", "Pop"), ("fade", "Fade"), ("slide", "Slide"), ("cut", "Cut")])
             }
-            if !base.viz {
+            if !base.viz && !o.isLabel {
                 Field(label: "Blend", help: "Multiply: white goes see-through (drawings on white paper). Screen: black goes see-through (sparkles and light on black).") {
                     Segments(selection: text("blend", base.blend), options: [("normal", "Normal"), ("multiply", "Multiply"), ("screen", "Screen")])
                 }
@@ -403,7 +440,7 @@ private struct OverlayControls: View {
                     .toggleStyle(.square).font(Theme.font(12)).foregroundStyle(Theme.muted)
                 }
             }
-            if !base.viz {
+            if !base.viz && !o.isLabel {
                 Field(label: "Speed", help: "How fast it plays") {
                     ValueSlider(value: num("speed", 1), range: 0.25...3, step: 0.05, defaultValue: 1, format: { String(format: "%.2g×", $0) })
                 }
@@ -449,8 +486,10 @@ private struct OverlayControls: View {
         return "\(d < 0 ? lo : hi) \(Int(abs(d).rounded()))"
     }
 
+    /// `v` in the song's beats
     private func setAt(_ v: Double) {
-        list.update(i) { if v <= 0 { $0.removeValue(forKey: "at") } else { $0["at"] = .number(v) } }
+        let at = v - list.zero
+        list.update(i) { if at <= 0 { $0.removeValue(forKey: "at") } else { $0["at"] = .number(at) } }
     }
 
     /// a number of the overlay's; its default leaves the key out
@@ -524,6 +563,8 @@ struct OverlayHandles: View {
         var resize: Bool
         var x: Double, y: Double, w: Double
         var moved = false
+        /// a label's size when the drag started
+        var base: Double?
     }
 
     struct Box {
@@ -582,11 +623,22 @@ struct OverlayHandles: View {
             guard o.flag("off") != true else { return nil }
             let base = o.overlayBase
             let src = o.str("src") ?? ""
-            let x = o.num("x") ?? base.x, y = o.num("y") ?? base.y, w = o.num("w") ?? base.w
-            let h = w * ratio(src, base)
+            let x = o.num("x") ?? base.x, y = o.num("y") ?? base.y
+            var w = o.num("w") ?? base.w
+            var h = w * ratio(src, base)
+            if o.isLabel { (w, h) = labelSize(i, o) }
             let r = CGRect(x: (x - w / 2) * size.width, y: (y - h / 2) * size.height, width: w * size.width, height: h * size.height)
             return Box(i: i, src: src, x: x, y: y, w: w, rect: r)
         }
+    }
+
+    /// a label's width and height (fractions of the frame): as the preview drew it, else a guess from its words
+    private func labelSize(_ i: Int, _ o: Dict) -> (Double, Double) {
+        if stills.shown == target, let b = stills.boxes.first(where: { $0.i == i }), b.w > 0 { return (b.w, b.h) }
+        let k = o.num("size") ?? 1
+        let lines = (o.str("text") ?? "").split(separator: "\n", omittingEmptySubsequences: false)
+        let longest = Double(lines.map(\.count).max() ?? 1)
+        return (longest * 0.52 * 62 * k / 1080, (Double(max(1, lines.count)) * 1.23 - 0.2) * 62 * k / 1920)
     }
 
     /// its height over its width, both as fractions of the frame (from the preview, else the preset's shape)
@@ -612,7 +664,12 @@ struct OverlayHandles: View {
         if !g.moved && hypot(v.translation.width, v.translation.height) < 2 { return }
         g.moved = true
         drag = g
-        if g.resize {
+        if g.resize, list.items.indices.contains(g.i), list.items[g.i].isLabel {   // a label: its words bigger
+            if drag?.base == nil { drag?.base = list.items[g.i].num("size") ?? 1 }
+            let w = 2 * abs(v.location.x - g.x * size.width) / size.width
+            let k = min(4, max(0.2, (drag?.base ?? 1) * w / max(g.w, 1e-3)))
+            list.update(g.i) { $0["size"] = .number((k * 20).rounded() / 20) }
+        } else if g.resize {
             let src = list.items.indices.contains(g.i) ? list.items[g.i].str("src") ?? "" : ""
             let r = ratio(src, list.items.indices.contains(g.i) ? list.items[g.i].overlayBase : .file)
             let cx = g.x * size.width, cy = g.y * size.height

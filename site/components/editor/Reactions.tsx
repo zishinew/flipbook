@@ -55,6 +55,9 @@ function Row({ i, r, d, info, update, onRemove }: { i: number; r: Dict; d: Dict;
   const sound = str(r, "sound") || lib?.sound || "";
   const at = num(r, "at", 4);
   const bars = Math.max(1, num(d, "bars", 8));
+  // shown in the song's bars, like FL's playlist; stored in beats from the scene's start
+  const zero = num(d, "start_bar", 0) * 4;
+  const song = zero + at;
   const thumb = useThumb(image);
   const play = usePlayButton(`reaction:${i}:${sound}`, () => studio.url(sound), true);
   const pick = useRef<HTMLInputElement>(null);
@@ -88,9 +91,14 @@ function Row({ i, r, d, info, update, onRemove }: { i: number; r: Dict; d: Dict;
           </div>
           <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted">
             Bar
-            <NumberInput value={Math.floor(at / 4) + 1} min={1} max={Math.ceil(bars)} onChange={(v) => update((x) => ({ ...x, at: (v - 1) * 4 + (at % 4) }))} />
+            <NumberInput
+              value={Math.floor(song / 4) + 1}
+              min={Math.floor(zero / 4) + 1}
+              max={Math.floor(zero / 4) + Math.ceil(bars)}
+              onChange={(v) => update((x) => ({ ...x, at: Math.max(0, (v - 1) * 4 + (song % 4) - zero) }))}
+            />
             beat
-            <NumberInput value={(at % 4) + 1} min={1} max={4.75} step={0.25} onChange={(v) => update((x) => ({ ...x, at: Math.floor(at / 4) * 4 + v - 1 }))} />
+            <NumberInput value={(song % 4) + 1} min={1} max={4.75} step={0.25} onChange={(v) => update((x) => ({ ...x, at: Math.max(0, Math.floor(song / 4) * 4 + v - 1 - zero) }))} />
           </div>
           <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted">
             Volume

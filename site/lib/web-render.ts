@@ -220,7 +220,7 @@ class Py {
     const id = this.n++;
     return new Promise<T>((res, rej) => {
       this.pending.set(id, { res: res as (v: unknown) => void, rej });
-      this.w.postMessage({ id, type, ...args }, transfer);
+      this.w.postMessage({ ...args, id, type }, transfer);
     });
   }
 
@@ -513,14 +513,15 @@ export class Session {
     if (m) await py.call("mascot", { name: m.name, data: m.data.slice(0) });
   }
 
-  /** read the project and suggest the video (scenes from the drop) */
-  async open(onProgress: (p: Progress) => void): Promise<{ info: Info; plan: Plan }> {
+  /** read the project and suggest the video (scenes from the drop). type: the kind of video
+   *  (tutorial, buildup, showcase) */
+  async open(onProgress: (p: Progress) => void, type?: string): Promise<{ info: Info; plan: Plan }> {
     onProgress({ stage: "loading" });
     const py = this.spawn();
     await this.boot(py);
     this.check();
     onProgress({ stage: "reading" });
-    const out = await py.call<{ info: Info; plan: Plan }>("open", { project: this.project.flp, fps: FPS });
+    const out = await py.call<{ info: Info; plan: Plan }>("open", { project: this.project.flp, fps: FPS, kind: type });
     this.check();
     this.info = out.info;
     return out;
@@ -548,9 +549,9 @@ export class Session {
     })();
   }
 
-  /** the plan again, its scenes from `section` ([first bar, end bar)) */
-  async replan(section: [number, number]): Promise<Plan> {
-    return this.workers[0].call<Plan>("plan", { project: this.project.flp, section, fps: FPS });
+  /** the plan again, its scenes from `section` ([first bar, end bar)) for that kind of video */
+  async replan(section: [number, number], type?: string): Promise<Plan> {
+    return this.workers[0].call<Plan>("plan", { project: this.project.flp, section, fps: FPS, kind: type });
   }
 
   private urls = new Map<string, Promise<string>>();

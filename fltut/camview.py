@@ -3,7 +3,14 @@ white page, the condensed title, the spinning sakura, the waveform box), but the
 playlist strips sit on a plane that a camera films: a new angle every 2 bars, whipping and
 zoom-slamming into each one, punching in on every kick and tilting up on every clap (timed from
 the notes). The camera's picture stays inside the strips' own column, so the page around it is
-laid out exactly like the other scenes. Plan: a playlist scene with "style": "cam"."""
+laid out exactly like the other scenes. Plan: a playlist scene with "style": "cam".
+
+"aims": [{"track", "bar", "at", "beats", "zoom", "off"}] points the camera at one pattern for a while
+instead of the usual angles: the clip on playlist track `track` that starts at song bar `bar` (none:
+whichever of the track's clips is playing or coming next), from `at` beats into the scene for `beats`
+beats (8 by default), at the usual shots' distance (`zoom` times as close: 0.5 to 2, 1 by default).
+It's one of the camera's angles, only aimed: it whips in, holds on the clip just ahead
+of the playhead as it plays (the clip's start while it's still coming), and whips back out."""
 from __future__ import annotations
 
 import math
@@ -32,6 +39,17 @@ SHOTS = [
     dict(tx=-0.22, ty=0.26, zoom=2.05, yaw=31.0, pitch=-18.0, roll=4.0, push=0.15, swing=-6.0),
 ]
 KEYS = ("tx", "ty", "zoom", "yaw", "pitch", "roll")
+AIM_ZOOM = 2.05          # how close an aim is: the usual shots' distance
+AIM_BEATS = 8.0
+
+
+class Aim:
+    """the camera on one pattern from t0 to t1 (seconds into the scene); target(t) -> (tx, ty)"""
+
+    def __init__(self, t0: float, t1: float, zoom: float, side: int, target):
+        self.t0, self.t1, self.zoom, self.target = t0, t1, zoom, target
+        # like the usual shots: from low left looking along the strips, or from the right
+        self.yaw, self.pitch, self.roll, self.swing = (-30.0, 6.0, -4.0, 8.0) if side > 0 else (27.0, -10.0, 3.0, -7.0)
 
 
 def _smooth(x: float) -> float:
@@ -49,7 +67,7 @@ class PlaneCamera:
     clap timing as the Blender stage's camera, aimed at a flat plane."""
 
     def __init__(self, fps: int, bar_sec: float, kicks, claps, shot_bars: float = SHOT_BARS,
-                 shots=None, intro: float = 0.9, drop: bool = False):
+                 shots=None, intro: float = 0.9, drop: bool = False, aims=()):
         self.fps = fps
         self.shot_sec = shot_bars * bar_sec
         self.kicks = sorted(kicks)
@@ -58,6 +76,7 @@ class PlaneCamera:
         self.intro = 0.0 if drop else intro
         self.drop = drop                               # the scene hits on a drop: slam in from the first frame
         self.whip = 3.5 / fps                          # half the whip, seconds
+        self.aims = list(aims)
 
     def _params(self, k: int, t: float) -> dict:
         s = dict(self.shots[k % len(self.shots)])
@@ -96,6 +115,17 @@ class PlaneCamera:
             p["zoom"] /= 1 + 1.2 * (1 - g)
             p["yaw"] += 22 * (1 - g)
             p["roll"] += -9 * (1 - g)
+        for a in self.aims:                            # on a pattern: whip in, hold on it, whip out
+            w_in = 1.0 if a.t0 <= 0 else _smooth((t - (a.t0 - whip)) / (2 * whip))
+            w = min(w_in, 1 - _smooth((t - (a.t1 - whip)) / (2 * whip)))
+            if w <= 0:
+                continue
+            e = 1 - (1 - min(1.0, max(0.0, (t - a.t0) / max(1e-3, a.t1 - a.t0)))) ** 3
+            tx, ty = a.target(t)
+            q = dict(tx=tx, ty=ty, zoom=a.zoom * (1 + 0.15 * e), yaw=a.yaw + a.swing * e, pitch=a.pitch, roll=a.roll)
+            if a.t0 > 0 and t >= a.t0:                 # it slams in like a new angle
+                q["zoom"] /= 1 + 0.28 * math.exp(-(t - a.t0) / 0.11)
+            p = {key: p[key] + (q[key] - p[key]) * w if key in KEYS else p[key] for key in p}
         # handheld
         p["yaw"] += 0.55 * math.sin(2 * math.pi * 0.31 * t + 1.3) + 0.25 * math.sin(2 * math.pi * 0.83 * t)
         p["pitch"] += 0.45 * math.sin(2 * math.pi * 0.27 * t + 0.4) + 0.2 * math.sin(2 * math.pi * 0.97 * t + 2)
@@ -142,7 +172,49 @@ class CameraPlaylistView(PlaylistView):
         claps = hit_times(p, lambda nm: any(w in nm.lower() for w in ("clap", "snare")), b0, b1,
                           self.start_bar, bs)
         self.cam = PlaneCamera(self.fps, bs, kicks, claps, float(self.spec.get("shot_bars", SHOT_BARS)),
-                               drop=self.enter == "drop")
+                               drop=self.enter == "drop", aims=self._aims())
+
+    def _aims(self) -> list[Aim]:
+        """the scene's "aims": the camera on a pattern for a while"""
+        p, tpb = self.proj, self.proj.ticks_per_bar
+        beat = self.bar_sec / 4
+        out = []
+        for a in self.spec.get("aims") or []:
+            if not isinstance(a, dict) or a.get("off") or a.get("track") is None:
+                continue
+            track = int(a["track"])
+            if track not in self.tracks:
+                continue
+            clips = sorted((c.pos / tpb, (c.pos + c.length) / tpb) for c in p.clips if c.track == track and not c.muted)
+            if not clips:
+                continue
+            if a.get("bar") is not None:               # that one clip (the nearest start, if it moved)
+                clips = [min(clips, key=lambda c: abs(c[0] - float(a["bar"])))]
+            t0 = float(a.get("at", 0) or 0) * beat
+            t1 = t0 + max(0.25, float(a.get("beats") or AIM_BEATS)) * beat
+            zoom = AIM_ZOOM * min(2.0, max(0.5, float(a.get("zoom") or 1.0)))
+            row = self.tracks.index(track)
+            out.append(Aim(t0, t1, zoom, 1 if len(out) % 2 == 0 else -1, self._target(clips, row, zoom)))
+        return out
+
+    def _target(self, clips, row: int, zoom: float):
+        """where the camera looks at time t: just ahead of the playhead on the clip that's playing (or
+        coming next; or the last one, once they've all gone by), as (tx, ty)"""
+        vx0, vy0, vx1, vy1 = self.vp
+        cx, cy = (vx0 + vx1) / 2, (vy0 + vy1) / 2
+        y = self.top + row * (self.rh + self.gap) + self.rh / 2
+        wide = self.strips[0].shape[1] - self.bw
+
+        def at(t: float):
+            cur = self.start_bar + t / self.bar_sec    # the bar at the playhead
+            ahead = 0.3 * self.vis_bars / zoom
+            a, b = next(((a, b) for a, b in clips if b > cur), clips[-1])
+            x_bar = (a + b) / 2 if b - a < 2 * ahead else min(max(cur + ahead, a + ahead), b - ahead)
+            sx = min(max(0.0, (cur - self.ph_frac * self.vis_bars - self.b0) * self.ppb), wide)
+            x = self.bx0 + (x_bar - self.b0) * self.ppb - sx
+            x = min(max(x, self.bx0 - self.mx / 2), self.bx1 + self.mx / 2)
+            return (x - cx) / self.bw, (y - cy) / self.block_h
+        return at
 
     def _texture(self, ct: float, op: float) -> Image.Image:
         """the playlist plane: the strips (wider than the column) and the playhead, as on the page"""

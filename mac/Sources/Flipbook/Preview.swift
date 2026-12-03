@@ -358,6 +358,8 @@ extension Studio {
             guard let item = scenes.first(where: { $0.id == id }) else { return nil }
             target = id.uuidString
             spec = item.d
+            spec["audio"] = playing(id)                     // (a build-up's sounds under it too)
+            spec.removeValue(forKey: "stack")
             intro = false
         default:
             guard let first = included.first ?? scenes.first else { return nil }

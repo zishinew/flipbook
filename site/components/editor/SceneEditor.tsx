@@ -17,6 +17,7 @@ export function SceneEditor({
   first,
   info,
   top,
+  playing,
   tab,
   onTab,
   onChange,
@@ -32,6 +33,8 @@ export function SceneEditor({
   first: boolean;
   info: Info;
   top: Dict;
+  /** what it plays, with what it stacks on (plan.playingAudio) */
+  playing?: unknown;
   tab: SceneTab;
   onTab: (t: SceneTab) => void;
   onChange: (d: Dict) => void;
@@ -103,7 +106,7 @@ export function SceneEditor({
         />
         <div key={tab} className="tab-in flex flex-col gap-6">
           {tab === "picture" && <PictureSection d={d} info={info} kind={kind} top={top} onChange={onChange} />}
-          {tab === "sound" && <SoundSection d={d} info={info} kind={kind} top={top} onChange={onChange} />}
+          {tab === "sound" && <SoundSection d={d} info={info} kind={kind} top={top} playing={playing} canStack={n > 1} onChange={onChange} />}
           {tab === "transition" && <TransitionSection d={d} info={info} first={first} top={top} onChange={onChange} />}
           {tab === "extras" && (
             <div className="flex flex-col gap-10">
@@ -195,7 +198,23 @@ function SongSection({ d, info, onChange }: { d: Dict; info: Info; onChange: (d:
 }
 
 // ------------------------------------------------------------------------------------------ sound
-function SoundSection({ d, info, kind, top, onChange }: { d: Dict; info: Info; kind: string; top: Dict; onChange: (d: Dict) => void }) {
+function SoundSection({
+  d,
+  info,
+  kind,
+  top,
+  playing,
+  canStack,
+  onChange,
+}: {
+  d: Dict;
+  info: Info;
+  kind: string;
+  top: Dict;
+  playing?: unknown;
+  canStack: boolean;
+  onChange: (d: Dict) => void;
+}) {
   type Source = "mix" | "sounds" | "sample";
   const source: Source = d.audio === "mix" || d.audio === undefined ? "mix" : d.audio === "sample" ? "sample" : "sounds";
   const chosen = ints(d, "audio") ?? [];
@@ -240,6 +259,25 @@ function SoundSection({ d, info, kind, top, onChange }: { d: Dict; info: Info; k
           </div>
         )}
       </Field>
+      {source === "sounds" && canStack && (
+        <Field label="Build-up" help="Plays over everything the scene before it plays, with no gap between them: a beat that builds up a sound at a time.">
+          <Check
+            checked={flag(d, "stack")}
+            onChange={(v) => onChange(v ? { ...d, stack: true, seamless: true } : set(d, "stack", undefined))}
+          >
+            Over the scene before
+          </Check>
+          {flag(d, "stack") && (
+            <p className="mt-2 text-[13px] text-muted">
+              {(() => {
+                if (playing === "mix") return "Over the full mix";
+                const extra = Array.isArray(playing) ? playing.filter((c) => !chosen.includes(c as number)).length : 0;
+                return extra ? `Plus ${extra} sound${extra === 1 ? "" : "s"} from the scenes before` : "Nothing else plays under it";
+              })()}
+            </p>
+          )}
+        </Field>
+      )}
       {source !== "mix" && (
         <Field label="Master chain">
           <Check checked={flag(d, "master", flag(top, "master", true))} onChange={(v) => onChange(set(d, "master", v))}>
@@ -311,6 +349,7 @@ function Playlist({ d, info, onChange }: { d: Dict; info: Info; onChange: (d: Di
           <NumberInput value={num(d, "shot_bars", 2)} min={0.5} max={16} step={0.5} unit="bars" onChange={(v) => onChange(set(d, "shot_bars", v))} />
         </Field>
       )}
+      {style === "cam" && <CameraAims d={d} info={info} onChange={onChange} />}
       <Field label="Tracks shown">
         <Segments
           value={all}
@@ -542,5 +581,103 @@ function TransitionSection({ d, info, first, top, onChange }: { d: Dict; info: I
         )}
       </Field>
     </>
+  );
+}
+
+// ------------------------------------------------------------------------------------------ camera aims
+type AimOption = { track: number; label: string; at: number };
+
+/** the tracks shown that play something in the scene's bars, named for their busiest pattern there */
+function aimOptions(d: Dict, info: Info): AimOption[] {
+  const start = num(d, "start_bar", 0);
+  const end = start + num(d, "bars", 4);
+  const shown = Array.isArray(d.tracks) ? new Set(ints(d, "tracks")) : null;
+  return info.tracks.flatMap((t) => {
+    if (shown && !shown.has(t.index)) return [];
+    const here = t.clips.filter(([a, b]) => b > start && a < end);
+    if (!here.length) return [];
+    const length = new Map<string, number>();
+    for (const [a, b, name] of here) length.set(name, (length.get(name) ?? 0) + Math.min(b, end) - Math.max(a, start));
+    const name = [...length].sort((x, y) => y[1] - x[1])[0][0];
+    return [{ track: t.index, label: `${name}  ·  track ${t.index + 1}`, at: Math.max(0, (here[0][0] - start) * 4) }];
+  });
+}
+
+/** A camera scene's aims ("aims" in the plan, fltut/camview.py): the camera points at one pattern for a
+ *  while instead of its usual angles */
+function CameraAims({ d, info, onChange }: { d: Dict; info: Info; onChange: (d: Dict) => void }) {
+  const aims = Array.isArray(d.aims) ? (d.aims as Dict[]) : [];
+  const options = aimOptions(d, info);
+  const store = (list: Dict[]) => onChange(set(d, "aims", list.length ? list : undefined));
+  const update = (i: number, f: (a: Dict) => Dict) => store(aims.map((a, j) => (j === i ? f(a) : a)));
+  const add = (o: AimOption) => {
+    const after = Math.max(0, ...aims.map((a) => num(a, "at", 0) + num(a, "beats", 8)));
+    const at = aims.length ? Math.max(o.at, after) : o.at;
+    store([...aims, at > 0 ? { track: o.track, at } : { track: o.track }]);
+  };
+  return (
+    <Field label="Aim at" help="Point the camera at one pattern for a while, instead of its usual angles. It whips in, follows the pattern as it plays, and whips back out.">
+      <div className="flex flex-col gap-3">
+        {aims.map((a, i) => {
+          const at = num(a, "at", 0);
+          const track = num(a, "track", 0);
+          const opts: [number, string][] = options.map((o) => [o.track, o.label]);
+          if (!options.some((o) => o.track === track)) opts.push([track, `Track ${track + 1} (not shown)`]);
+          // shown in the song's bars, like the rest of the editor; stored in beats from the scene's start
+          const zero = num(d, "start_bar", 0) * 4;
+          const beat = zero + at;
+          const setAt = (abs: number) => update(i, (x) => set(x, "at", abs - zero > 0 ? abs - zero : undefined));
+          return (
+            <div key={i} className="flex flex-col gap-2 bg-field/60 px-3 py-2.5">
+              <div className="flex items-center gap-2">
+                <Select value={track} options={opts} onChange={(v) => update(i, (x) => set({ ...x, track: v }, "bar", undefined))} />
+                <span className="flex-1" />
+                <button type="button" className={textButton} onClick={() => store(aims.filter((_, j) => j !== i))}>
+                  Remove
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted">
+                Bar
+                <NumberInput value={Math.floor(beat / 4) + 1} min={Math.floor(zero / 4) + 1} max={9999} onChange={(v) => setAt((v - 1) * 4 + (beat % 4))} />
+                beat
+                <NumberInput value={(beat % 4) + 1} min={1} max={4.75} step={0.25} onChange={(v) => setAt(Math.floor(beat / 4) * 4 + v - 1)} />
+                for
+                <NumberInput
+                  value={num(a, "beats", 8)}
+                  min={0.25}
+                  max={512}
+                  unit="beats"
+                  onChange={(v) => update(i, (x) => set(x, "beats", v === 8 ? undefined : Math.max(0.25, v)))}
+                />
+              </div>
+              <div className="flex items-center gap-3 text-[13px] text-muted">
+                Closer
+                <Slider
+                  value={num(a, "zoom", 1) * 100}
+                  min={50}
+                  max={200}
+                  step={5}
+                  def={100}
+                  unit="%"
+                  onChange={(v) => update(i, (x) => set(x, "zoom", v === undefined || Math.abs(v - 100) < 0.5 ? undefined : Math.round(v / 5) * 5 / 100))}
+                />
+              </div>
+            </div>
+          );
+        })}
+        {options.length > 0 ? (
+          <Select
+            value={-1}
+            options={[[-1, aims.length ? "Aim at another…" : "Aim at a pattern…"], ...options.map((o): [number, string] => [o.track, o.label])]}
+            onChange={(v) => {
+              const o = options.find((x) => x.track === v);
+              if (o) add(o);
+            }}
+          />
+        ) : (
+          !aims.length && <p className="text-[13px] text-muted">No patterns play in these bars.</p>
+        )}
+      </div>
+    </Field>
   );
 }

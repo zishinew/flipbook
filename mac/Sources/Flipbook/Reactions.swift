@@ -52,7 +52,8 @@ struct ReactionsSection: View {
         let lib = library.first { $0.name == name }
         let image = r.str("image") ?? lib?.image
         let sound = r.str("sound") ?? lib?.sound
-        let at = r.num("at") ?? 4
+        let zero = (d.wrappedValue.num("start_bar") ?? 0) * 4      // the song's bars, like FL's playlist
+        let at = zero + (r.num("at") ?? 4)
         let bars = max(1, d.wrappedValue.num("bars") ?? 8)
         Field(label: "Reaction \(i + 1)") {
             HStack(alignment: .top, spacing: 14) {
@@ -75,11 +76,11 @@ struct ReactionsSection: View {
                     HStack(spacing: 8) {
                         Text("Bar").font(Theme.font(12)).foregroundStyle(Theme.muted)
                         NumberField(value: Binding(get: { floor(at / 4) + 1 }, set: { v in
-                            update(i) { $0["at"] = .number((v - 1) * 4 + at.truncatingRemainder(dividingBy: 4)) }
-                        }), range: 1...ceil(bars), width: 40)
+                            update(i) { $0["at"] = .number(max(0, (v - 1) * 4 + at.truncatingRemainder(dividingBy: 4) - zero)) }
+                        }), range: (floor(zero / 4) + 1)...(floor(zero / 4) + ceil(bars)), width: 44)
                         Text("beat").font(Theme.font(12)).foregroundStyle(Theme.muted)
                         NumberField(value: Binding(get: { at.truncatingRemainder(dividingBy: 4) + 1 }, set: { v in
-                            update(i) { $0["at"] = .number(floor(at / 4) * 4 + v - 1) }
+                            update(i) { $0["at"] = .number(max(0, floor(at / 4) * 4 + v - 1 - zero)) }
                         }), range: 1...4.75, step: 0.25, width: 46)
                     }
                     HStack(spacing: 8) {

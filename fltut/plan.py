@@ -191,13 +191,44 @@ def suggest_section(proj: Project, bars: int = 16) -> tuple[int, int]:
     return s, min(n, s + bars)
 
 
+def instrument_title(proj: Project, pat, mel: list[int], taken: list[str]) -> str:
+    """a piano roll scene's title: the instrument's name, plus its pattern's or the role it plays"""
+    ch = proj.channels[mel[0]]
+    cname = re.sub(r"\s*#\d+$", "", ch.name).strip()
+    pname = re.sub(r"\s*#\d+$", "", (pat.name or "")).strip()
+    generic = (not pname or pname.lower() == cname.lower() or pname.lower().startswith("pattern")
+               or pname.lower() == re.sub(r"\s*#\d+$", "", ch.name).lower())
+    named_role = re.search(r"bass|lead|pluck|pad|chord|keys|bell|arp|vox|vocal|piano|guitar|flute|string|choir|808",
+                           cname.lower())
+    if generic and named_role:
+        title = cname.lower()
+    elif generic:
+        role = guess_role([n for n in pat.notes if n.channel in mel], proj.ppq)
+        title = f"{cname} {role}".lower()
+    else:
+        title = f"{cname} {pname}".lower()
+    if title in taken:
+        title = f"{title} {sum(t.startswith(title) for t in taken) + 1}"
+    return title
+
+
+TYPES = ("tutorial", "buildup", "showcase")
+
+
 def make_plan(proj: Project, *, hook: str = "how to make beats like", credits: str = "",
               loop_credit: str = "", preview_bars: int = 8, element_bars: int = 4,
               drum_bars: int = 8, final_bars: int = 12, fps: int = 60, max_instruments: int = 4,
               max_loops: int = 2, stem_dir: str | None = None, gap: float = 0.4,
-              section: tuple[int, int] | None = None) -> dict:
+              section: tuple[int, int] | None = None, kind: str = "tutorial") -> dict:
     """section: (first bar, end bar), the part of the song the instruments, loops and drums are shown
-    from (the drop, say); without one, each comes from where it first plays"""
+    from (the drop, say); without one, each comes from where it first plays.
+    kind: what sort of video ("type" in the plan):
+      tutorial  the hook into the beat, then each instrument, loop and the drums on its own, then the
+                whole beat (the default)
+      buildup   the hook into the beat, then the instruments one on top of the other with no gaps
+                (each scene "stack"s on the one before), building up to the whole beat
+      showcase  the hook into the beat, then the playlist of the section, all of it playing"""
+    kind = kind if kind in TYPES else "tutorial"
     cls = classify(proj)
     have, missing = available_channels(proj, stem_dir)
     tpb = proj.ticks_per_bar
@@ -282,23 +313,7 @@ def make_plan(proj: Project, *, hook: str = "how to make beats like", credits: s
             continue
         seen_channels.update(mel)
         n_inst += 1
-        ch = proj.channels[mel[0]]
-        cname = re.sub(r"\s*#\d+$", "", ch.name).strip()
-        pname = re.sub(r"\s*#\d+$", "", (pat.name or "")).strip()
-        generic = (not pname or pname.lower() == cname.lower() or pname.lower().startswith("pattern")
-                   or pname.lower() == re.sub(r"\s*#\d+$", "", ch.name).lower())
-        named_role = re.search(r"bass|lead|pluck|pad|chord|keys|bell|arp|vox|vocal|piano|guitar|flute|string|choir|808",
-                               cname.lower())
-        if generic and named_role:
-            title = cname.lower()
-        elif generic:
-            role = guess_role([n for n in pat.notes if n.channel in mel], proj.ppq)
-            title = f"{cname} {role}".lower()
-        else:
-            title = f"{cname} {pname}".lower()
-        titles = [s["title"] for s in scenes]
-        if title in titles:
-            title = f"{title} {sum(t.startswith(title) for t in titles) + 1}"
+        title = instrument_title(proj, pat, mel, [s["title"] for s in scenes])
         scenes.append({
             "kind": "pianoroll", "title": title, "subtitle": "", "pattern": pat.id,
             "channels": mel, "start_bar": int(first_tick(c) // tpb),
@@ -337,8 +352,16 @@ def make_plan(proj: Project, *, hook: str = "how to make beats like", credits: s
         "seamless": True,
     })
 
+    if kind == "buildup":
+        scenes = [scenes[0]] + layers(proj, cls, have, section, element_bars, max_instruments) + [scenes[-1]]
+        scenes[-1].update(title="full beat!", start_bar=scenes[-2]["start_bar"] if len(scenes) > 2 else fstart)
+        if len(scenes) == 2:                               # (nothing to build up: the beat after the preview)
+            scenes[-1].pop("seamless", None)
+    elif kind == "showcase":
+        scenes = [showcase(proj, scenes[0], section, credits)]
+
     out = {
-        "project": proj.path, "fps": fps, "width": 1080, "height": 1920,
+        "project": proj.path, "fps": fps, "width": 1080, "height": 1920, "type": kind,
         "gap": gap, "fade": 0.3, "fade_in": 0.05,
         "missing_samples": missing,
         "scenes": scenes,
@@ -346,6 +369,87 @@ def make_plan(proj: Project, *, hook: str = "how to make beats like", credits: s
     if section is not None:
         out["section"] = list(section)
     return out
+
+
+def layers(proj: Project, cls: dict[int, str], have: set[int], section: tuple[int, int] | None,
+           bars: int, max_instruments: int) -> list[dict]:
+    """The build-up: the same bars over and over, a sound more each time (the loops, the instruments,
+    then the drums), with no gaps. Each scene shows its new sound and stacks on the one before (its
+    sounds play over everything that one plays). The instruments past max_instruments come left out."""
+    tpb = proj.ticks_per_bar
+    n = max(1, int(math.ceil(proj.song_bars)))
+    within = section or (0, n)
+    live = [c for c in proj.clips if not c.muted]
+    mine = {ch for c in live for ch in proj.clip_channels(c)
+            if ch in have and cls.get(ch) in ("loop", "melodic", "drums", "fx")}
+    start = best_window(proj, bars, mine or None, within=within)
+    a, b = start * tpb, (start + bars) * tpb
+    here = sorted((c for c in live if c.pos < b and c.pos + c.length > a), key=lambda c: (max(c.pos, a), c.track))
+    out: list[dict] = []
+    seen: set[int] = set()
+    n_inst = 0
+
+    def add(scene: dict) -> None:
+        if out:
+            scene.update(stack=True, seamless=True)
+            scene["title"] = "+ " + scene["title"]
+        out.append(scene)
+
+    for c in here:                                         # the loops first: what the beat is built on
+        for li in sorted(proj.clip_channels(c)):
+            if cls.get(li) == "loop" and li in have and li not in seen:
+                seen.add(li)
+                ch = proj.channels[li]
+                add({"kind": "waveform", "title": f"loop by {credit_in(ch.name)}" if credit_in(ch.name) else
+                     "the loop" if not out else "another loop", "subtitle": "", "channel": li, "label": ch.name,
+                     "start_bar": start, "bars": bars, "audio": [li]})
+    for c in here:                                         # then each instrument as it comes in
+        pat = proj.patterns.get(c.ref) if c.kind == "pattern" else None
+        if not pat or not pat.notes:
+            continue
+        mel = [ch for ch in pat.channels() if cls.get(ch) == "melodic" and ch not in seen and ch in have]
+        if not mel:
+            continue
+        seen.update(mel)
+        n_inst += 1
+        add({"kind": "pianoroll", "title": instrument_title(proj, pat, mel, [s["title"].lstrip("+ ") for s in out]),
+             "subtitle": "", "pattern": pat.id, "channels": mel, "start_bar": start, "bars": bars, "audio": mel})
+        if n_inst > max_instruments:
+            out[-1]["skip"] = True
+    group = {ch for c in here for ch in proj.clip_channels(c)
+             if ch in have and ch not in seen and cls.get(ch) in ("drums", "fx")}
+    if group:                                              # the drums (and atmos) last: the beat drops
+        fx = any(cls.get(ch) == "fx" for ch in group)
+        tracks = sorted({c.track for c in here if proj.clip_channels(c) & group})
+        add({"kind": "playlist", "title": "hard hitting drums" + ("\n+ atmospheric sounds" if fx else ""),
+             "subtitle": "", "start_bar": start, "bars": bars, "audio": sorted(group), "tracks": tracks,
+             "visualizer": False, "flower": False})
+    return out
+
+
+def showcase(proj: Project, preview: dict, section: tuple[int, int] | None, credits: str) -> dict:
+    """the beat showcase: the hook into the playlist of the section (else the busiest 16 bars), the
+    whole beat playing"""
+    lo, hi = section or suggest_section(proj)
+    name = re.sub(r"[_]+", " ", proj.name or "").strip().lower()
+    keep = {k: v for k, v in preview.items() if k in ("intro_text", "intro_voice", "pre_roll", "drop_fx", "drop_fx_bar")}
+    return {"kind": "playlist", "title": name or "the beat", "subtitle": credits, "start_bar": lo,
+            "bars": max(1, hi - lo), "audio": "mix", "tracks": "all", "flower": True, "visualizer": True,
+            "enter": "drop", "fade_out": 2.5, **keep}
+
+
+def stacked_audio(scenes: list[dict], i: int):
+    """what scene i plays: its own sounds, plus (with "stack") everything the scene before it plays.
+    scenes: the ones in the video (left-out ones aren't), in order"""
+    own = scenes[i].get("audio", "mix")
+    if not scenes[i].get("stack") or i == 0 or not isinstance(own, list):
+        return own
+    under = stacked_audio(scenes, i - 1)
+    if under == "mix":
+        return "mix"
+    if not isinstance(under, list):                        # (an original loop's own file: nothing to add)
+        return own
+    return sorted({int(c) for c in own} | {int(c) for c in under})
 
 
 def save(plan: dict, path: str) -> None:

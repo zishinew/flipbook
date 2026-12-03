@@ -4,7 +4,11 @@ where you put them.
 
 On a scene: "overlays": [{...}]        on the hook (the first scene's intro): "intro_overlays": [{...}]
   src      a preset's name (PRESETS, the visualizers among them: visualizers.py) or a file: .gif .webp
-           .png .apng .jpg, .mp4 .mov .m4v .webm
+           .png .apng .jpg, .mp4 .mov .m4v .webm; "label" for words you write:
+  text     a label's words (a new line starts a new line)
+  style    a label's look: "plain" (in the colour, the default), "box" (white on a box of the colour)
+           or "ink" (near black)
+  size     a label's size: 1 is the titles' size; it's as wide as its words (no "w")
   x, y     its middle, as fractions of the frame (0.5, 0.5: the centre)
   w        its width, as a fraction of the frame's width (default: the preset's own)
   at       beats from the scene's music (from the hook's start, for the intro); default 0
@@ -735,6 +739,61 @@ class Burst(Lines):
         return out
 
 
+class Label(Preset):
+    """words you write on the video, in the titles' type; boils with the page"""
+    label = "Label"
+    x, y = 0.5, 0.72
+    PX = 62                           # the titles' size, px on the full frame
+    SS = 2                            # drawn this many times bigger, then shrunk to fit
+
+    def __init__(self, seed: int, text: str, style: str = "plain", size: float = 1.0):
+        super().__init__(seed)
+        self.style = style if style in ("plain", "box", "ink") else "plain"
+        px = max(8, int(round(self.PX * min(4.0, max(0.2, size)) * self.SS)))
+        lines = [ln.strip() for ln in (text or "").split("\n")] or [""]
+        masks = [S.text_mask(ln or " ", px, weight=S.TEXT_WEIGHT) for ln in lines]
+        step = int(round(px * 1.23))
+        tw = max(m.shape[1] for m, _ in masks)
+        pad_x, pad_y = (int(px * 0.42), int(px * 0.26)) if self.style == "box" else (0, 0)
+        th = step * (len(lines) - 1) + int(px * 1.02)
+        W_, H_ = tw + 2 * pad_x, th + 2 * pad_y
+        text_m = np.zeros((H_, W_), np.float32)
+        for i, (m, base) in enumerate(masks):         # each line centred, on its baseline
+            x0 = pad_x + (tw - m.shape[1]) // 2
+            y0 = pad_y + int(px * 0.78) + i * step - int(round(base))
+            ya, yb = max(0, y0), min(H_, y0 + m.shape[0])
+            if yb > ya:
+                text_m[ya:yb, x0:x0 + m.shape[1]] = np.maximum(text_m[ya:yb, x0:x0 + m.shape[1]], m[ya - y0:yb - y0])
+        self.text_m = text_m
+        self.box_m = None
+        if self.style == "box":
+            im = Image.new("L", (W_, H_), 0)
+            ImageDraw.Draw(im).rounded_rectangle((0, 0, W_ - 1, H_ - 1), radius=int(px * 0.28), fill=255)
+            self.box_m = np.asarray(im, np.float32) / 255.0
+        self.aspect = H_ / W_
+        self.w = W_ / self.SS / W                     # as wide as its words
+        self._last = None
+
+    def frame(self, u, dw, dh, beat):
+        if self._last is not None and self._last[0] == (dw, dh):
+            return self._last[1]
+
+        def fit(m):
+            return np.asarray(Image.fromarray((m * 255).astype(np.uint8)).resize((dw, dh), Image.LANCZOS), np.float32) / 255
+
+        t = fit(self.text_m)
+        out = np.zeros((dh, dw, 4), np.uint8)
+        if self.box_m is not None:                    # white words cut out of a box of the colour
+            b = fit(self.box_m)
+            out[..., :3] = (np.asarray(PINK, np.float32) * (1 - t[..., None]) + 255 * t[..., None]).astype(np.uint8)
+            out[..., 3] = (b * 255).astype(np.uint8)
+        else:
+            out[..., :3] = DARK if self.style == "ink" else PINK
+            out[..., 3] = (t * 255).astype(np.uint8)
+        self._last = ((dw, dh), out)
+        return out
+
+
 class Clip(Preset):
     """one of the blossom clips in fltut/assets/footage (Mixkit), in the page's grade, across the top
     with its edges melting into the page"""
@@ -761,6 +820,7 @@ PRESETS: dict[str, type[Preset]] = {
     "underline": Underline,
     "burst": Burst,
     "vinyl": Vinyl,
+    "label": Label,
     "blossoms": _clip("48755-720.mp4", "Pink blossoms (clip)"),
     "white_blossoms": _clip("45342-720.mp4", "White blossoms (clip)"),
     "sakura_clip": _clip("48889-720.mp4", "Sakura branch (clip)"),
@@ -793,7 +853,10 @@ class Overlay:
         seed = int(spec.get("seed", 0) or 0) * 7919 + 1300 + 7 * index + zlib.crc32(src.encode()) % 1000
         cls = PRESETS.get(src)
         self.preset, self.media = None, None
-        if cls is not None and issubclass(cls, Clip):
+        if cls is Label:
+            self.preset = Label(seed, str(spec.get("text") or ""), str(spec.get("style") or "plain"),
+                                float(spec.get("size", 1) or 1))
+        elif cls is not None and issubclass(cls, Clip):
             self.media = load_media(_clip_path(cls.file), grade=True)
         elif cls is not None:
             self.preset = cls(seed)
@@ -806,7 +869,7 @@ class Overlay:
         self.t0, self.t1 = t0, t1
         self.x = float(spec.get("x", base.x))
         self.y = float(spec.get("y", base.y))
-        self.w = max(0.02, float(spec.get("w", base.w)))
+        self.w = self.preset.w if cls is Label else max(0.02, float(spec.get("w", base.w)))
         self.aspect = self.preset.aspect if self.preset else self.media.aspect
         self.op = min(1.0, max(0.0, float(spec.get("opacity", base.opacity))))
         self.rot = float(spec.get("rotate", 0) or 0)
@@ -818,7 +881,8 @@ class Overlay:
         self._fmask = None
         self.listens = bool(getattr(cls, "listens", False))              # a visualizer: drawn from the music
         self.bars = spec.get("bars")
-        self.under = (bool(spec.get("wobble")) and self.preset is None) or self.listens   # boils with the page
+        self.under = ((bool(spec.get("wobble")) and self.preset is None) or self.listens   # boils with the page
+                      or cls is Label)
         rng = np.random.default_rng(seed)
         self.tilt = float(rng.choice([-1, 1]) * rng.uniform(3.0, 6.0))
 
@@ -924,6 +988,8 @@ def _specs(raw) -> list[tuple[int, dict]]:
         if isinstance(o, str):
             o = {"src": o}
         if isinstance(o, dict) and not o.get("off") and o.get("src"):
+            if o["src"] == "label" and not str(o.get("text") or "").strip():
+                continue                              # (a label with no words yet)
             out.append((i, o))
     return out
 

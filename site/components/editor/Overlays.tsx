@@ -31,6 +31,7 @@ export type OverlayPreset = {
 };
 
 export const PRESETS: OverlayPreset[] = [
+  { name: "label", label: "Label", w: 0.3, x: 0.5, y: 0.72, aspect: 0.3 },
   { name: "sakura", label: "Sakura", w: 0.3, x: 0.8, y: 0.14, aspect: 1 },
   { name: "petals", label: "Falling petals", w: 1, x: 0.5, y: 0.5, aspect: 16 / 9, enter: "fade", particles: true },
   { name: "sparkles", label: "Sparkles", w: 0.5, x: 0.5, y: 0.3, aspect: 1, particles: true },
@@ -56,8 +57,13 @@ const VIZ = PRESETS.filter((p) => p.viz);
 const FILE: OverlayPreset = { name: "", label: "", w: 0.5, x: 0.5, y: 0.5, aspect: 1 };
 
 export const presetOf = (src: string) => PRESETS.find((p) => p.name === src) ?? FILE;
+export const isLabel = (o: Dict) => o.src === "label";
 export const overlayTitle = (o: Dict) => {
   const src = str(o, "src");
+  if (src === "label") {
+    const t = str(o, "text").split("\n").join(" ");
+    return t ? `\u201C${t}\u201D` : "Label";
+  }
   return PRESETS.find((p) => p.name === src)?.label ?? src.slice(src.lastIndexOf("/") + 1);
 };
 
@@ -105,11 +111,14 @@ export function OverlaysSection({
   picked,
   onPick,
   onChange,
+  now,
 }: {
   d: Dict;
   /** "overlays", or "intro_overlays" on the hook */
   dKey: string;
   hook: boolean;
+  /** where the preview is in this scene, in seconds (a new label starts there) */
+  now?: () => number | null;
   /** the visualizers, or everything else */
   viz?: boolean;
   info: Info;
@@ -132,7 +141,12 @@ export function OverlaysSection({
 
   const add = (src: string) => {
     const base = presetOf(src);
-    const o: Dict = { src, x: base.x, y: base.y, w: base.w };
+    const o: Dict = src === "label" ? { src, text: "your words", x: base.x, y: base.y } : { src, x: base.x, y: base.y, w: base.w };
+    const t = src === "label" && !hook ? now?.() : null;
+    if (t && info.tempo > 0) {
+      const b = Math.floor((t / (60 / info.tempo)) * 4 + 1e-6) / 4; // where the preview is, to the 16th (up by then)
+      if (b > 0) o.at = b;
+    }
     const last = items[items.length - 1];
     if (base === FILE && last && presetOf(str(last, "src")) === FILE) o.x = r4(Math.min(0.8, num(last, "x", 0.5) + 0.08));
     if (base.viz) o.y = vizSpot(items, base, !hook && str(d, "kind", "playlist") === "playlist" && flag(d, "visualizer"));
@@ -163,7 +177,7 @@ export function OverlaysSection({
         <p className="text-[14px] text-muted">
           {viz
             ? "Bars, rings and waves that move with the music. Add as many as you like, then drag them about on the preview."
-            : `${hook ? "GIFs, videos and drawn loops over the hook." : "GIFs, videos and drawn loops over this scene, like the sakura."} Add one, then drag it about on the preview.`}
+            : `${hook ? "Labels, GIFs, videos and drawn loops over the hook." : "Labels, GIFs, videos and drawn loops over this scene, like the sakura."} Add one, then drag it about on the preview.`}
         </p>
       )}
       {shown.length > 0 && (
@@ -174,6 +188,7 @@ export function OverlaysSection({
               o={o}
               i={i}
               hook={hook}
+              zero={hook ? 0 : num(d, "start_bar", 0) * 4}
               info={info}
               picked={picked === i}
               onPick={() => onPick(picked === i ? null : i)}
@@ -198,7 +213,7 @@ export function OverlaysSection({
       )}
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" className={textButton} onClick={() => setAdding(!adding)} disabled={!!busy}>
-          {adding ? "Cancel" : shown.length ? "+ Add another" : viz ? "+ Add a visualizer" : "+ Add an overlay"}
+          {adding ? "Cancel" : shown.length ? "+ Add another" : viz ? "+ Add a visualizer" : "+ Add a label or overlay"}
         </button>
         {busy && <span className="text-[13px] text-muted">{busy}</span>}
         {error && <span className="text-[13px] text-pink-deep">{error}</span>}
@@ -248,6 +263,7 @@ function OverlayRow({
   o,
   i,
   hook,
+  zero,
   info,
   picked,
   onPick,
@@ -259,6 +275,8 @@ function OverlayRow({
   o: Dict;
   i: number;
   hook: boolean;
+  /** the scene's start in the song, in beats: times show in the song's bars, like FL's playlist */
+  zero: number;
   info: Info;
   picked: boolean;
   onPick: () => void;
@@ -271,7 +289,8 @@ function OverlayRow({
   const beat = 60 / info.tempo;
   const at = num(o, "at", 0);
   const n = num(o, "beats", 0);
-  const start = hook ? `from ${(at * beat).toFixed(1)} s` : `bar ${Math.floor(at / 4) + 1}, beat ${+((at % 4) + 1).toFixed(2)}`;
+  const song = zero + at;
+  const start = hook ? `from ${(at * beat).toFixed(1)} s` : `bar ${Math.floor(song / 4) + 1}, beat ${+((song % 4) + 1).toFixed(2)}`;
   const stays = n > 0 ? `for ${+n.toFixed(2)} beats` : hook ? "until the drop" : "to the end";
   return (
     <div className={`border-b border-hair last:border-b-0 ${picked ? "bg-field/60" : ""}`}>
@@ -314,7 +333,7 @@ function OverlayRow({
           </svg>
         </button>
       </div>
-      {picked && <OverlayControls o={o} hook={hook} info={info} update={update} onDuplicate={onDuplicate} onOtherFile={onOtherFile} />}
+      {picked && <OverlayControls o={o} hook={hook} zero={zero} info={info} update={update} onDuplicate={onDuplicate} onOtherFile={onOtherFile} />}
     </div>
   );
 }
@@ -322,6 +341,7 @@ function OverlayRow({
 function OverlayControls({
   o,
   hook,
+  zero,
   info,
   update,
   onDuplicate,
@@ -329,6 +349,7 @@ function OverlayControls({
 }: {
   o: Dict;
   hook: boolean;
+  zero: number;
   info: Info;
   update: (f: (o: Dict) => Dict) => void;
   onDuplicate: () => void;
@@ -339,6 +360,7 @@ function OverlayControls({
   const file = base === FILE;
   const beat = 60 / info.tempo;
   const at = num(o, "at", 0);
+  const song = zero + at;
   const n = num(o, "beats", 0);
   // a number of the overlay's; its default leaves the key out (x, y and w always stay)
   const setNum = (k: string, def: number) => (v: number | undefined) =>
@@ -368,8 +390,33 @@ function OverlayControls({
     return Math.abs(d) < 0.25 ? "middle" : `${d < 0 ? lo : hi} ${Math.round(Math.abs(d))}`;
   };
   const count = base.count ?? 0;
+  const label = isLabel(o);
   return (
     <div className="flex flex-col gap-4 px-3 pt-3 pb-5">
+      {label && (
+        <>
+          <Field label="Words" help="A new line starts a new line">
+            <textarea
+              className="w-full max-w-[340px] resize-y rounded-[16px] bg-field px-4 py-2 text-[14px] leading-snug text-ink outline-none placeholder:text-faint focus:shadow-[inset_0_0_0_2px_var(--color-pink)]"
+              rows={Math.min(5, Math.max(1, str(o, "text").split("\n").length))}
+              value={str(o, "text")}
+              placeholder="Your words"
+              onChange={(e) => update((x) => ({ ...x, text: e.target.value }))}
+            />
+          </Field>
+          <Field label="Look">
+            <Segments
+              value={str(o, "style", "plain")}
+              options={[
+                ["plain", "Plain"],
+                ["box", "Box"],
+                ["ink", "Dark"],
+              ]}
+              onChange={setText("style", "plain")}
+            />
+          </Field>
+        </>
+      )}
       {base.viz && (
         <Field label="Kind">
           <Select
@@ -412,20 +459,26 @@ function OverlayControls({
       <Field label="Up – down" help="Or drag it on the preview.">
         <Slider value={num(o, "y", base.y) * 100} min={-25} max={125} step={0.5} def={base.y * 100} format={(v) => where(v, "top", "bottom")} onChange={(v) => setNum("y", base.y)(v === undefined ? undefined : v / 100)} />
       </Field>
-      <Field label="Size" help="Its width, in % of the frame's. Or drag its corner on the preview.">
-        <Slider value={num(o, "w", base.w) * 100} min={3} max={200} step={1} def={base.w * 100} unit="%" onChange={(v) => setNum("w", base.w)(v === undefined ? undefined : v / 100)} />
-      </Field>
+      {label ? (
+        <Field label="Size" help="100% is the titles' size. Or drag its corner on the preview.">
+          <Slider value={num(o, "size", 1) * 100} min={20} max={400} step={5} def={100} unit="%" onChange={(v) => setNum("size", 1)(v === undefined ? undefined : v / 100)} />
+        </Field>
+      ) : (
+        <Field label="Size" help="Its width, in % of the frame's. Or drag its corner on the preview.">
+          <Slider value={num(o, "w", base.w) * 100} min={3} max={200} step={1} def={base.w * 100} unit="%" onChange={(v) => setNum("w", base.w)(v === undefined ? undefined : v / 100)} />
+        </Field>
+      )}
       {hook ? (
         <Field label="Starts" help="Seconds into the hook">
           <NumberInput value={Math.round(at * beat * 10) / 10} min={0} max={60} step={0.1} unit="s" onChange={(v) => setAt(v / beat)} />
         </Field>
       ) : (
-        <Field label="Starts" help="The bar and beat of the scene it comes in on (FL's numbers)">
+        <Field label="Starts" help="The bar and beat it comes in on, as in FL's playlist">
           <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted">
             Bar
-            <NumberInput value={Math.floor(at / 4) + 1} min={1} max={999} onChange={(v) => setAt((v - 1) * 4 + (at % 4))} />
+            <NumberInput value={Math.floor(song / 4) + 1} min={Math.floor(zero / 4) + 1} max={9999} onChange={(v) => setAt((v - 1) * 4 + (song % 4) - zero)} />
             beat
-            <NumberInput value={(at % 4) + 1} min={1} max={4.75} step={0.25} onChange={(v) => setAt(Math.floor(at / 4) * 4 + v - 1)} />
+            <NumberInput value={(song % 4) + 1} min={1} max={4.75} step={0.25} onChange={(v) => setAt(Math.floor(song / 4) * 4 + v - 1 - zero)} />
           </div>
         </Field>
       )}
@@ -461,7 +514,7 @@ function OverlayControls({
           onChange={setText("enter", base.enter ?? "pop")}
         />
       </Field>
-      {!base.viz && (
+      {!base.viz && !label && (
         <Field label="Blend" help="Multiply: white goes see-through (drawings on white paper). Screen: black goes see-through (sparkles and light on black).">
           <Segments
             value={str(o, "blend", base.blend ?? "normal")}
@@ -497,7 +550,7 @@ function OverlayControls({
           </Check>
         </div>
       </Field>
-      {!base.viz && (
+      {!base.viz && !label && (
         <>
           <Field label="Speed" help="How fast it plays">
             <Slider value={num(o, "speed", 1)} min={0.25} max={3} step={0.05} def={1} format={(v) => `${+v.toFixed(2)}×`} onChange={setNum("speed", 1)} />
@@ -589,6 +642,12 @@ export function useThumb(src: string, on = true) {
 export function PresetIcon({ name, className = "" }: { name: string; className?: string }) {
   const p = { viewBox: "0 0 16 16", className, fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
   switch (name) {
+    case "label":
+      return (
+        <svg {...p}>
+          <path d="M3 3.5h10M8 3.5v9.5" />
+        </svg>
+      );
     case "sakura":
     case "petals":
     case "blossoms":

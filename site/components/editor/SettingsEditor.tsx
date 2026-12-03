@@ -4,9 +4,9 @@
 import { friendly } from "@/lib/friendly";
 import { useEffect, useRef, useState } from "react";
 import type { Dict, Info } from "@/lib/web-render";
-import { SIZE, SIZES, flag, num, sameTemplate, set, str, templateOf, type Part } from "@/lib/plan";
+import { SIZE, SIZES, VIDEO_TYPES, flag, num, sameTemplate, set, str, templateOf, videoType, videoTypeHelp, type Part } from "@/lib/plan";
 import * as kept from "@/lib/store";
-import { Check, Field, Folded, Section, Segments, Slider, light, textButton, useStored } from "./ui";
+import { Check, Field, Folded, Section, Segments, Slider, Spinner, light, textButton, useStored } from "./ui";
 import { useStudio } from "./studio";
 
 export const DEFAULT_ACCENT = "#ff2d6f";
@@ -31,7 +31,20 @@ const LOOK_HELP: Record<string, string> = {
   mono: "Black ink, with the colour only on what's playing.",
 };
 
-export function SettingsEditor({ top, info, onChange }: { top: Dict; info: Info; onChange: (t: Dict) => void }) {
+export function SettingsEditor({
+  top,
+  info,
+  onChange,
+  onType,
+  planning = false,
+}: {
+  top: Dict;
+  info: Info;
+  onChange: (t: Dict) => void;
+  /** plan the scenes again as another kind of video */
+  onType?: (type: string) => void;
+  planning?: boolean;
+}) {
   const accent = str(top, "accent", DEFAULT_ACCENT).toLowerCase();
   const look = LOOKS.some(([l]) => l === top.look) ? str(top, "look") : "filled";
   const peek = flag(top, "peek_eye", true);
@@ -62,6 +75,18 @@ export function SettingsEditor({ top, info, onChange }: { top: Dict; info: Info;
           </p>
         )}
       </div>
+
+      <Section title="Video">
+        <Field label="Kind" help="Plans the scenes again as this kind of video, from the same part of the song. The intro and this page stay.">
+          <div className="flex flex-col gap-2">
+            <div className={`flex items-center gap-3 ${planning ? "pointer-events-none opacity-60" : ""}`}>
+              <Segments value={videoType(top.type)} options={VIDEO_TYPES} onChange={(v) => onType?.(v)} />
+              {planning && <Spinner className="size-4" />}
+            </div>
+            <p className="text-[13px] text-muted">{videoTypeHelp(top.type)}</p>
+          </div>
+        </Field>
+      </Section>
 
       <Section title="Look">
         <Field label="Colour" help="The one colour the video is drawn in.">
@@ -145,7 +170,7 @@ export function SettingsEditor({ top, info, onChange }: { top: Dict; info: Info;
       </Section>
 
       <Section title="New projects">
-        <Field label="Defaults" help="New projects start with this page's look, sizes, sound and frame rate.">
+        <Field label="Defaults" help="New projects start as this kind of video, with this page's look, sizes, sound and frame rate.">
           <div className="flex flex-wrap items-center gap-4">
             <button
               type="button"

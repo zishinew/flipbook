@@ -30,7 +30,7 @@ export const SIZES: Part[] = [SIZE.hook, SIZE.title, SIZE.credit, SIZE.screen, S
 /** your defaults for new projects: the Look & settings page's settings (not the project's files), as
  *  the Mac app's Template */
 export const TEMPLATE_KEYS = [
-  "accent", "look", "boil", "peek_eye", "peek_size", "master", "gap", "fade", "fade_in", "fps", "x264_preset", "crf",
+  "type", "accent", "look", "boil", "peek_eye", "peek_size", "master", "gap", "fade", "fade_in", "fps", "x264_preset", "crf",
   ...SIZES.map((p) => p.key),
 ];
 export const templateOf = (top: Dict): Dict => pick(top, (k) => TEMPLATE_KEYS.includes(k));
@@ -74,13 +74,50 @@ export function toPlan(draft: Draft): Plan {
   return { ...draft.top, scenes: sc } as Plan;
 }
 
+/** the kinds of video a plan starts as (fltut/plan.py TYPES, "type" in the plan) */
+export const VIDEO_TYPES: [string, string][] = [["tutorial", "Tutorial"], ["buildup", "Build-up"], ["showcase", "Showcase"]];
+export const videoType = (t: unknown): string => (VIDEO_TYPES.some(([k]) => k === t) ? (t as string) : "tutorial");
+export function videoTypeHelp(t: unknown): string {
+  switch (videoType(t)) {
+    case "buildup": return "The hook, then the sounds stacking up one by one with no gaps, into the whole beat.";
+    case "showcase": return "The hook, then the playlist of the part of the song, the whole beat playing.";
+    default: return "The hook, then each instrument, loop and the drums on its own, then the whole beat.";
+  }
+}
+
+/** what scene `id` plays: its own sounds, plus (when it stacks) everything the scene before it in the
+ *  video plays (fltut/plan.py stacked_audio) */
+export function playingAudio(draft: Draft, id: string): unknown {
+  const inc = draft.scenes.filter((s) => !s.d.skip);
+  const i = inc.findIndex((s) => s.id === id);
+  if (i < 0) return draft.scenes.find((s) => s.id === id)?.d.audio;
+  const stacked = (k: number): unknown => {
+    const own = inc[k].d.audio ?? "mix";
+    if (k === 0 || inc[k].d.stack !== true || !Array.isArray(own)) return own;
+    const under = stacked(k - 1);
+    if (under === "mix") return "mix";
+    if (!Array.isArray(under)) return own;
+    return [...new Set([...(own as number[]), ...(under as number[])])].sort((a, b) => a - b);
+  };
+  return stacked(i);
+}
+
+/** a scene as it plays on its own (a preview): with what it stacks on, and nothing that joins it to others */
+export function alone(draft: Draft, id: string, d: Dict): Dict {
+  const out: Dict = { ...d, audio: playingAudio(draft, id) };
+  if (out.audio === undefined) delete out.audio;
+  delete out.stack;
+  return out;
+}
+
 /** the plan of a quick clip for the preview to play (as the Mac app's previewPlan): one scene on its
  *  own, or ("intro") the hook into the first scene in the video. Quick: as fast as it can be made
  *  (720p, 30 fps; see QUICK_SCALE in render.py). */
 export function clipPlan(draft: Draft, target: string): Plan | null {
   const item = target === "intro" ? (draft.scenes.find((s) => !s.d.skip) ?? draft.scenes[0]) : draft.scenes.find((s) => s.id === target);
   if (!item) return null;
-  const scene: Dict = { ...pick(item.d, (k) => !INTRO_KEYS.has(k)), ...(target === "intro" ? draft.intro : {}) };
+  const own = target === "intro" ? item.d : alone(draft, item.id, item.d);
+  const scene: Dict = { ...pick(own, (k) => !INTRO_KEYS.has(k)), ...(target === "intro" ? draft.intro : {}) };
   delete scene.skip;
   delete scene.seamless;
   const top: Dict = { ...draft.top, fps: 30, quick: true };

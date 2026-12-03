@@ -187,7 +187,9 @@ class WaveBox:
     SS = 3
 
     def __init__(self, mono: np.ndarray, cx: float, cy: float, w: int = 560, h: int = 170,
-                 color=None, span: float = 0.5, gain: float = 0.95, delay: float = 0.25):
+                 color=None, span: float = 0.5, gain: float = 0.95, delay: float = 0.25, k: float = 1.0):
+        """k: the whole box (its line, border and drop-in too) k times its size, still centred on (cx, cy)"""
+        self.k = k
         m = np.asarray(mono, np.float32)
         # the top end only (the mix minus a ~0.6 ms moving average): hats, snares and the edges of
         # every hit, so the line is spiky and alive instead of riding the 808 at full scale
@@ -198,7 +200,10 @@ class WaveBox:
         avg[:k // 2], avg[len(m) - k // 2:] = m[:k // 2], m[len(m) - k // 2:]
         self.mono = m - avg
         self.peak = float(np.percentile(np.abs(self.mono), 99.8)) or 1.0
-        self.x0, self.y0 = int(round(cx - w / 2)), int(round(cy - h / 2))
+        k = self.k
+        self.dw, self.dh = (w, h) if k == 1.0 else (max(1, int(round(w * k))), max(1, int(round(h * k))))
+        self.drop = 60 * k                                     # px it drops in from
+        self.x0, self.y0 = int(round(cx - self.dw / 2)), int(round(cy - self.dh / 2))
         self.w, self.h, self.span, self.gain = w, h, span, gain
         self.color = np.asarray(BOX if color is None else color, np.float32)
         self.delay = delay
@@ -229,7 +234,7 @@ class WaveBox:
         g = expo_out((t - self.delay) / 0.45) * op
         if g <= 0.01:
             return
-        if s != 1.0:
+        if s != 1.0 or self.k != 1.0:
             self._draw_scaled(f, t, g, origin, s)
             return
         x0, w, h = self.x0 - origin[0], self.w, self.h
@@ -255,10 +260,12 @@ class WaveBox:
         reg += (wave - reg) * (m * g)[..., None]
 
     def _draw_scaled(self, f, t, g, origin, s):
-        """draw() on a frame s times the full size: the same box, line and wave, at that size"""
-        w, h = max(1, int(round(self.w * s))), max(1, int(round(self.h * s)))
+        """draw() on a frame s times the full size (and the box k times its own): the same box, line
+        and wave, at that size"""
+        q = s * self.k
+        w, h = max(1, int(round(self.w * q))), max(1, int(round(self.h * q)))
         x0 = int(round(self.x0 * s)) - origin[0]
-        y0 = int(round((self.y0 + int(round((1 - g) * 60))) * s)) - origin[1]
+        y0 = int(round((self.y0 + int(round((1 - g) * self.drop))) * s)) - origin[1]
         c = self.color
         fill, wave = {"outline": (np.full(3, 255, np.float32), c),
                       "tint": (c + (255 - c) * 0.72, c)}.get(S.LOOK, (c, np.full(3, 255, np.float32)))
@@ -268,15 +275,15 @@ class WaveBox:
             return
         reg += (fill - reg) * g
         if S.LOOK in ("outline", "tint"):
-            e = S.edge(h, w, max(1, int(round((3 if S.LOOK == "outline" else 2) * s))))
+            e = S.edge(h, w, max(1, int(round((3 if S.LOOK == "outline" else 2) * q))))
             reg += (c - reg) * (e * g)[..., None]
         ss = self.SS
-        amp = (self.h / 2 - 22) * g * s
+        amp = (self.h / 2 - 22) * g * q
         y = h / 2 - self._line(t) * amp
-        xs = (self.inset + np.arange(self.n) * 2) * s
+        xs = (self.inset + np.arange(self.n) * 2) * q
         im = Image.new("L", (w * ss, h * ss), 0)
         ImageDraw.Draw(im).line([(x * ss, yy * ss) for x, yy in zip(xs, y)], fill=255,
-                                width=max(1, int(1.6 * ss * s)), joint="curve")
+                                width=max(1, int(1.6 * ss * q)), joint="curve")
         m = np.asarray(im.resize((w, h), Image.BOX), np.float32) / 255
         reg += (wave - reg) * (m * g)[..., None]
 

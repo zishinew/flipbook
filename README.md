@@ -78,7 +78,8 @@ decoding the audio and video and encoding the MP4. On a Mac, the app:
    - **Each scene:** title and credit, the part of the song (drag the pink window over a mini FL playlist,
      drag its edge for the length), then four tabs. **Picture:** what it shows (playlist, piano roll
      pattern or sample waveform; flat or camera look, tracks shown); the playhead, bars on screen and room
-     under the title fold under *Fine-tune* (a pink dot when one is changed). A piano roll follows the
+     under the title fold under *Fine-tune* (a pink dot when one is changed), and *Sizes* gives this scene
+     its own title, credit and screen size (the video's until changed). A piano roll follows the
      sounds you tick: each sound brings the pattern it plays in those bars, unticking it takes that pattern
      away, and moving the bars swaps in the pattern that plays there (**Show another pattern** stacks a
      second one under the first; in JSON, `"patterns": [5, 6]`). **Sound:** what it plays (full mix, or
@@ -91,18 +92,21 @@ decoding the audio and video and encoding the MP4. On a Mac, the app:
      bars to where it first plays (the start of its 4-bar phrase). `fltut sounds <flp> [--stems DIR]`
      makes the same previews and prints them as JSON. **In & out:** build / drop / cut, silence, fade,
      carrying straight on from the scene before, drop FX and build-up FX. **Extras:** visualizers (the
-     playlist's waveform box, and any number more of six kinds; see Visualizers below), the playlist's
+     playlist's waveform box and its size, and any number more of six kinds; see Visualizers below), the playlist's
      sakura, reactions (memes with their sound) and overlays (GIFs, videos and drawn loops over the
      scene; see Overlays below). The whole scene as JSON is in the scene's ⋯ menu.
    - **Intro:** the hook, then tabs: **Words**, a table of its words (when each appears, the key word, the
-     word the picture pops in on), then the key word's font and colour and the picture and its size;
+     word the picture pops in on), then the key word's font and colour, the words' size, and the picture and its size;
      **Voice**, the line (with play), its volume and effects, and the EQ folded under them; **Into the
      drop**, how many beats the beat fades in for before the drop; **Extras**, visualizers and overlays
      over the hook (until the drop unless you give it a length).
    - **Look & settings:** anything wrong first (missing samples), then the look (colour: six to pick from
-     or any colour; style: Filled, Outline, Tint or Mono; hand-drawn wobble; the mascot), the sound (master
-     chain, the silence between scenes, fades folded), the video file (where it saves, 30/60 fps, final or
-     draft), and the project's files (.flp, stems folder).
+     or any colour; style: Filled, Outline, Tint or Mono; hand-drawn wobble; the mascot; *Sizes*, folded:
+     the title, credit, screen and waveform box for the whole video), the sound (master chain, the silence
+     between scenes, fades folded), the video file (where it saves, 30/60 fps, final or draft), the
+     project's files (.flp, stems folder), and **Save as my defaults**: new projects start with this page's
+     look, sizes, sound and video settings (*Forget my defaults* goes back to Flipbook's). The web app keeps
+     its defaults in the browser.
    - **Preview** (the column on the right; ⌥⌘P hides it): the scene you're editing as it will look in the
      video, redrawn a moment after each change. Drag the line under it to move through the scene (bar and
      beat; the intro counts seconds up to the drop). **▶** plays it right there with sound: it makes a
@@ -169,6 +173,11 @@ between clips, default 0.4 s), `fade` (0.3 s), `fade_in`, `font`, `boil`, `maste
 `workers` (how many processes draw the video: all but two cores, at most 8, by default; 1 draws in one process),
 `peek_eye` (false: no peeking mascot), `peek_size` (Ziova's width, 300 px), `accent` (the video's colour, hex,
 default `"#ff2d6f"`), `look` (`"filled"`, `"outline"`, `"tint"` or `"mono"`).
+
+**Sizes**: `title_scale` (0.5 to 2), `credit_scale` (0.5 to 2), `screen_scale` (the playlist, piano roll or
+waveform, 0.6 to 1.4), `box_scale` (the waveform box under it, 0.4 to 1.9) and `hook_scale` (the intro's words,
+0.5 to 1.5). 1 is the usual size. Set at the top of the plan they size the whole video; a scene's own value wins
+for that scene (`hook_scale` is read from the top or the first scene). The 3D look keeps its own layout.
 
 **Speed**: the video is cut into 2-second parts that forked processes draw and encode at the same time, then
 joined without re-encoding (`render._render_parallel`). Every frame depends only on its time, so a part can start

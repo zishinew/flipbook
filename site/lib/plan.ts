@@ -12,14 +12,47 @@ export const INTRO_KEYS = new Set([
   "voice_low_db", "voice_mid_db", "voice_mid_hz", "voice_high_db", "voice_low_cut", "voice_high_cut",
 ]);
 
+const pick = (d: Dict, keep: (k: string) => boolean): Dict =>
+  Object.fromEntries(Object.entries(d).filter(([k]) => keep(k)));
+
+/** the parts of the page whose size can be set: "<part>_scale" in the plan (every scene) or in a scene
+ *  (just it), over the usual size; min and max in percent (fltut/views.py SIZES) */
+export type Part = { key: string; label: string; min: number; max: number };
+export const SIZE = {
+  hook: { key: "hook_scale", label: "Hook", min: 50, max: 150 },
+  title: { key: "title_scale", label: "Title", min: 50, max: 200 },
+  credit: { key: "credit_scale", label: "Credit", min: 50, max: 200 },
+  screen: { key: "screen_scale", label: "Screen", min: 60, max: 140 },
+  box: { key: "box_scale", label: "Waveform box", min: 40, max: 190 },
+} satisfies Record<string, Part>;
+export const SIZES: Part[] = [SIZE.hook, SIZE.title, SIZE.credit, SIZE.screen, SIZE.box];
+
+/** your defaults for new projects: the Look & settings page's settings (not the project's files), as
+ *  the Mac app's Template */
+export const TEMPLATE_KEYS = [
+  "accent", "look", "boil", "peek_eye", "peek_size", "master", "gap", "fade", "fade_in", "fps", "x264_preset", "crf",
+  ...SIZES.map((p) => p.key),
+];
+export const templateOf = (top: Dict): Dict => pick(top, (k) => TEMPLATE_KEYS.includes(k));
+export const sameTemplate = (a: Dict, b: Dict): boolean =>
+  TEMPLATE_KEYS.every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]));
+
+/** a new plan's settings, with your defaults in place of Flipbook's */
+export function withTemplate(plan: Plan, t: Dict | undefined): Plan {
+  if (!t) return plan;
+  const out: Dict = { ...plan };
+  for (const k of TEMPLATE_KEYS) {
+    if (t[k] === undefined) delete out[k];
+    else out[k] = t[k];
+  }
+  return out as Plan;
+}
+
 export type SceneItem = { id: string; d: Dict };
 export type Draft = { top: Dict; intro: Dict; scenes: SceneItem[] };
 
 let ids = 0;
 const newId = () => `s${++ids}`;
-
-const pick = (d: Dict, keep: (k: string) => boolean): Dict =>
-  Object.fromEntries(Object.entries(d).filter(([k]) => keep(k)));
 
 export function fromPlan(plan: Plan): Draft {
   const { scenes, ...top } = plan;

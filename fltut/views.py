@@ -30,6 +30,7 @@ W, H = 1080, 1920
 BX0, BX1 = 200, 880               # the content column
 BW = BX1 - BX0
 CENTER_Y = 930
+TEXT_MIN = 560                    # the title and credit get at least this much room, however small the screen
 F32 = np.float32
 PINK_K = M.ink(S.PINK)
 DEEP_K = M.ink(S.PINK_DEEP)
@@ -102,6 +103,23 @@ def slide_x(ct: float, t0: float, x_rest: float, w: float, side: str, fps: int, 
     return x, min(v * 0.5, 140.0)
 
 
+# how big a part of the page may be drawn, over its usual size ("<part>_scale" in a scene, or the plan
+# for every scene): the title, the credit, the screen (the playlist, piano roll or sample), the
+# waveform box, the hook's words
+SIZES = {"title": (0.5, 2.0), "credit": (0.5, 2.0), "screen": (0.6, 1.4), "box": (0.4, 1.9), "hook": (0.5, 1.5)}
+
+
+def size_of(plan: dict, spec: dict, part: str) -> float:
+    """the scene's own "<part>_scale", else the video's; 1 is the usual size"""
+    v = spec.get(f"{part}_scale", plan.get(f"{part}_scale", 1.0))
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return 1.0
+    lo, hi = SIZES[part]
+    return min(hi, max(lo, v)) if math.isfinite(v) else 1.0
+
+
 class El:
     t0 = 0.0
     side = "right"
@@ -171,30 +189,35 @@ def wrap_label(text: str, size: int, width: float, font_path=None, weight: int |
     return S.wrap(text, width, f.getlength)
 
 
-def title_layout(spec, top: float, bottom: float, t0: float, font_path=None):
+def title_layout(spec, top: float, bottom: float, t0: float, font_path=None, x0: float = BX0, x1: float = BX1,
+                 kt: float = 1.0, kc: float = 1.0):
     """First title line sits above the column on the left; the rest of the title and the credit
     sit under it on the right, the way you'd caption a screenshot. A line too long for the column
-    wraps: the first title line upward (its last line stays where the line was), the rest downward."""
+    wraps: the first title line upward (its last line stays where the line was), the rest downward.
+    x0, x1: the screen's column. kt, kc: the title's and the credit's size (1: as usual)."""
     lines = [ln for ln in (spec.get("title") or "").split("\n") if ln.strip()]
     sub = spec.get("subtitle") or ""
+    span = max(x1 - x0, TEXT_MIN)          # (a narrow screen: the words may reach past its far edge)
+    ts, cs = int(round(62 * kt)), int(round(44 * kc))
     out = []
     if lines:
-        room = BW - (110 if spec.get("flower") else 0)          # the sakura sits level with it, on the right
-        first = wrap_label(lines[0], 62, room, font_path)
+        room = span - (110 * kt if spec.get("flower") else 0)   # the sakura sits level with it, on the right
+        first = wrap_label(lines[0], ts, room, font_path)
         y0 = top - float(spec.get("title_gap", 26))
         for i, ln in enumerate(first):
-            out.append(Label(ln, 62, BX0, y0 - (len(first) - 1 - i) * 76, t0 + 0.04 * i, "l", font_path))
-    y = bottom + 74
+            out.append(Label(ln, ts, x0, y0 - (len(first) - 1 - i) * 76 * kt, t0 + 0.04 * i, "l", font_path))
+    y, last = bottom + 74 * kt, None
     for ln in lines[1:]:
-        for part in wrap_label(ln, 62, BW, font_path):
-            out.append(Label(part, 62, BX1, y, t0 + 0.12, "r", font_path))
-            y += 84
+        for part in wrap_label(ln, ts, span, font_path):
+            out.append(Label(part, ts, x1, y, t0 + 0.12, "r", font_path))
+            last = y
+            y += 84 * kt
     if sub:
-        y -= 10 if len(lines) <= 1 else -4
-        for i, part in enumerate(wrap_label(sub, 44, BW, font_path, SUB_WEIGHT)):
-            out.append(Label(part, 44, BX1, y, t0 + 0.2 + 0.04 * i, "r", font_path,
+        y = bottom + 64 * kc if last is None else last + 16 * kt + 72 * kc
+        for i, part in enumerate(wrap_label(sub, cs, span, font_path, SUB_WEIGHT)):
+            out.append(Label(part, cs, x1, y, t0 + 0.2 + 0.04 * i, "r", font_path,
                              weight=SUB_WEIGHT))       # the credit isn't bold
-            y += 56
+            y += 56 * kc
     return out
 
 
@@ -291,14 +314,15 @@ class Visualizer(El):
 
     def draw(self, ct, arr, op):
         b, k = self.box, M.SCALE
+        drop = int(math.ceil(b.drop)) + 1
         if k != 1.0:
-            r0, r1 = max(0, int(round(b.y0 * k))), min(arr.shape[0], int(round((b.y0 + b.h + 61) * k)) + 1)
-            c0, c1 = max(0, int(round(b.x0 * k))), min(arr.shape[1], int(round((b.x0 + b.w) * k)) + 1)
+            r0, r1 = max(0, int(round(b.y0 * k))), min(arr.shape[0], int(round((b.y0 + b.dh + drop) * k)) + 1)
+            c0, c1 = max(0, int(round(b.x0 * k))), min(arr.shape[1], int(round((b.x0 + b.dw) * k)) + 1)
             f = arr[r0:r1, c0:c1].astype(np.float32)
             b.draw(f, ct, op, origin=(c0, r0), s=k)
         else:
-            r0, r1 = max(0, b.y0), min(arr.shape[0], b.y0 + b.h + 61)
-            c0, c1 = max(0, b.x0), min(arr.shape[1], b.x0 + b.w)
+            r0, r1 = max(0, b.y0), min(arr.shape[0], b.y0 + b.dh + drop)
+            c0, c1 = max(0, b.x0), min(arr.shape[1], b.x0 + b.dw)
             f = arr[r0:r1, c0:c1].astype(np.float32)
             b.draw(f, ct, op, origin=(c0, r0))
         arr[r0:r1, c0:c1] = np.clip(f + 0.5, 0, 255).astype(np.uint8)
@@ -337,8 +361,8 @@ class Hook:
 
     def __init__(self, text: str, times: list[float], dur: float, fps: int, font_path=None,
                  accent_font: str | None = None, accent_color=None, accent_word: str | None = None,
-                 images=None, restrikes=None):
-        """accent_word: the key word, or several (each in its own font, colour and boil, on lines of
+                 images=None, restrikes=None, scale: float = 1.0):
+        """scale: the words' size (1: as usual). accent_word: the key word, or several (each in its own font, colour and boil, on lines of
         their own; default the word after "make"). images: [{"word", "path", "size"}], a picture that pops in beside a word
         the moment it's sung. restrikes: times the first word cuts in again (the voice's stutter)."""
         self.dur, self.fps = dur, fps
@@ -350,6 +374,7 @@ class Hook:
 
         def size(i):
             base = 196 if i in acc else (120 if low[i] in STOP else 168)
+            base = base if scale == 1.0 else int(round(base * scale))
             return int(base * fit[i]) if i in fit else base
 
         def mask(i):
@@ -382,11 +407,11 @@ class Hook:
             return (tk[1] if tk[1] is not None else masks[tk[0]][0]).shape[1]
 
         def gap(a, b):
-            return 26 if a[1] is not None or b[1] is not None else 18
+            return (26 if a[1] is not None or b[1] is not None else 18) * scale
 
         maxw = 900
         room = W - 2 * self.MARGIN
-        indents = [0, 64, 18, 80]
+        indents = [v * scale for v in (0, 64, 18, 80)]
         flower_word = keyed[-1] if keyed else None
 
         def reach(ln, x):
@@ -394,7 +419,7 @@ class Hook:
             far = x
             for k, tk in enumerate(ln):
                 x += (gap(ln[k - 1], tk) if k else 0) + width(tk)
-                far = max(far, x + (self.FLOWER_REACH if tk[1] is None and tk[0] == flower_word else 0))
+                far = max(far, x + (self.FLOWER_REACH * scale if tk[1] is None and tk[0] == flower_word else 0))
             return far
 
         for _ in range(8):
@@ -472,7 +497,7 @@ class Hook:
                 made.append((i, m, x0, y - top + base - b))
             for i, pc, x0, py in ps:
                 placed.append((i, pc, x0, y - top + py))
-            y += bot - top + 14                       # a little air between lines
+            y += bot - top + 14 * scale               # a little air between lines
         # leaning a little left of centre, but never into the margin on either side
         ox = min(max((W - right) / 2 - 30, self.MARGIN), W - self.MARGIN - far)
         oy = CENTER_Y - y / 2 - 40
@@ -498,11 +523,11 @@ class Hook:
             else:
                 self.items.append(([M.ink_mask(S.letter_mask(m, size(i)), S.PINK)], ox + x0, oy + y0, hits(i),
                                    m.shape, 0))
-        self.flower = None
+        self.flower, self.flower_size = None, 104 * scale
         if acc:                       # the sakura beside the last key word
             for i, m, x0, y0 in made:
                 if i == keyed[-1]:
-                    self.flower = (ox + x0 + m.shape[1] + 58, oy + y0 + 30, when(i) + 0.1)
+                    self.flower = (ox + x0 + m.shape[1] + 58 * scale, oy + y0 + 30 * scale, when(i) + 0.1)
             self.sakura = Sakura()
         # the pictures pop in as their word is sung
         self.pics = [(pc, W / 2 if x0 is None else ox + x0 + pc.shape[1] / 2, oy + y0 + pc.shape[0] / 2, when(i))
@@ -539,7 +564,7 @@ class Hook:
         if self.flower and t >= self.flower[2]:
             fx, fy, tf = self.flower
             g = M.quint_out((t - tf) / 0.25)
-            K = self.sakura.ink(104 * max(0.05, g), SAKURA_SPIN * t)
+            K = self.sakura.ink(self.flower_size * max(0.05, g), SAKURA_SPIN * t)
             n = K.shape[0]
             M.lay(arr, K, fx - n / 2, fy - n / 2)
         left = self.dur - t
@@ -576,6 +601,11 @@ class SceneView:
         self.bar_sec = self.proj.bars_to_sec(1)
         self.step = self.bar_sec / 16                    # 16th note
         self.elements: list[El] = []
+        # the parts' sizes, and the screen's column at its size (centred, like the usual one)
+        self.ks = {part: size_of(plan, spec, part) for part in ("title", "credit", "screen", "box")}
+        self.bw = BW if self.ks["screen"] == 1.0 else int(round(BW * self.ks["screen"]))
+        self.bx0 = (W - self.bw) // 2
+        self.bx1 = self.bx0 + self.bw
 
     @property
     def duration(self) -> float:
@@ -591,13 +621,18 @@ class SceneView:
     def build(self):
         pass
 
+    def titles(self, top: float, bottom: float, t0: float) -> list[El]:
+        """the title and credit around the screen (top to bottom), at their sizes"""
+        return title_layout(self.spec, top, bottom, t0, self.font_path, self.bx0, self.bx1,
+                            self.ks["title"], self.ks["credit"])
+
     def prepare(self):
         """Called once the audio and timing are known (render.build_scenes)."""
         if self.intro_text:
             self.hook = Hook(self.intro_text, self.word_times, self.lead, self.fps, self.font_path,
                              self.spec.get("hook_font"), self.spec.get("hook_color"),
                              self.spec.get("hook_accent"), self.spec.get("hook_images"),
-                             restrikes=self.stutter_hits)
+                             restrikes=self.stutter_hits, scale=size_of(self.ctx.plan, self.spec, "hook"))
         self.build()
 
     def alpha(self, ct: float) -> float:
@@ -645,9 +680,10 @@ class Row(El):
     def draw(self, ct, arr, op):
         if ct < self.t0:
             return
-        sx = self.v.scroll(ct)
-        K = self.K[:, sx:sx + BW]
-        x, blur = slide_x(ct, self.t0, BX0, BW, self.side, self.v.fps)
+        v = self.v
+        sx = v.scroll(ct)
+        K = self.K[:, sx:sx + v.bw]
+        x, blur = slide_x(ct, self.t0, v.bx0, v.bw, self.side, v.fps)
         M.lay(arr, K, x, self.y, op, blur)
 
 
@@ -673,15 +709,18 @@ class PlaylistView(SceneView):
         else:
             self.tracks = list(tr)
         self.vis_bars = float(spec.get("visible_bars", 3))
-        self.ppb = BW / self.vis_bars
+        self.ppb = self.bw / self.vis_bars
         self.ph_frac = float(spec.get("playhead", 0.33))
         self.start_bar = float(spec.get("start_bar", 0))
         self.bars = float(spec["bars"])
         self.b0 = math.floor(self.start_bar - self.vis_bars)
         self.b1 = math.ceil(self.start_bar + self.bars + self.vis_bars)
         n = len(self.tracks)
+        k = self.ks["screen"]
         self.gap = 10 if n <= 12 else 9
-        self.rh = int(np.clip((560 - (n - 1) * self.gap) / max(n, 1), 12, 36))
+        if k != 1.0:
+            self.gap = max(2, int(round(self.gap * k)))
+        self.rh = int(np.clip((560 * k - (n - 1) * self.gap) / max(n, 1), 12 * k, 36 * k))
         self.block_h = n * self.rh + (n - 1) * self.gap
         self.top = int(CENTER_Y - self.block_h / 2)
         self.strips = [self._strip(t) for t in self.tracks]
@@ -690,7 +729,7 @@ class PlaylistView(SceneView):
         cur = self.start_bar + ct / self.bar_sec
         left = cur - self.ph_frac * self.vis_bars
         sx = int(round((left - self.b0) * self.ppb))
-        return max(0, min(self.strips[0].shape[1] - BW, sx))
+        return max(0, min(self.strips[0].shape[1] - self.bw, sx))
 
     def _bx(self, bar: float) -> float:
         return (bar - self.b0) * self.ppb
@@ -769,19 +808,32 @@ class PlaylistView(SceneView):
             y = self.top + i * (self.rh + self.gap)
             self.elements.append(Row(self, strip, y, self.t(i * k), self.side("right")))
         t_end = self.t((n - 1) * k) + SLIDE * 0.6
-        self.elements.append(Playhead(BX0 + int(self.ph_frac * BW), self.top - 10,
+        self.elements.append(Playhead(self.bx0 + int(self.ph_frac * self.bw), self.top - 10,
                                       self.top + self.block_h + 10, 0 if self.enter == "drop" else t_end))
-        self.elements += title_layout(self.spec, self.top, self.top + self.block_h, self.t(2), self.font_path)
+        words = self.titles(self.top, self.top + self.block_h, self.t(2))
+        self.elements += words
+        kt = self.ks["title"]
         if self.spec.get("flower"):
-            lift = float(self.spec.get("title_gap", 26)) - 26              # stays level with the title
-            self.elements.append(Flower(BX1 - 34, self.top - 62 - lift, 92, self.t(4), self.fps, self.side("right")))
+            y0 = self.top - float(self.spec.get("title_gap", 26))          # level with the title
+            fsz = 92 if kt == 1.0 else int(round(92 * kt))
+            right = self.bx0 + max(self.bw, TEXT_MIN)                       # the title's far end
+            self.elements.append(Flower(right - 34 * kt, y0 - 36 * kt, fsz, self.t(4), self.fps, self.side("right")))
         self.box = None
         if self.spec.get("visualizer") and self.audio is not None:
             from .titles import WaveBox
             mono = np.asarray(self.audio, np.float32).mean(1)
-            under = self.top + self.block_h + 100           # below the credit
-            self.box = WaveBox(mono, (BX0 + BX1) / 2, under + (H - under) / 2, color=S.PINK,
-                               delay=0.0 if self.enter in ("drop", "cut") else 0.25)
+            bottom = self.top + self.block_h
+            under = bottom + 100                            # below the credit
+            kb = self.ks["box"]
+            cy = under + (H - under) / 2
+            # (a big credit or box: the box keeps clear of the words under the screen, and on the page)
+            half = 85 * kb
+            below = [w.y + w.h for w in words if isinstance(w, Label) and w.y > bottom]
+            if below and cy - half < max(below) + 24:
+                cy = max(below) + 24 + half
+            cy = min(cy, H - 24 - half)
+            self.box = WaveBox(mono, W / 2, cy, color=S.PINK,
+                               delay=0.0 if self.enter in ("drop", "cut") else 0.25, k=kb)
             self.elements.append(Visualizer(self.box))
 
 
@@ -838,7 +890,7 @@ class Keys(El):
         active = frozenset(k for s, ln, k in r.notes if s <= tick < s + ln)
         if active not in self._cache:
             self._cache[active] = r.keyboard(active)
-        x, blur = slide_x(ct, self.t0, BX0, v.kw, self.side, v.fps)
+        x, blur = slide_x(ct, self.t0, v.bx0, v.kw, self.side, v.fps)
         M.lay(arr, self._cache[active], x, r.top, op, blur)
 
 
@@ -852,7 +904,7 @@ class Roll:
     scene's bars (or looped from the scene's start if it isn't in the playlist), its own keyboard
     range, its place on the page"""
 
-    def __init__(self, view, pat, chans, budget: float, min_row: int):
+    def __init__(self, view, pat, chans, budget: float, min_row: float, max_row: float = 18):
         p = view.proj
         tpb = p.ticks_per_bar
         self.v, self.pat = view, pat
@@ -884,7 +936,7 @@ class Roll:
             hi += 1
         self.lo, self.hi = lo, hi
         nk = hi - lo + 1
-        self.row = int(np.clip(budget / nk, min_row, 18))
+        self.row = int(np.clip(budget / nk, min_row, max_row))
         self.h = self.row * nk
         self.top = 0
         self._render()
@@ -956,24 +1008,26 @@ class PianoRollView(SceneView):
         self.bars = float(spec["bars"])
         self.vis_bars = float(spec.get("visible_bars", 2))
         self.ph_frac = float(spec.get("playhead", 0.3))
-        self.kw = 44
-        self.nx = BX0 + self.kw + 10
-        self.nw = BX1 - self.nx
+        k = self.ks["screen"]
+        self.kw = 44 if k == 1.0 else int(round(44 * k))
+        self.nx = self.bx0 + self.kw + (10 if k == 1.0 else int(round(10 * k)))
+        self.nw = self.bx1 - self.nx
         self.ppb = self.nw / self.vis_bars
         self.b0 = math.floor(self.start_bar - self.vis_bars)
         self.b1 = math.ceil(self.start_bar + self.bars + self.vis_bars)
         n = len(pats)
-        budget = ROLL_H if n == 1 else (ROLLS_H - ROLL_GAP * (n - 1)) / n
+        self.lane_gap = ROLL_GAP if k == 1.0 else int(round(ROLL_GAP * k))
+        budget = ROLL_H * k if n == 1 else (ROLLS_H * k - self.lane_gap * (n - 1)) / n
         self.rolls = []
         for pat in pats:
             chans = (want & pat.channels()) or pat.channels()
-            self.rolls.append(Roll(self, pat, chans, budget, 9 if n == 1 else 6))
-        self.h = sum(r.h for r in self.rolls) + ROLL_GAP * (n - 1)
+            self.rolls.append(Roll(self, pat, chans, budget, (9 if n == 1 else 6) * k, 18 * k))
+        self.h = sum(r.h for r in self.rolls) + self.lane_gap * (n - 1)
         self.top = int(CENTER_Y - self.h / 2)
         y = self.top
         for r in self.rolls:
             r.top = y
-            y += r.h + ROLL_GAP
+            y += r.h + self.lane_gap
         self.pat = pats[0]
 
     def _bx(self, bar):
@@ -993,7 +1047,7 @@ class PianoRollView(SceneView):
             self.elements += [Notes(self, r, self.t(i), self.side("right")),
                               Keys(self, r, self.t(1 + i), self.side("left"))]
         self.elements += [Playhead(px, r.top - 10, r.top + r.h + 10, self.t(2 + n)) for r in self.rolls]
-        self.elements += title_layout(self.spec, self.top, self.top + self.h, self.t(1 + n), self.font_path)
+        self.elements += self.titles(self.top, self.top + self.h, self.t(1 + n))
 
 
 # --------------------------------------------------------------------------
@@ -1012,21 +1066,21 @@ class WaveStrip(El):
             self._draw_scaled(ct, arr, op, frac)
             return
         if self.kind == "all":
-            px = int(frac * BW)
+            px = int(frac * v.bw)
             K = v.unplayed.copy()
             K[:, :px] = v.played[:, :px]
-            w = min(3, BW - px)                   # the playhead runs off the right edge at the end
+            w = min(3, v.bw - px)                   # the playhead runs off the right edge at the end
             if w > 0:
                 K[:, px:px + w] = v.cursor[:, :w]
         else:
             c = int(frac * v.zoom.shape[1])
-            sx = c - BW // 2
-            K = np.zeros((self.h, BW, 3), F32)
-            a, b = max(0, sx), min(v.zoom.shape[1], sx + BW)
+            sx = c - v.bw // 2
+            K = np.zeros((self.h, v.bw, 3), F32)
+            a, b = max(0, sx), min(v.zoom.shape[1], sx + v.bw)
             if b > a:
                 K[:, a - sx:b - sx] = v.zoom[:, a:b]
-            K[:, BW // 2:BW // 2 + 3] = v.cursor[:self.h]
-        x, blur = slide_x(ct, self.t0, BX0, BW, self.side, v.fps)
+            K[:, v.bw // 2:v.bw // 2 + 3] = v.cursor[:self.h]
+        x, blur = slide_x(ct, self.t0, v.bx0, v.bw, self.side, v.fps)
         M.lay(arr, K, x, self.y, op, blur)
 
     def _draw_scaled(self, ct, arr, op, frac):
@@ -1034,46 +1088,48 @@ class WaveStrip(El):
         v, k = self.v, M.SCALE
         cur = M.fitted(v.cursor, k)
         if self.kind == "all":
-            px = int(frac * BW)
+            px = int(frac * v.bw)
             K = M.fitted(v.unplayed, k).copy()
             pxs = int(round(px * k))
             K[:, :pxs] = M.fitted(v.played, k)[:, :pxs]
-            w = min(3, BW - px)
+            w = min(3, v.bw - px)
             wc = min(max(1, int(round(w * k))), K.shape[1] - pxs, cur.shape[1])
             if w > 0 and wc > 0:
                 K[:, pxs:pxs + wc] = cur[:K.shape[0], :wc]
         else:
             Z = M.fitted(v.zoom, k)
-            bw = max(1, int(round(BW * k)))
-            sx = int(round((int(frac * v.zoom.shape[1]) - BW // 2) * k))
+            bw = max(1, int(round(v.bw * k)))
+            sx = int(round((int(frac * v.zoom.shape[1]) - v.bw // 2) * k))
             K = np.zeros((Z.shape[0], bw, 3), F32)
             a, b = max(0, sx), min(Z.shape[1], sx + bw)
             if b > a:
                 K[:, a - sx:b - sx] = Z[:, a:b]
-            c = int(round((BW // 2) * k))
+            c = int(round((v.bw // 2) * k))
             K[:, c:c + cur.shape[1]] = cur[:K.shape[0], :bw - c]
-        x, blur = slide_x(ct, self.t0, BX0, BW, self.side, v.fps)
+        x, blur = slide_x(ct, self.t0, v.bx0, v.bw, self.side, v.fps)
         M.lay(arr, K, x, self.y, op, blur, ready=True)
 
 
 class WaveformView(SceneView):
     def __init__(self, ctx, spec, index, display_audio: np.ndarray):
         super().__init__(ctx, spec, index)
-        self.ha, self.hz, self.g = 132, 78, 14
+        k, bw = self.ks["screen"], self.bw
+        self.ha, self.hz, self.g = (132, 78, 14) if k == 1.0 else (int(round(132 * k)), int(round(78 * k)),
+                                                                   int(round(14 * k)))
         self.h = self.ha + self.g + self.hz
         self.top = int(CENTER_Y - self.h / 2)
         a = display_audio
-        pk, rms = wave_cov(a, BW, self.ha)
+        pk, rms = wave_cov(a, bw, self.ha)
         bars = float(spec["bars"])
-        grid = np.zeros(BW, F32)
+        grid = np.zeros(bw, F32)
         for beat in range(1, int(bars * 4)):
-            grid[int(beat / (bars * 4) * BW)] = 0.10 if beat % 4 else 0.22
+            grid[int(beat / (bars * 4) * bw)] = 0.10 if beat % 4 else 0.22
         cut = np.maximum(pk * 0.5, rms)
         self.played = S.block(np.maximum(cut, grid[None]))
         self.unplayed = S.block(np.maximum(cut * 0.45, grid[None]))
         self.cursor = S.block(np.ones((self.ha, 3), F32))         # the play line: cut out, or drawn
         secs = len(a) / SR
-        zw = int(max(BW * 2, secs / max(self.bar_sec / 2, 1e-3) * BW))
+        zw = int(max(bw * 2, secs / max(self.bar_sec / 2, 1e-3) * bw))
         zpk, zrms = wave_cov(a, zw, self.hz, gain=0.9)
         self.zoom = S.block(np.maximum(zpk * 0.5, zrms))
 
@@ -1081,4 +1137,4 @@ class WaveformView(SceneView):
         self.elements = [WaveStrip(self, "all", self.top, self.ha, self.t(0), self.side("right")),
                          WaveStrip(self, "zoom", self.top + self.ha + self.g, self.hz, self.t(2),
                                    self.side("right"))]
-        self.elements += title_layout(self.spec, self.top, self.top + self.h, self.t(3), self.font_path)
+        self.elements += self.titles(self.top, self.top + self.h, self.t(3))

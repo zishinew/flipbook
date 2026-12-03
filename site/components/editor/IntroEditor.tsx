@@ -3,10 +3,11 @@
    comes in under it into the drop (as IntroEditor.swift and IntroTimeline.swift). */
 import { useEffect, useRef, useState } from "react";
 import type { Dict, Info } from "@/lib/web-render";
-import { num, set, str } from "@/lib/plan";
+import { SIZE, num, set, str } from "@/lib/plan";
 import { VoiceEQ, eqChanged } from "./VoiceEQ";
 import { Check, Field, Folded, NumberInput, Section, Segments, Select, Slider, Tabs, textButton, useStored } from "./ui";
 import { usePlayButton, useStudio, type Studio } from "./studio";
+import { SizeSlider } from "./SettingsEditor";
 
 const wordKey = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 const words = (d: Dict) => str(d, "intro_text").split(/\s+/).filter(Boolean);
@@ -44,11 +45,13 @@ export function hookEdit(intro: Dict, v: string, info: Info, opened: { text: str
 /** the words (and how the key word looks), the voice saying them, the way into the drop, what's on top */
 type Tab = "words" | "voice" | "drop" | "extras";
 
-export function IntroEditor({ intro, info, top, onChange, extras, extrasCount }: {
+export function IntroEditor({ intro, info, top, onChange, onTop, extras, extrasCount }: {
   intro: Dict;
   info: Info;
   top: Dict;
   onChange: (d: Dict) => void;
+  /** the plan's own settings changed (the hook's size is the video's) */
+  onTop: (t: Dict) => void;
   /** its overlays */
   extras: React.ReactNode;
   extrasCount: number;
@@ -90,7 +93,7 @@ export function IntroEditor({ intro, info, top, onChange, extras, extrasCount }:
           {tab === "words" && (
             <>
               <Words d={intro} onChange={onChange} voiceSecs={voiceSecs} />
-              <Look d={intro} top={top} onChange={onChange} />
+              <Look d={intro} top={top} onChange={onChange} onTop={onTop} />
             </>
           )}
           {tab === "voice" && <Voice d={intro} info={info} onChange={onChange} />}
@@ -388,7 +391,7 @@ function useSpectrum(d: Dict, files: Studio) {
 }
 
 // ------------------------------------------------------------------------------------------ key word & picture
-function Look({ d, top, onChange }: { d: Dict; top: Dict; onChange: (d: Dict) => void }) {
+function Look({ d, top, onChange, onTop }: { d: Dict; top: Dict; onChange: (d: Dict) => void; onTop: (t: Dict) => void }) {
   const files = useStudio();
   const img = (d.hook_images as Dict[] | undefined)?.[0];
   const imgInput = useRef<HTMLInputElement>(null);
@@ -444,6 +447,11 @@ function Look({ d, top, onChange }: { d: Dict; top: Dict; onChange: (d: Dict) =>
             </button>
           )}
         </div>
+      </Field>
+    </Section>
+    <Section title="Size">
+      <Field label="Words">
+        <SizeSlider d={top} part={SIZE.hook} onChange={onTop} />
       </Field>
     </Section>
     <Section title="Picture">

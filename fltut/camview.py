@@ -13,7 +13,7 @@ from PIL import Image
 
 from . import motion as M
 from .stage3d import hit_times
-from .views import BW, BX0, BX1, Playhead, PlaylistView, Row, slide_x
+from .views import Playhead, PlaylistView, Row, slide_x
 
 SHOT_BARS = 2.0          # bars per camera angle
 QUICK_BLUR = 3           # a quick preview's motion blur: up to this many moments of the shutter (the video: 9)
@@ -129,9 +129,13 @@ class CameraPlaylistView(PlaylistView):
         self.layers = [e for e in self.elements if isinstance(e, (Row, Playhead))]
         self.overlay = [e for e in self.elements if not isinstance(e, (Row, Playhead))]   # (the waveform box last)
         # where the camera's picture shows: the strips' own column, from under the title to over the credit
-        self.vp = (BX0, self.top - 16, BX1, self.top + self.block_h + 24)
-        self.tex0 = (BX0 - MX, self.top - MY)
-        self.tsize = (BW + 2 * MX, self.block_h + 2 * MY)
+        # (a bigger screen: all of it bigger, the camera further back, so the shots frame it the same)
+        k = self.ks["screen"]
+        self.mx, self.my = (MX, MY) if k == 1.0 else (int(round(MX * k)), int(round(MY * k)))
+        self.dist = DIST * k
+        self.vp = (self.bx0, self.top - 16, self.bx1, self.top + self.block_h + 24)
+        self.tex0 = (self.bx0 - self.mx, self.top - self.my)
+        self.tsize = (self.bw + 2 * self.mx, self.block_h + 2 * self.my)
         p, bs = self.proj, self.bar_sec
         b0, b1 = self.start_bar - 1, self.start_bar + self.bars + 1
         kicks = hit_times(p, lambda nm: "kick" in nm.lower(), b0, b1, self.start_bar, bs)
@@ -153,7 +157,7 @@ class CameraPlaylistView(PlaylistView):
                 continue
             if isinstance(e, Row):
                 K = e.K
-                a, b = sx - MX, sx + BW + MX
+                a, b = sx - self.mx, sx + self.bw + self.mx
                 if a < 0 or b > K.shape[1]:
                     pad = np.zeros((K.shape[0], b - a, 3), np.float32)
                     lo, hi = max(0, a), min(K.shape[1], b)
@@ -162,7 +166,7 @@ class CameraPlaylistView(PlaylistView):
                     K = pad
                 else:
                     K = K[:, a:b]
-                x, blur = slide_x(ct, e.t0, BX0 - MX, K.shape[1], e.side, self.fps)
+                x, blur = slide_x(ct, e.t0, self.bx0 - self.mx, K.shape[1], e.side, self.fps)
                 M.lay(tex, K, x - x0, e.y - y0, op, blur)
             else:
                 M.lay(tex, e.K, e.x - x0, e.y0 - y0, op * 0.85)
@@ -180,12 +184,12 @@ class CameraPlaylistView(PlaylistView):
                 continue
             if isinstance(e, Row):
                 Ks = M.fitted(e.K, k)
-                a, ws = int(round((sx - MX) * k)), int(round((BW + 2 * MX) * k))
+                a, ws = int(round((sx - self.mx) * k)), int(round((self.bw + 2 * self.mx) * k))
                 K = np.zeros((Ks.shape[0], ws, 3), np.float32)
                 lo, hi = max(0, a), min(Ks.shape[1], a + ws)
                 if hi > lo:
                     K[:, lo - a:hi - a] = Ks[:, lo:hi]
-                x, blur = slide_x(ct, e.t0, BX0 - MX, BW + 2 * MX, e.side, self.fps)
+                x, blur = slide_x(ct, e.t0, self.bx0 - self.mx, self.bw + 2 * self.mx, e.side, self.fps)
                 M.lay(tex, K, x - x0, e.y - y0, op, blur, ready=True)
             else:
                 M.lay(tex, e.K, e.x - x0, e.y0 - y0, op * 0.85)
@@ -196,10 +200,10 @@ class CameraPlaylistView(PlaylistView):
         p = self.cam.pose(t)
         vx0, vy0, vx1, vy1 = self.vp
         cx, cy = (vx0 + vx1) / 2, (vy0 + vy1) / 2
-        tx, ty = cx + p["tx"] * BW, cy + p["ty"] * self.block_h
+        tx, ty = cx + p["tx"] * self.bw, cy + p["ty"] * self.block_h
         R = _rot(p["yaw"], p["pitch"], p["roll"])
-        f = DIST * p["zoom"]
-        t3 = np.array([0.0, 0.0, DIST]) - R @ np.array([tx, ty, 0.0])
+        f = self.dist * p["zoom"]
+        t3 = np.array([0.0, 0.0, self.dist]) - R @ np.array([tx, ty, 0.0])
         Kc = np.array([[f, 0, cx - vx0], [0, f, cy - vy0], [0, 0, 1.0]])
         Hp = Kc @ np.column_stack([R[:, 0], R[:, 1], t3])
         return Hp @ np.array([[1, 0, self.tex0[0]], [0, 1, self.tex0[1]], [0, 0, 1.0]])

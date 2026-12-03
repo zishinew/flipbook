@@ -298,10 +298,12 @@ struct SoundSection: View {
 // MARK: picture
 
 struct PictureSection: View {
+    @Environment(Studio.self) private var studio
     let d: Binding<Dict>
     let info: ProjectInfo
     let kind: String
     @AppStorage("fineTune") private var fineTune = false
+    @AppStorage("sceneSizes") private var showSizes = false
 
     var body: some View {
         EditorSection(title: "") {
@@ -313,7 +315,23 @@ struct PictureSection: View {
             case "waveform": waveform
             default: playlist
             }
+            if !(kind == "playlist" && d.wrappedValue.str("style") == "3d") { sizes }   // (3D has its own page)
         }
+    }
+
+    /// this scene's sizes: the video's (Look & settings) unless it has its own
+    @ViewBuilder private var sizes: some View {
+        let s = d.wrappedValue
+        let parts = [PartSize.title, PartSize.credit, PartSize.screen]
+        let screen = ["pianoroll": "Piano roll", "waveform": "Waveform"][kind] ?? "Playlist"
+        Folded(title: "Sizes", open: $showSizes, changed: parts.contains { s[$0.key] != nil }) {
+            ForEach(parts, id: \.key) { part in
+                Field(label: part.key == PartSize.screen.key ? screen : part.label) {
+                    SizeSlider(d: d, part: part, def: studio.top.num(part.key) ?? 1)
+                }
+            }
+        }
+        .padding(.top, kind == "playlist" ? 0 : 4)
     }
 
     @ViewBuilder private var playlist: some View {
@@ -488,6 +506,7 @@ struct PictureSection: View {
 
 /// what's added on top of a scene: visualizers, the playlist's sakura, reactions and overlays
 struct ExtrasSection: View {
+    @Environment(Studio.self) private var studio
     let d: Binding<Dict>
     let info: ProjectInfo
     let kind: String
@@ -498,6 +517,11 @@ struct ExtrasSection: View {
             if kind == "playlist" {
                 Field(label: "Waveform box", help: "Under the playlist, dropping in with it.") {
                     Toggle("On", isOn: d.flag("visualizer", false)).toggleStyle(.square).font(Theme.font(13))
+                }
+                if d.wrappedValue.flag("visualizer") == true && d.wrappedValue.str("style") != "3d" {
+                    Field(label: "Box size") {
+                        SizeSlider(d: d, part: PartSize.box, def: studio.top.num(PartSize.box.key) ?? 1)
+                    }
                 }
             }
             OverlaysSection(d: d, key: "overlays", target: id.uuidString, viz: true)

@@ -9,6 +9,8 @@ let flpType = UTType(filenameExtension: "flp") ?? .data
 struct SettingsEditor: View {
     @Environment(Studio.self) private var studio
     @AppStorage("showFades") private var showFades = false
+    @AppStorage("showSizes") private var showSizes = false
+    @State private var template = Template.saved
 
     var body: some View {
         let t = studio.topBinding
@@ -64,6 +66,16 @@ struct SettingsEditor: View {
                                     defaultValue: 300, unit: "px")
                     }
                 }
+                Folded(title: "Sizes", open: $showSizes, changed: PartSize.all.contains { s[$0.key] != nil }) {
+                    ForEach(PartSize.all, id: \.key) { part in
+                        Field(label: part.label, help: part.key == PartSize.screen.key ? "The playlist, piano roll or waveform." : nil) {
+                            SizeSlider(d: t, part: part)
+                        }
+                    }
+                    Text("A scene can change its own in its Picture and Extras tabs.")
+                        .font(Theme.font(11.5)).foregroundStyle(Theme.muted)
+                        .padding(.leading, Theme.labelWidth + 16)
+                }
             }
             EditorSection(title: "Sound") {
                 Field(label: "Master chain", help: "Scenes that play only some sounds (the drums, one synth) get your master's clipping too, so they sound finished.") {
@@ -100,6 +112,25 @@ struct SettingsEditor: View {
                     }), options: [("final", "Final"), ("draft", "Draft")])
                 }
             }
+            EditorSection(title: "New projects") {
+                let mine = Template.of(s)
+                Field(label: "Defaults", help: "New projects start with this page\u{2019}s look, sizes, sound and video settings.") {
+                    HStack(spacing: 14) {
+                        Button(template == mine ? "Saved as your defaults" : "Save as my defaults") {
+                            Template.save(mine)
+                            withAnimation(Motion.snappy) { template = mine }
+                        }
+                        .buttonStyle(FlatButtonStyle()).disabled(template == mine)
+                        if template != nil {
+                            Button("Forget my defaults") {
+                                Template.save(nil)
+                                withAnimation(Motion.snappy) { template = nil }
+                            }
+                            .buttonStyle(.text).font(Theme.font(12))
+                        }
+                    }
+                }
+            }
             EditorSection(title: "Project files") {
                 Field(label: "FL project") {
                     PathRow(path: s.str("project"), empty: "None") { chooseProject(studio) }
@@ -113,6 +144,65 @@ struct SettingsEditor: View {
             }
         }
         .onDisappear { ColorPanelLink.shared.detach() }
+    }
+}
+
+/// the parts of the page whose size can be set: "<part>_scale" in the plan (every scene) or in a
+/// scene (just it), over the usual size (fltut/views.py SIZES)
+enum PartSize {
+    struct Part {
+        let key: String
+        let label: String
+        let range: ClosedRange<Double>               // percent
+    }
+    static let hook = Part(key: "hook_scale", label: "Hook", range: 50...150)
+    static let title = Part(key: "title_scale", label: "Title", range: 50...200)
+    static let credit = Part(key: "credit_scale", label: "Credit", range: 50...200)
+    static let screen = Part(key: "screen_scale", label: "Screen", range: 60...140)
+    static let box = Part(key: "box_scale", label: "Waveform box", range: 40...190)
+    static let all = [hook, title, credit, screen, box]
+}
+
+/// a part's size in percent; at `def` (the usual size, or the video's for a scene) the key is left out
+struct SizeSlider: View {
+    let d: Binding<Dict>
+    let part: PartSize.Part
+    var def: Double = 1
+
+    var body: some View {
+        ValueSlider(value: Binding(get: { (d.wrappedValue.num(part.key) ?? def) * 100 }, set: { v in
+            let x = v.rounded() / 100
+            if abs(x - def) < 1e-9 { d.wrappedValue.removeValue(forKey: part.key) } else { d.wrappedValue[part.key] = .number(x) }
+        }), range: part.range, step: 5, defaultValue: def * 100, unit: "%")
+    }
+}
+
+/// your defaults for new projects: the Look & settings page's settings (not the project's files),
+/// kept in the app's preferences
+enum Template {
+    static let keys = ["accent", "look", "boil", "peek_eye", "peek_size", "master", "gap", "fade", "fade_in",
+                       "fps", "x264_preset", "crf"] + PartSize.all.map(\.key)
+
+    static func of(_ top: Dict) -> Dict { top.filter { keys.contains($0.key) } }
+
+    static var saved: Dict? {
+        guard let data = UserDefaults.standard.data(forKey: "template"),
+              case .object(let d) = try? JSONDecoder().decode(JSON.self, from: data) else { return nil }
+        return d
+    }
+
+    static func save(_ t: Dict?) {
+        if let t, let data = try? JSONEncoder().encode(JSON.object(t)) {
+            UserDefaults.standard.set(data, forKey: "template")
+        } else {
+            UserDefaults.standard.removeObject(forKey: "template")
+        }
+    }
+
+    /// a new plan's settings, with your defaults in place of Flipbook's
+    static func apply(to top: inout Dict) {
+        guard let t = saved else { return }
+        for k in keys { top[k] = t[k] }
     }
 }
 

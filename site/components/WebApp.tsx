@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Editor, type Pane } from "@/components/editor/Editor";
 import { LoadingContext, StudioContext, type Studio } from "@/components/editor/studio";
 import { dark, Spinner } from "@/components/editor/ui";
-import { fromPlan, toPlan, type Draft } from "@/lib/plan";
+import { fromPlan, toPlan, withTemplate, type Draft } from "@/lib/plan";
 import * as kept from "@/lib/store";
 import {
   Session,
@@ -15,6 +15,7 @@ import {
   fromZip,
   mascotFile,
   unsupported,
+  type Dict,
   type Info,
   type Plan,
   type Progress,
@@ -202,7 +203,9 @@ export function WebApp() {
     setSteps({ undo: 0, redo: 0 });
     setState({ kind: "opening", project, progress: { stage: "loading" } });
     try {
-      const { info, plan } = await s.open((progress) => setState({ kind: "opening", project, progress }));
+      const opened = await s.open((progress) => setState({ kind: "opening", project, progress }));
+      const info = opened.info;
+      const plan = withTemplate(opened.plan, await kept.get<Dict>("template"));   // with your defaults
       suggested.current = plan;
       // the plan from your last visit, if it was made for this project
       const k = await kept.get<Kept>(`plan:${project.name}`);

@@ -4,8 +4,9 @@
 import { friendly } from "@/lib/friendly";
 import { useEffect, useRef, useState } from "react";
 import type { Dict, Info } from "@/lib/web-render";
-import { flag, num, set, str } from "@/lib/plan";
-import { Check, Field, Folded, Section, Segments, Slider, light, useStored } from "./ui";
+import { SIZE, SIZES, flag, num, sameTemplate, set, str, templateOf, type Part } from "@/lib/plan";
+import * as kept from "@/lib/store";
+import { Check, Field, Folded, Section, Segments, Slider, light, textButton, useStored } from "./ui";
 import { useStudio } from "./studio";
 
 export const DEFAULT_ACCENT = "#ff2d6f";
@@ -35,6 +36,18 @@ export function SettingsEditor({ top, info, onChange }: { top: Dict; info: Info;
   const look = LOOKS.some(([l]) => l === top.look) ? str(top, "look") : "filled";
   const peek = flag(top, "peek_eye", true);
   const [showFades, setShowFades] = useStored("showFades", false);
+  const [showSizes, setShowSizes] = useStored("showSizes", false);
+  // your defaults for new projects (kept in this browser): undefined while they're read
+  const [template, setTemplate] = useState<Dict | null | undefined>(undefined);
+  useEffect(() => {
+    let gone = false;
+    void kept.get<Dict>("template").then((t) => !gone && setTemplate(t ?? null));
+    return () => {
+      gone = true;
+    };
+  }, []);
+  const mine = templateOf(top);
+  const isSaved = !!template && sameTemplate(template, mine);
   return (
     <div className="flex flex-col gap-10">
       <div>
@@ -89,6 +102,14 @@ export function SettingsEditor({ top, info, onChange }: { top: Dict; info: Info;
           </div>
         </Field>
         <Mascot peek={peek} top={top} onChange={onChange} />
+        <Folded title="Sizes" open={showSizes} onOpen={setShowSizes} changed={SIZES.some((p) => top[p.key] !== undefined)}>
+          {SIZES.map((p) => (
+            <Field key={p.key} label={p.label} help={p === SIZE.screen ? "The playlist, piano roll or waveform." : undefined}>
+              <SizeSlider d={top} part={p} onChange={onChange} />
+            </Field>
+          ))}
+          <p className="text-[13px] text-muted sm:pl-[174px]">A scene can change its own in its Picture and Extras tabs.</p>
+        </Folded>
       </Section>
 
       <Section title="Sound">
@@ -122,7 +143,56 @@ export function SettingsEditor({ top, info, onChange }: { top: Dict; info: Info;
           <Segments value={num(top, "fps", 60)} options={[[30, "30 fps"], [60, "60 fps"]]} onChange={(v) => onChange(set(top, "fps", v))} />
         </Field>
       </Section>
+
+      <Section title="New projects">
+        <Field label="Defaults" help="New projects start with this page's look, sizes, sound and frame rate.">
+          <div className="flex flex-wrap items-center gap-4">
+            <button
+              type="button"
+              className={`${light} disabled:cursor-default disabled:opacity-60`}
+              disabled={template === undefined || isSaved}
+              onClick={() => {
+                void kept.put("template", mine);
+                setTemplate(mine);
+              }}
+            >
+              {isSaved ? "Saved as your defaults" : "Save as my defaults"}
+            </button>
+            {template && (
+              <button
+                type="button"
+                className={textButton}
+                onClick={() => {
+                  void kept.del("template");
+                  setTemplate(null);
+                }}
+              >
+                Forget my defaults
+              </button>
+            )}
+          </div>
+        </Field>
+      </Section>
     </div>
+  );
+}
+
+/** a part's size in percent; at `def` (the usual size, or the video's for a scene) the key is left out
+ *  (as the Mac app's SizeSlider) */
+export function SizeSlider({ d, part, def = 1, onChange }: { d: Dict; part: Part; def?: number; onChange: (d: Dict) => void }) {
+  return (
+    <Slider
+      value={Math.round(num(d, part.key, def) * 100)}
+      min={part.min}
+      max={part.max}
+      step={5}
+      def={Math.round(def * 100)}
+      unit="%"
+      onChange={(v) => {
+        const x = v === undefined ? def : Math.round(v) / 100;
+        onChange(set(d, part.key, Math.abs(x - def) < 1e-9 ? undefined : x));
+      }}
+    />
   );
 }
 

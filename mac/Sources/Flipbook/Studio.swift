@@ -94,11 +94,13 @@ final class Studio {
 
     var projectPath: String? { top.str("project") }
 
-    func load(_ url: URL, inspecting: Bool = true) throws {
+    /// fresh: a plan Flipbook just made, which takes your defaults (Template)
+    func load(_ url: URL, inspecting: Bool = true, fresh: Bool = false) throws {
         let data = try Data(contentsOf: url)
         guard case .object(var d) = try JSONDecoder().decode(JSON.self, from: data) else {
             throw Backend.Failure(message: "That file isn't a tutorial plan.")
         }
+        if fresh { Template.apply(to: &d) }
         let raw = d.removeValue(forKey: "scenes")?.array?.compactMap(\.object) ?? []
         guard d["project"] != nil else { throw Backend.Failure(message: "That file isn't a tutorial plan (no \"project\").") }
         let first = raw.firstIndex { $0["intro_text"] != nil } ?? raw.firstIndex { $0.flag("skip") != true }
@@ -212,7 +214,7 @@ final class Studio {
                 step("Planning from bars \(section.0 + 1)\u{2013}\(section.1)")
                 let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("fltut-new-\(UUID().uuidString).json")
                 _ = try await Backend.run(["plan", url.path, "--out", tmp.path, "--section", "\(section.0 + 1)-\(section.1)"])
-                try load(tmp, inspecting: false)
+                try load(tmp, inspecting: false, fresh: true)
                 planURL = nil                                   // untitled until saved
                 let base = url.deletingPathExtension().lastPathComponent + " tutorial"
                 videoURL = url.deletingLastPathComponent().appendingPathComponent(base + ".mp4")

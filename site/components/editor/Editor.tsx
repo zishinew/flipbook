@@ -348,6 +348,7 @@ export function Editor({
               info={info}
               top={draft.top}
               onChange={(intro) => onDraft({ ...draft, intro })}
+              onTop={(top) => onDraft({ ...draft, top })}
               extrasCount={overlayItems(draft.intro, "intro_overlays").length}
               extras={
                 <>

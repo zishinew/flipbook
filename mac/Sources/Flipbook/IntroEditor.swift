@@ -383,6 +383,9 @@ struct LookSection: View {
                 }
             }
         }
+        EditorSection(title: "Size") {
+            Field(label: "Words") { SizeSlider(d: studio.topBinding, part: PartSize.hook) }
+        }
         EditorSection(title: "Picture") {
             Field(label: "Picture", help: img == nil ? "A transparent PNG that pops in on a word of the hook. Tick the word it pops in on above." : nil) {
                 HStack(spacing: 14) {

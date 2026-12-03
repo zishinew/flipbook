@@ -747,9 +747,10 @@ class Label(Preset):
     SS = 2                            # drawn this many times bigger, then shrunk to fit
     WRAP = 680                        # a longer line wraps, as the titles do in the screen's column
 
-    def __init__(self, seed: int, text: str, style: str = "plain", size: float = 1.0):
+    def __init__(self, seed: int, text: str, style: str = "plain", size: float = 1.0, align: str = "center"):
         super().__init__(seed)
         self.style = style if style in ("plain", "box", "ink") else "plain"
+        align = align if align in ("left", "right") else "center"
         px = max(8, int(round(self.PX * min(4.0, max(0.2, size)) * self.SS)))
         lines = [ln.strip() for ln in (text or "").split("\n")] or [""]
         f = S.font(px, None, S.TEXT_WEIGHT)
@@ -762,8 +763,8 @@ class Label(Preset):
         th = step * (len(lines) - 1) + int(px * 1.02)
         W_, H_ = tw + 2 * pad_x, th + 2 * pad_y
         text_m = np.zeros((H_, W_), np.float32)
-        for i, (m, base) in enumerate(masks):         # each line centred, on its baseline
-            x0 = pad_x + (tw - m.shape[1]) // 2
+        for i, (m, base) in enumerate(masks):         # each line centred (or to a side), on its baseline
+            x0 = pad_x + {"left": 0, "right": tw - m.shape[1]}.get(align, (tw - m.shape[1]) // 2)
             y0 = pad_y + int(px * 0.78) + i * step - int(round(base))
             ya, yb = max(0, y0), min(H_, y0 + m.shape[0])
             if yb > ya:
@@ -862,7 +863,7 @@ class Overlay:
         if cls is Label:
             with S.inked(self.color):
                 self.preset = Label(seed, str(spec.get("text") or ""), str(spec.get("style") or "plain"),
-                                    float(spec.get("size", 1) or 1))
+                                    float(spec.get("size", 1) or 1), str(spec.get("align") or "center"))
         elif cls is not None and issubclass(cls, Clip):
             self.media = load_media(_clip_path(cls.file), grade=True)
         elif cls is not None:

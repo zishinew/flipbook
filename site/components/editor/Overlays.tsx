@@ -467,6 +467,17 @@ function OverlayControls({
               onChange={setText("style", "plain")}
             />
           </Field>
+          <Field label="Align" help="Its lines, against each other">
+            <Segments
+              value={str(o, "align", "center")}
+              options={[
+                ["left", "Left"],
+                ["center", "Centre"],
+                ["right", "Right"],
+              ]}
+              onChange={setText("align", "center")}
+            />
+          </Field>
         </>
       )}
       {base.viz && (

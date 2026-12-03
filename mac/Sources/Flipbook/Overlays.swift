@@ -366,6 +366,9 @@ private struct OverlayControls: View {
                 Field(label: "Look") {
                     Segments(selection: text("style", "plain"), options: [("plain", "Plain"), ("box", "Box"), ("ink", "Dark")])
                 }
+                Field(label: "Align", help: "Its lines, against each other") {
+                    Segments(selection: text("align", "center"), options: [("left", "Left"), ("center", "Centre"), ("right", "Right")])
+                }
             }
             if base.viz {
                 Field(label: "Kind") {

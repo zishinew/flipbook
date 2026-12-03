@@ -270,8 +270,8 @@ pair to add one. `image` / `sound` on a reaction use your own file instead.
 **Overlays**: your own GIFs, videos and pictures, labels, or a preset, laid over a scene where you put them (each scene's
 **Overlays** tab, and the intro's). **Add a label or overlay** offers **Label** first: your own words in the titles'
 type, boiling with the page, starting where the preview is, in one of three looks (plain pink, white on a pink
-box, dark) and any colour, any number of lines, sized by dragging its corner (`{"src": "label", "text", "style": "plain" | "box" |
-"ink", "size"}`, 1 = the titles' size; no `w`, it's as wide as its words). Then the presets, drawn in the page's pink and boiling like
+box, dark) and any colour, any number of lines (a long one wraps on its own), centred or to the left or right,
+sized by dragging its corner (`{"src": "label", "text", "style": "plain" | "box" | "ink", "align": "center" | "left" | "right", "size"}`, 1 = the titles' size; no `w`, it's as wide as its words). Then the presets, drawn in the page's pink and boiling like
 it: **Sakura** (the dithered flower, spinning), **Falling petals**, **Sparkles**, **Hearts** and **Music notes**
 (drifting up), **Confetti**, **Circle it**, **Arrow** and **Underline** (they draw themselves on, for pointing at a
 part of the FL picture), **Burst** (lines that pop out on every beat) and **Record** (a spinning vinyl); the three

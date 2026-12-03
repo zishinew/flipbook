@@ -418,6 +418,32 @@ struct SectionMap: View {
     }
 }
 
+/// "Bar 105, beat 1": a moment in the song's bars, from 0
+func barSpot(_ b: Double) -> String {
+    let bar = floor(b + 1e-9)
+    return "Bar \(Int(bar) + 1), beat \(String(format: "%g", ((b - bar) * 4 * 100).rounded() / 100 + 1))"
+}
+
+/// where the preview of `target` (a scene's id) is, in the song's bars: the clip's playhead, or the
+/// still's moment (the middle, if it wasn't moved). from, to: the scene's bars
+@MainActor func previewBar(_ target: String, from: Double, to: Double, beat: Double) -> Double? {
+    let pp = PanePlayer.shared, stills = Stills.shared
+    if pp.showing, pp.target == target { return from + pp.time / beat / 4 }
+    guard stills.shown == target else { return nil }
+    return stills.chosen[target].map { from + $0 / beat / 4 } ?? (from + to) / 2
+}
+
+/// the preview of `target` goes to just after `s` seconds into its scene, unless it's between s and e
+/// already (no e: to the scene's end)
+@MainActor func revealPreview(_ target: String, from s: Double, to e: Double?, settle: Double = 0.4) {
+    let pp = PanePlayer.shared, stills = Stills.shared
+    if pp.showing, pp.target == target {
+        if pp.time < s || (e.map { pp.time >= $0 } ?? false) { pp.seek(min(s + settle, max(0, pp.duration - 0.05))) }
+    } else if stills.shown == target {
+        stills.scrub(target, to: s + settle)
+    }
+}
+
 /// When an overlay is up, picked the way the song's section is: the scene's bars as a small FL
 /// playlist (the tracks playing in them), the overlay's stretch in a pink window to drag about or by
 /// its edges. Snaps to beats. Everything in the song's bars, from 0

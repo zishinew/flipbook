@@ -46,15 +46,15 @@ export type Handles = { items: Dict[]; picked: number | null; onPick: (i: number
 
 /** what the editor can ask of the preview: play what it shows, pause it */
 /** now: where the preview is in that pane ("intro" or a scene's id), in seconds from its start;
- *  reveal: the clip (while it's showing that pane) goes to `start` if it's outside start..end; false if
- *  there's no clip showing */
+ *  reveal: the clip (while it's showing that pane) goes to `settle` s after `start` if it's outside
+ *  start..end; false if there's no clip showing */
 export type PreviewControls = {
   play: () => void;
   pause: () => void;
   now: (target: string) => number | null;
   /** what's on the preview in that pane, in seconds: the clip where it is, else the picture's moment */
   shown: (target: string) => number | null;
-  reveal: (target: string, start: number, end: number) => boolean;
+  reveal: (target: string, start: number, end: number, settle?: number) => boolean;
 };
 
 export function PreviewPane({
@@ -377,11 +377,11 @@ export function PreviewPane({
     pause,
     now: (x: string) => (x !== target ? null : clipShown ? clipTime : (at ?? 0)),
     shown: (x: string) => (x !== target ? null : clipShown ? (vid.current?.currentTime ?? clipTime) : current || at !== undefined ? t : null),
-    reveal: (x: string, start: number, end: number) => {
+    reveal: (x: string, start: number, end: number, settle = 0.4) => {
       const v = vid.current;
       if (x !== target || !clipShown || !v) return false;
       if (v.currentTime < start || v.currentTime >= end) {
-        v.currentTime = Math.min(start + 0.4, Math.max(0, (v.duration || start + 0.4) - 0.05));
+        v.currentTime = Math.min(start + settle, Math.max(0, (v.duration || start + settle) - 0.05));
         setClipTime(v.currentTime);
       }
       return true;

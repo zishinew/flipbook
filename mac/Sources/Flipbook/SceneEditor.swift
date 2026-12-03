@@ -29,7 +29,7 @@ struct SceneEditor: View {
                     ZStack(alignment: .topLeading) {       // (the tabs fade over each other, not stack)
                         VStack(alignment: .leading, spacing: 30) {    // (a tab with several sections lays them out)
                             switch tab {
-                            case .picture: PictureSection(d: d, info: info, kind: kind)
+                            case .picture: PictureSection(d: d, info: info, kind: kind, id: id)
                             case .sound: SoundSection(d: d, info: info, kind: kind, plan: studio.topBinding, id: id)
                             case .transition: TransitionSection(d: d, info: info, first: n == 1, plan: studio.topBinding)
                             case .extras: ExtrasSection(d: d, info: info, kind: kind, id: id)
@@ -322,6 +322,7 @@ struct PictureSection: View {
     let d: Binding<Dict>
     let info: ProjectInfo
     let kind: String
+    var id: UUID?
     @AppStorage("fineTune") private var fineTune = false
     @AppStorage("sceneSizes") private var showSizes = false
     @AppStorage("sceneColours") private var showColours = false
@@ -378,12 +379,28 @@ struct PictureSection: View {
                 if v == "flat" { d.wrappedValue.removeValue(forKey: "style") } else { d.wrappedValue["style"] = .string(v) }
             }), options: [("flat", "Flat"), ("cam", "Camera"), ("3d", "3D")])
         }
-        if style != "flat" {
+        let held = style == "cam" && s.str("cam_between") == "all"
+        if style == "cam" {
+            Field(label: "Camera", help: held ? "The whole playlist, straight on, the way FL zooms out: add moves to zoom in on a pattern for a while."
+                  : "New angles, cutting on the bar, closer or further back.") {
+                Segments(selection: Binding(get: { held }, set: { v in
+                    if v { d.wrappedValue["cam_between"] = .string("all") } else { d.wrappedValue.removeValue(forKey: "cam_between") }
+                }), options: [(false, "Angles"), (true, "Whole playlist")])
+            }
+        }
+        if style != "flat" && !held {
             Field(label: "New angle every") {
                 NumberField(value: d.number("shot_bars", 2), range: 0.5...16, step: 0.5, unit: "bars")
             }
         }
-        if style == "cam" { CameraAims(d: d, info: info) }
+        if style == "cam" && !held {
+            Field(label: "How close", help: "Further back shows more of the playlist") {
+                ValueSlider(value: Binding(get: { (s.num("cam_zoom") ?? 1) * 100 }, set: { v in
+                    if abs(v - 100) < 0.5 { d.wrappedValue.removeValue(forKey: "cam_zoom") } else { d.wrappedValue["cam_zoom"] = .number((v / 5).rounded() * 5 / 100) }
+                }), range: 50...200, step: 5, defaultValue: 100, unit: "%")
+            }
+        }
+        if style == "cam" { CameraAims(d: d, info: info, target: id?.uuidString) }
         let allTracks = s["tracks"] == nil || s.str("tracks") == "all"
         Field(label: "Tracks shown") {
             Segments(selection: Binding(get: { allTracks }, set: { all in

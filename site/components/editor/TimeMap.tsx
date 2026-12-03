@@ -8,6 +8,12 @@ import { useEffect, useRef, useState } from "react";
 import type { Info } from "@/lib/web-render";
 import { marks } from "./SectionPane";
 
+/** "Bar 105, beat 1": a moment in the song's bars, from 0 */
+export function barSpot(b: number): string {
+  const bar = Math.floor(b + 1e-9);
+  return `Bar ${bar + 1}, beat ${+((b - bar) * 4 + 1).toFixed(2)}`;
+}
+
 const RULER = 20;
 const HEIGHT = 86;
 const STEP = 0.25;

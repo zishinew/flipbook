@@ -94,7 +94,8 @@ decoding the audio and video and encoding the MP4. On a Mac, the app:
    - **Top bar:** Projects, Listen (⌘L), the preview column (⌥⌘P) and **Make my video** (⌘R).
    - **Each scene:** title and credit, the part of the song (drag the pink window over a mini FL playlist,
      drag its edge for the length), then four tabs. **Picture:** what it shows (playlist, piano roll
-     pattern or sample waveform; flat or camera look, tracks shown); the playhead, bars on screen and room
+     pattern or sample waveform; flat or camera look, tracks shown; a camera's angles or the whole
+     playlist, a new angle every so many bars, how close, and its moves, each with its own window to drag); the playhead, bars on screen and room
      under the title fold under *Fine-tune* (a pink dot when one is changed), and *Sizes* and *Colours* give
      this scene its own title, credit and screen size and colour (the video's until changed). A piano roll follows the
      sounds you tick: each sound brings the pattern it plays in those bars, unticking it takes that pattern
@@ -172,7 +173,7 @@ python3 -m fltut voice plan.json --spectrum               # its spectrum going i
 
 Plan JSON knobs per scene: `title`, `subtitle`, `start_bar`, `bars`, `audio` (`"mix"`, `"sample"`, or a list of
 channel indexes), `tracks`, `visible_bars` (zoom), `flower`, `visualizer`, `enter` (`"cut"` or `"pop"`), `gap`,
-`fade_out`, `skip`, `style` (`"cam"`, `"3d"`), `shot_bars`, `aims` (see below), `playhead`, `title_gap`, `ring_out`, `seamless`, `stack`,
+`fade_out`, `skip`, `style` (`"cam"`, `"3d"`), `shot_bars`, `cam_zoom`, `cam_between`, `aims` (see below), `playhead`, `title_gap`, `ring_out`, `seamless`, `stack`,
 `drop_fx`, `drop_fx_bar`, `gain_db` (the scene's volume on top of the automatic level match), `master` (false: skip the master chain),
 `reactions` (`[{"name", "at", "db", "where", "image", "sound", "size", "duck"}]`, see below; `"reaction": "name"` for one, a bar in),
 `overlays` (`[{"src", "x", "y", "w", "at", "beats", "enter", "blend", "opacity", "rotate", "flip", "speed", "feather", "wobble", "seed", "bars", "off"}]`, see below; the visualizers are in it too); on the first scene `intro_overlays` (the same, over the hook), `hook_accent` (the key word, or a list of them; `[]` for none; unset: the word after "make"), `hook_images` (`[{"word", "path",
@@ -238,11 +239,17 @@ notes. The playhead sits at the very left (`"playhead": 0.03`), the title has ro
 (`title_gap`), and the visualizer is the pink box with the white waveform under it. Angles are in
 `fltut/camview.py`.
 
-**Aiming the camera**: a camera scene's **Aim at** points it at one pattern for a while instead of its usual
-angles: it whips in to a close angle on that track, follows the clip just ahead of the playhead, and whips back
-out. Pick the pattern, the bar and beat it starts on (the song's bars, as in FL), how many beats it holds and
-how close it gets. In JSON: `"aims": [{"track", "at" (beats from the scene's start), "beats" (8), "zoom" (1;
-0.5 to 2), "bar", "off"}]`.
+**Camera moves**: a camera scene shows either its usual **Angles** (a new one every so many bars, 0.5 to 16;
+**How close**, 50 to 200%: `"cam_zoom"`, 0.5 to 2) or the **Whole playlist** (`"cam_between": "all"`): every
+track and the scene's bars, straight on, the bars squeezed together the way FL zooms out, the playhead going
+across. Its **Moves** zoom in on one pattern, or out to the whole playlist, for a while: drag a move's pink
+window over the scene's bars to when it's on, as an overlay's. A move **whips** there (a quick cut at an angle,
+like the camera's own) or **glides** (a smooth zoom, straight on, taking so many beats, centred on each edge of
+its window), and **Closer** sets how close it gets on a pattern. On a pattern the camera follows the clip
+just ahead of the playhead; a glide follows clips a bar or less apart as one, so it doesn't hop. For an album
+transition, hold the whole playlist and add a glide in on each part. In JSON: `"aims": [{"track", "all"
+(true: the whole playlist), "at" (beats from the scene's start), "beats" (8), "zoom" (1; 0.5 to 2), "glide"
+(beats; 0 or unset: a whip), "bar", "off"}]`.
 
 **Drums into the final beat**: the drums scene ends on a drop the song builds into (its own risers,
 transitions, crashes and rolls, found by name), and the final beat follows with `"seamless": true`: no gap,

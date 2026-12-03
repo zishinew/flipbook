@@ -5,7 +5,7 @@
    section. */
 import { friendly } from "@/lib/friendly";
 import { useEffect, useRef, useState } from "react";
-import { TimeMap } from "./TimeMap";
+import { TimeMap, barSpot } from "./TimeMap";
 import type { Dict, Info } from "@/lib/web-render";
 import { flag, num, set, str } from "@/lib/plan";
 import { ColourPicker, PART_PRESETS } from "./SettingsEditor";
@@ -366,12 +366,6 @@ function OverlayRow({
   );
 }
 
-/** "Bar 105, beat 1": a moment in the song's bars, from 0 */
-function spot(b: number): string {
-  const bar = Math.floor(b + 1e-9);
-  return `Bar ${bar + 1}, beat ${+((b - bar) * 4 + 1).toFixed(2)}`;
-}
-
 function OverlayControls({
   o,
   hook,
@@ -567,7 +561,7 @@ function OverlayControls({
         <Field label="When" help="Drag the pink window to when it's up, or its edges to when it comes in and goes, as in FL's playlist.">
           <div className="flex flex-col gap-2.5">
             <div className="pt-2 text-[14px] text-ink tabular-nums">
-              {spot(win[0])} → {win[1] >= to - 1e-6 ? "the end" : spot(win[1]).toLowerCase()}
+              {barSpot(win[0])} → {win[1] >= to - 1e-6 ? "the end" : barSpot(win[1]).toLowerCase()}
             </div>
             <TimeMap info={placed ? info : null} from={from} to={to} start={win[0]} end={win[1]} onChange={setWindow} onSettled={onSettled} playhead={shown} />
           </div>

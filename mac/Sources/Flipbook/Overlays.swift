@@ -419,10 +419,10 @@ private struct OverlayControls: View {
                 let e = n > 0 ? min(to, s + n / 4) : to
                 Field(label: "When", help: "Drag the pink window to when it's up, or its edges to when it comes in and goes, as in FL's playlist") {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("\(Self.spot(s)) \u{2192} \(e >= to - 1e-6 ? "the end" : Self.spot(e).lowercased())")
+                        Text("\(barSpot(s)) \u{2192} \(e >= to - 1e-6 ? "the end" : barSpot(e).lowercased())")
                             .font(Theme.font(13)).monospacedDigit()
                         TimeMap(info: list.placed ? studio.info : nil, from: from, to: to,
-                                start: s, end: e, playhead: playhead(from: from, to: to, beat: beat),
+                                start: s, end: e, playhead: previewBar(target, from: from, to: to, beat: beat),
                                 change: { setWindow($0, $1, from: from, to: to) },
                                 settled: reveal)
                     }
@@ -510,12 +510,6 @@ private struct OverlayControls: View {
         return "\(d < 0 ? lo : hi) \(Int(abs(d).rounded()))"
     }
 
-    /// "Bar 105, beat 1": a moment in the song's bars, from 0
-    static func spot(_ b: Double) -> String {
-        let bar = floor(b + 1e-9)
-        return "Bar \(Int(bar) + 1), beat \(String(format: "%g", ((b - bar) * 4 * 100).rounded() / 100 + 1))"
-    }
-
     /// it's up from `s` to `e` (the song's bars); to the scene's end, it stays to the end
     private func setWindow(_ s: Double, _ e: Double, from: Double, to: Double) {
         list.update(i) { o in
@@ -525,24 +519,11 @@ private struct OverlayControls: View {
         }
     }
 
-    /// where the preview is, in the song's bars: the clip's playhead, or the still's moment
-    private func playhead(from: Double, to: Double, beat: Double) -> Double? {
-        let pp = PanePlayer.shared, stills = Stills.shared
-        if pp.showing, pp.target == target { return from + pp.time / beat / 4 }
-        guard stills.shown == target else { return nil }
-        return stills.chosen[target].map { from + $0 / beat / 4 } ?? (from + to) / 2
-    }
-
     /// after a drag: the preview goes to a moment it's up, if it isn't up now
     private func reveal() {
         let beat = studio.info?.beatSeconds ?? 0.5
-        let pp = PanePlayer.shared, stills = Stills.shared
         let s = (o.num("at") ?? 0) * beat, n = o.num("beats") ?? 0
-        if pp.showing, pp.target == target {
-            if pp.time < s || (n > 0 && pp.time >= s + n * beat) { pp.seek(min(s + 0.4, max(0, pp.duration - 0.05))) }
-        } else if stills.shown == target {
-            stills.scrub(target, to: s + 0.4)
-        }
+        revealPreview(target, from: s, to: n > 0 ? s + n * beat : nil)
     }
 
     /// a number of the overlay's; its default leaves the key out

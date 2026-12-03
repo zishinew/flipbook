@@ -7,6 +7,7 @@ import type { Dict, Info } from "@/lib/web-render";
 import { COLOUR, SIZE, channelName, coloursOf, flag, ints, num, scenePatterns, set, storePatterns, str } from "@/lib/plan";
 import { ChannelPicker, SongMap, TrackPicker } from "./Pickers";
 import { Check, Field, Folded, Menu, NumberInput, Section, Segments, Select, Slider, Tabs, TextInput, textButton, useStored } from "./ui";
+import { TimeMap, barSpot } from "./TimeMap";
 import { PartColour, SizeSlider, videoColour } from "./SettingsEditor";
 
 export type SceneTab = "picture" | "sound" | "transition" | "extras";
@@ -27,6 +28,8 @@ export function SceneEditor({
   onDelete,
   visualizers,
   extras,
+  playhead,
+  reveal,
 }: {
   d: Dict;
   n: number;
@@ -46,6 +49,10 @@ export function SceneEditor({
   visualizers: React.ReactNode;
   /** its reactions and overlays */
   extras: React.ReactNode;
+  /** what's on the preview of this scene, in seconds */
+  playhead?: () => number | null;
+  /** the preview goes to `settle` s after `start` (seconds into the scene), if it's outside start..end */
+  reveal?: (start: number, end: number, settle: number) => void;
 }) {
   const kind = str(d, "kind", "playlist");
   const setKey = (k: string, v: unknown) => onChange(set(d, k, v));
@@ -105,7 +112,7 @@ export function SceneEditor({
           ]}
         />
         <div key={tab} className="tab-in flex flex-col gap-6">
-          {tab === "picture" && <PictureSection d={d} info={info} kind={kind} top={top} onChange={onChange} />}
+          {tab === "picture" && <PictureSection d={d} info={info} kind={kind} top={top} onChange={onChange} preview={{ playhead, reveal }} />}
           {tab === "sound" && <SoundSection d={d} info={info} kind={kind} top={top} playing={playing} canStack={n > 1} onChange={onChange} />}
           {tab === "transition" && <TransitionSection d={d} info={info} first={first} top={top} onChange={onChange} />}
           {tab === "extras" && (
@@ -303,7 +310,10 @@ function SoundSection({
 }
 
 // ------------------------------------------------------------------------------------------ picture
-function PictureSection({ d, info, kind, top, onChange }: { d: Dict; info: Info; kind: string; top: Dict; onChange: (d: Dict) => void }) {
+/** the preview, for a camera move's window: where it is, and taking it to a moment */
+type PreviewHooks = { playhead?: () => number | null; reveal?: (start: number, end: number, settle: number) => void };
+
+function PictureSection({ d, info, kind, top, onChange, preview }: { d: Dict; info: Info; kind: string; top: Dict; onChange: (d: Dict) => void; preview: PreviewHooks }) {
   const setKind = (k: string) => {
     if (k === kind) return;
     let s: Dict = { ...d, kind: k };
@@ -320,7 +330,7 @@ function PictureSection({ d, info, kind, top, onChange }: { d: Dict; info: Info;
       <Field label="Shows">
         <Segments value={kind} onChange={setKind} options={[["playlist", "Playlist"], ["pianoroll", "Piano roll"], ["waveform", "Sample waveform"]]} />
       </Field>
-      {kind === "pianoroll" ? <PianoRoll d={d} info={info} onChange={onChange} /> : kind === "waveform" ? <Waveform d={d} info={info} onChange={onChange} /> : <Playlist d={d} info={info} onChange={onChange} />}
+      {kind === "pianoroll" ? <PianoRoll d={d} info={info} onChange={onChange} /> : kind === "waveform" ? <Waveform d={d} info={info} onChange={onChange} /> : <Playlist d={d} info={info} onChange={onChange} preview={preview} />}
       {!(kind === "playlist" && str(d, "style") === "3d") && (
         <>
           <Sizes d={d} kind={kind} top={top} onChange={onChange} />
@@ -364,10 +374,11 @@ function Colours({ d, kind, top, onChange }: { d: Dict; kind: string; top: Dict;
   );
 }
 
-function Playlist({ d, info, onChange }: { d: Dict; info: Info; onChange: (d: Dict) => void }) {
+function Playlist({ d, info, onChange, preview }: { d: Dict; info: Info; onChange: (d: Dict) => void; preview: PreviewHooks }) {
   const style = str(d, "style", "flat");
   const all = d.tracks === undefined || d.tracks === "all";
   const heard = ints(d, "audio");
+  const held = style === "cam" && str(d, "cam_between") === "all";
   return (
     <>
       <Field
@@ -376,12 +387,33 @@ function Playlist({ d, info, onChange }: { d: Dict; info: Info; onChange: (d: Di
       >
         <Segments value={style === "3d" ? "cam" : style} onChange={(v) => onChange(set(d, "style", v === "flat" ? undefined : v))} options={[["flat", "Flat"], ["cam", "Camera"]]} />
       </Field>
-      {style !== "flat" && (
+      {style === "cam" && (
+        <Field
+          label="Camera"
+          help={held ? "The whole playlist, straight on, the way FL zooms out: add moves to zoom in on a pattern for a while." : "New angles, cutting on the bar, closer or further back."}
+        >
+          <Segments value={held} onChange={(v) => onChange(set(d, "cam_between", v ? "all" : undefined))} options={[[false, "Angles"], [true, "Whole playlist"]]} />
+        </Field>
+      )}
+      {style !== "flat" && !held && (
         <Field label="New angle every">
           <NumberInput value={num(d, "shot_bars", 2)} min={0.5} max={16} step={0.5} unit="bars" onChange={(v) => onChange(set(d, "shot_bars", v))} />
         </Field>
       )}
-      {style === "cam" && <CameraAims d={d} info={info} onChange={onChange} />}
+      {style === "cam" && !held && (
+        <Field label="How close" help="Further back shows more of the playlist">
+          <Slider
+            value={num(d, "cam_zoom", 1) * 100}
+            min={50}
+            max={200}
+            step={5}
+            def={100}
+            unit="%"
+            onChange={(v) => onChange(set(d, "cam_zoom", v === undefined || Math.abs(v - 100) < 0.5 ? undefined : (Math.round(v / 5) * 5) / 100))}
+          />
+        </Field>
+      )}
+      {style === "cam" && <CameraAims d={d} info={info} onChange={onChange} preview={preview} />}
       <Field label="Tracks shown">
         <Segments
           value={all}
@@ -635,81 +667,157 @@ function aimOptions(d: Dict, info: Info): AimOption[] {
   });
 }
 
-/** A camera scene's aims ("aims" in the plan, fltut/camview.py): the camera points at one pattern for a
- *  while instead of its usual angles */
-function CameraAims({ d, info, onChange }: { d: Dict; info: Info; onChange: (d: Dict) => void }) {
+const r4 = (v: number) => Math.round(v * 10000) / 10000;
+
+/** A camera scene's moves ("aims" in the plan, fltut/camview.py): the camera zooms in on one pattern, or
+ *  out to the whole playlist, for a while. Each has its window over the scene's bars, like an overlay's,
+ *  and whips there or glides (a smooth zoom, straight on). (mac: CameraAims.swift) */
+function CameraAims({ d, info, onChange, preview }: { d: Dict; info: Info; onChange: (d: Dict) => void; preview: PreviewHooks }) {
   const aims = Array.isArray(d.aims) ? (d.aims as Dict[]) : [];
   const options = aimOptions(d, info);
+  const held = str(d, "cam_between") === "all";
   const store = (list: Dict[]) => onChange(set(d, "aims", list.length ? list : undefined));
   const update = (i: number, f: (a: Dict) => Dict) => store(aims.map((a, j) => (j === i ? f(a) : a)));
+  // after the last one
+  const after = Math.max(0, ...aims.map((a) => num(a, "at", 0) + num(a, "beats", 8)));
   const add = (o: AimOption) => {
-    const after = Math.max(0, ...aims.map((a) => num(a, "at", 0) + num(a, "beats", 8)));
+    // after the last one, else when the pattern comes in; over the whole playlist it glides in
     const at = aims.length ? Math.max(o.at, after) : o.at;
-    store([...aims, at > 0 ? { track: o.track, at } : { track: o.track }]);
+    let a: Dict = { track: o.track };
+    if (at > 0) a.at = at;
+    if (held) a = { ...a, glide: 4 };
+    store([...aims, a]);
   };
+  const addWhole = () => store([...aims, after > 0 ? { all: true, glide: 4, at: after } : { all: true, glide: 4 }]);
+  const adds: [number, string][] = [...(held ? [] : [[-2, "The whole playlist"] as [number, string]]), ...options.map((o): [number, string] => [o.track, o.label])];
   return (
-    <Field label="Aim at" help="Point the camera at one pattern for a while, instead of its usual angles. It whips in, follows the pattern as it plays, and whips back out.">
+    <Field
+      label="Moves"
+      help={
+        held
+          ? "Zoom in on a pattern for a while, then back out to the whole playlist. Drag a move's window to when it's on."
+          : "Zoom in on a pattern, or out to the whole playlist, for a while, instead of the usual angles. Drag a move's window to when it's on."
+      }
+    >
       <div className="flex flex-col gap-3">
-        {aims.map((a, i) => {
-          const at = num(a, "at", 0);
-          const track = num(a, "track", 0);
-          const opts: [number, string][] = options.map((o) => [o.track, o.label]);
-          if (!options.some((o) => o.track === track)) opts.push([track, `Track ${track + 1} (not shown)`]);
-          // shown in the song's bars, like the rest of the editor; stored in beats from the scene's start
-          const zero = num(d, "start_bar", 0) * 4;
-          const beat = zero + at;
-          const setAt = (abs: number) => update(i, (x) => set(x, "at", abs - zero > 0 ? abs - zero : undefined));
-          return (
-            <div key={i} className="flex flex-col gap-2 bg-field/60 px-3 py-2.5">
-              <div className="flex items-center gap-2">
-                <Select value={track} options={opts} onChange={(v) => update(i, (x) => set({ ...x, track: v }, "bar", undefined))} />
-                <span className="flex-1" />
-                <button type="button" className={textButton} onClick={() => store(aims.filter((_, j) => j !== i))}>
-                  Remove
-                </button>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted">
-                Bar
-                <NumberInput value={Math.floor(beat / 4) + 1} min={Math.floor(zero / 4) + 1} max={9999} onChange={(v) => setAt((v - 1) * 4 + (beat % 4))} />
-                beat
-                <NumberInput value={(beat % 4) + 1} min={1} max={4.75} step={0.25} onChange={(v) => setAt(Math.floor(beat / 4) * 4 + v - 1)} />
-                for
-                <NumberInput
-                  value={num(a, "beats", 8)}
-                  min={0.25}
-                  max={512}
-                  unit="beats"
-                  onChange={(v) => update(i, (x) => set(x, "beats", v === 8 ? undefined : Math.max(0.25, v)))}
-                />
-              </div>
-              <div className="flex items-center gap-3 text-[13px] text-muted">
-                Closer
-                <Slider
-                  value={num(a, "zoom", 1) * 100}
-                  min={50}
-                  max={200}
-                  step={5}
-                  def={100}
-                  unit="%"
-                  onChange={(v) => update(i, (x) => set(x, "zoom", v === undefined || Math.abs(v - 100) < 0.5 ? undefined : Math.round(v / 5) * 5 / 100))}
-                />
-              </div>
-            </div>
-          );
-        })}
-        {options.length > 0 ? (
+        {aims.map((a, i) => (
+          <AimRow key={i} aim={a} scene={d} info={info} options={options} preview={preview} set={(f) => update(i, f)} remove={() => store(aims.filter((_, j) => j !== i))} />
+        ))}
+        {adds.length > 0 && (
           <Select
             value={-1}
-            options={[[-1, aims.length ? "Aim at another…" : "Aim at a pattern…"], ...options.map((o): [number, string] => [o.track, o.label])]}
+            options={[[-1, aims.length ? "Add another…" : "Add a move…"], ...adds]}
             onChange={(v) => {
+              if (v === -2) return addWhole();
               const o = options.find((x) => x.track === v);
               if (o) add(o);
             }}
           />
-        ) : (
-          !aims.length && <p className="text-[13px] text-muted">No patterns play in these bars.</p>
         )}
       </div>
     </Field>
+  );
+}
+
+/** one move: what it's on, when, how close, how it gets there */
+function AimRow({
+  aim,
+  scene,
+  info,
+  options,
+  preview,
+  set: change,
+  remove,
+}: {
+  aim: Dict;
+  scene: Dict;
+  info: Info;
+  options: AimOption[];
+  preview: PreviewHooks;
+  set: (f: (a: Dict) => Dict) => void;
+  remove: () => void;
+}) {
+  const whole = aim.all === true;
+  const track = num(aim, "track", 0);
+  const held = str(scene, "cam_between") === "all";
+  const opts: [number, string][] = options.map((o) => [o.track, o.label]);
+  if (!whole && !options.some((o) => o.track === track)) opts.push([track, `Track ${track + 1} (not shown)`]);
+  if (whole || !held) opts.unshift([-1, "The whole playlist"]);
+  // its window, in the song's bars like the rest of the editor; stored in beats from the scene's start
+  const from = num(scene, "start_bar", 0);
+  const to = from + Math.max(0.25, num(scene, "bars", 4));
+  const s = Math.min(to - 0.25, from + num(aim, "at", 0) / 4);
+  const e = Math.min(to, s + num(aim, "beats", 8) / 4);
+  const beat = 60 / info.tempo;
+  const glide = num(aim, "glide", 0);
+  const pick = (v: number) =>
+    change((x) => {
+      const y = { ...x };
+      if (v < 0) {
+        y.all = true;
+        delete y.track;
+        delete y.bar;
+        delete y.zoom;
+        if (y.glide === undefined) y.glide = 4;
+      } else {
+        delete y.all;
+        delete y.bar;
+        y.track = v;
+      }
+      return y;
+    });
+  const setWindow = (a: number, b: number) =>
+    change((x) => {
+      const y = { ...x };
+      const at = r4((a - from) * 4);
+      if (at <= 0) delete y.at;
+      else y.at = at;
+      const n = Math.max(0.25, r4((b - a) * 4));
+      if (n === 8) delete y.beats;
+      else y.beats = n;
+      return y;
+    });
+  return (
+    <div className="flex flex-col gap-2.5 bg-field/60 px-3 py-2.5">
+      <div className="flex items-center gap-2">
+        <Select value={whole ? -1 : track} options={opts} onChange={pick} />
+        <span className="flex-1" />
+        <button type="button" className={textButton} onClick={remove}>
+          Remove
+        </button>
+      </div>
+      <div className="text-[13px] text-ink tabular-nums">
+        {barSpot(s)} → {barSpot(e).toLowerCase()}
+      </div>
+      <TimeMap
+        info={info}
+        from={from}
+        to={to}
+        start={s}
+        end={e}
+        onChange={setWindow}
+        playhead={preview.playhead}
+        // to where it's got there
+        onSettled={() => preview.reveal?.((s - from) * 4 * beat, (e - from) * 4 * beat, (glide / 2) * beat + 0.3)}
+      />
+      {!whole && (
+        <div className="flex items-center gap-3 text-[13px] text-muted">
+          Closer
+          <Slider
+            value={num(aim, "zoom", 1) * 100}
+            min={50}
+            max={200}
+            step={5}
+            def={100}
+            unit="%"
+            onChange={(v) => change((x) => set(x, "zoom", v === undefined || Math.abs(v - 100) < 0.5 ? undefined : (Math.round(v / 5) * 5) / 100))}
+          />
+        </div>
+      )}
+      <div className="flex items-center gap-3" title="Whip: a quick cut there at an angle, like the camera's own. Glide: a smooth zoom, straight on, taking this long">
+        <Segments value={glide > 0} onChange={(v) => change((x) => set(x, "glide", v ? 4 : undefined))} options={[[false, "Whip"], [true, "Glide"]]} />
+        {glide > 0 && <NumberInput value={glide} min={0.25} max={64} step={1} unit="beats" onChange={(v) => change((x) => set(x, "glide", Math.max(0.25, v)))} />}
+      </div>
+    </div>
   );
 }

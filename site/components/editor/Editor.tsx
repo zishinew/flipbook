@@ -432,6 +432,10 @@ export function Editor({
               onChange={(d) => setScene(scene.id, d)}
               onPlay={() => preview.current?.play()}
               onListen={() => listenNow(scene.id)}
+              playhead={() => preview.current?.shown(scene.id) ?? null}
+              reveal={(start, end, settle) => {
+                if (!preview.current?.reveal(scene.id, start, end, settle)) setChosen((c) => ({ ...c, [scene.id]: start + settle }));
+              }}
               visualizers={
                 <OverlaysSection
                   accent={str(draft.top, "accent", DEFAULT_ACCENT)}

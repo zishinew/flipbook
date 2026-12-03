@@ -249,7 +249,14 @@ its window), and **Closer** sets how close it gets on a pattern. On a pattern th
 just ahead of the playhead; a glide follows clips a bar or less apart as one, so it doesn't hop. For an album
 transition, hold the whole playlist and add a glide in on each part. In JSON: `"aims": [{"track", "all"
 (true: the whole playlist), "at" (beats from the scene's start), "beats" (8), "zoom" (1; 0.5 to 2), "glide"
-(beats; 0 or unset: a whip), "bar", "off"}]`.
+(beats; 0 or unset: a whip), "bar", "off", "names"}]`.
+
+The **flat** look has **Moves** too: it zooms straight in on a pattern for a while (twice as close at 100%,
+**Closer** up to four times), whipping or gliding there the same way, and back out. Up close the strips are
+drawn again at that size, so notes and waveforms stay sharp instead of being blown up. **Names on the clips**
+(`"names": true`) puts each clip's name in a strip along its top while it's in close, drawn like its notes
+(cut out of the clip), the notes moved down out of the way; a name stays in view along a long clip and isn't
+shown on one too short to hold it whole. At rest the flat look is just as it was (`fltut/zoomview.py`).
 
 **Drums into the final beat**: the drums scene ends on a drop the song builds into (its own risers,
 transitions, crashes and rolls, found by name), and the final beat follows with `"seamless": true`: no gap,
@@ -270,8 +277,9 @@ pair to add one. `image` / `sound` on a reaction use your own file instead.
 **Overlays**: your own GIFs, videos and pictures, labels, or a preset, laid over a scene where you put them (each scene's
 **Overlays** tab, and the intro's). **Add a label or overlay** offers **Label** first: your own words in the titles'
 type, boiling with the page, starting where the preview is, in one of three looks (plain pink, white on a pink
-box, dark) and any colour, any number of lines (a long one wraps on its own), centred or to the left or right,
-sized by dragging its corner (`{"src": "label", "text", "style": "plain" | "box" | "ink", "align": "center" | "left" | "right", "size"}`, 1 = the titles' size; no `w`, it's as wide as its words). Then the presets, drawn in the page's pink and boiling like
+box, dark) and any colour, any number of lines (a long one fills its line and wraps on its own, as in a text
+box), centred or to the left or right, sized by dragging its corner and made wider or narrower by dragging its
+side or with **Width** (`{"src": "label", "text", "style": "plain" | "box" | "ink", "align": "center" | "left" | "right", "size", "width"}`, size 1 = the titles' size; width: how far its lines run, a fraction of the frame's width, 0.63 when unset; no `w`). Then the presets, drawn in the page's pink and boiling like
 it: **Sakura** (the dithered flower, spinning), **Falling petals**, **Sparkles**, **Hearts** and **Music notes**
 (drifting up), **Confetti**, **Circle it**, **Arrow** and **Underline** (they draw themselves on, for pointing at a
 part of the FL picture), **Burst** (lines that pop out on every beat) and **Record** (a spinning vinyl); the three

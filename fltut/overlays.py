@@ -9,6 +9,7 @@ On a scene: "overlays": [{...}]        on the hook (the first scene's intro): "i
   style    a label's look: "plain" (in the colour, the default), "box" (white on a box of the colour)
            or "ink" (near black)
   size     a label's size: 1 is the titles' size; it's as wide as its words (no "w")
+  width    a label's box: its lines run this far (a fraction of the frame's width) and wrap
   x, y     its middle, as fractions of the frame (0.5, 0.5: the centre)
   w        its width, as a fraction of the frame's width (default: the preset's own)
   at       beats from the scene's music (from the hook's start, for the intro); default 0
@@ -739,6 +740,19 @@ class Burst(Lines):
         return out
 
 
+def _fill(text: str, width: float, measure) -> list[str]:
+    """text broken at spaces into lines as full as fit `width` (a word wider gets a line of its own)"""
+    lines, cur = [], ""
+    for wd in text.split():
+        t = f"{cur} {wd}" if cur else wd
+        if cur and measure(t) > width:
+            lines.append(cur)
+            cur = wd
+        else:
+            cur = t
+    return lines + [cur] if cur or not lines else lines
+
+
 class Label(Preset):
     """words you write on the video, in the titles' type; boils with the page"""
     label = "Label"
@@ -747,18 +761,22 @@ class Label(Preset):
     SS = 2                            # drawn this many times bigger, then shrunk to fit
     WRAP = 680                        # a longer line wraps, as the titles do in the screen's column
 
-    def __init__(self, seed: int, text: str, style: str = "plain", size: float = 1.0, align: str = "center"):
+    def __init__(self, seed: int, text: str, style: str = "plain", size: float = 1.0, align: str = "center",
+                 width: float | None = None):
         super().__init__(seed)
         self.style = style if style in ("plain", "box", "ink") else "plain"
         align = align if align in ("left", "right") else "center"
         px = max(8, int(round(self.PX * min(4.0, max(0.2, size)) * self.SS)))
         lines = [ln.strip() for ln in (text or "").split("\n")] or [""]
         f = S.font(px, None, S.TEXT_WEIGHT)
-        room = self.WRAP * self.SS
-        lines = [part for ln in lines for part in (S.wrap(ln, room, f.getlength) if f.getlength(ln) > room else [ln])]
+        # its lines run as far as they can and wrap, as in a text box: to its width, if it has one
+        room = (min(1.0, max(0.05, width)) * W if width else self.WRAP) * self.SS
+        lines = [part for ln in lines for part in (_fill(ln, room, f.getlength) if f.getlength(ln) > room else [ln])]
         masks = [S.text_mask(ln or " ", px, weight=S.TEXT_WEIGHT) for ln in lines]
         step = int(round(px * 1.23))
         tw = max(m.shape[1] for m, _ in masks)
+        if width:                                     # a box that wide (its words lined up in it)
+            tw = max(tw, int(round(room)))
         pad_x, pad_y = (int(px * 0.42), int(px * 0.26)) if self.style == "box" else (0, 0)
         th = step * (len(lines) - 1) + int(px * 1.02)
         W_, H_ = tw + 2 * pad_x, th + 2 * pad_y
@@ -863,7 +881,8 @@ class Overlay:
         if cls is Label:
             with S.inked(self.color):
                 self.preset = Label(seed, str(spec.get("text") or ""), str(spec.get("style") or "plain"),
-                                    float(spec.get("size", 1) or 1), str(spec.get("align") or "center"))
+                                    float(spec.get("size", 1) or 1), str(spec.get("align") or "center"),
+                                    float(spec.get("width") or 0) or None)
         elif cls is not None and issubclass(cls, Clip):
             self.media = load_media(_clip_path(cls.file), grade=True)
         elif cls is not None:

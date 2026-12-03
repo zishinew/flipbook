@@ -617,11 +617,13 @@ function MuteButton({ muted, onChange }: { muted: boolean; onChange: (v: boolean
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const FRAME = 1080 / 1920;
 
-/** the overlays' boxes over the preview: pick one, drag it to move it, drag its corner to size it */
+/** the overlays' boxes over the preview: pick one, drag it to move it, drag its corner to size it (and a
+ * label's side to make its lines run further) */
 function OverlayHandles({ handles, boxes }: { handles: Handles; boxes: OverlayBox[] }) {
   const { items, picked, onPick, onMove } = handles;
   const layer = useRef<HTMLDivElement>(null);
-  const grab = useRef<{ i: number; resize: boolean; x: number; y: number; w: number; px: number; py: number; moved: boolean; size?: number } | null>(null);
+  const grab = useRef<{ i: number; resize: boolean; side?: boolean; x: number; y: number; w: number; px: number; py: number; moved: boolean; size?: number } | null>(null);
+  const [siding, setSiding] = useState<number | null>(null);
   const [guide, setGuide] = useState<{ x: boolean; y: boolean } | null>(null);
   // its height over its width as fractions of the frame: as the engine drew it, else the preset's shape
   const ratio = (i: number) => {
@@ -631,7 +633,7 @@ function OverlayHandles({ handles, boxes }: { handles: Handles; boxes: OverlayBo
   // a label's width and height: as the engine drew it, else a guess from its words
   const labelSize = (i: number, o: Dict): [number, number] => {
     const b = boxes.find((x) => x.i === i);
-    if (b && b.w > 0) return [b.w, b.h];
+    if (b && b.w > 0) return [siding === i && typeof o.width === "number" ? o.width : b.w, b.h];   // (its side, as it's dragged)
     const k = num(o, "size", 1);
     const lines = str(o, "text").split("\n");
     const longest = Math.max(1, ...lines.map((l) => l.length));
@@ -662,6 +664,9 @@ function OverlayHandles({ handles, boxes }: { handles: Handles; boxes: OverlayBo
         const sel = rects.find((r) => r.i === picked);
         if (sel && Math.hypot((p.fx - (sel.l + sel.w)) * p.w, (p.fy - (sel.t + sel.h)) * p.h) < 12) {
           grab.current = { i: sel.i, resize: true, x: sel.x, y: sel.y, w: sel.w, px: p.fx, py: p.fy, moved: false, size: num(items[sel.i], "size", 1) };
+        } else if (sel && items[sel.i]?.src === "label" && Math.abs((p.fx - (sel.l + sel.w)) * p.w) < 7 && p.fy > sel.t && (sel.t + sel.h - p.fy) * p.h > 12) {
+          grab.current = { i: sel.i, resize: true, side: true, x: sel.x, y: sel.y, w: sel.w, px: p.fx, py: p.fy, moved: false };
+          setSiding(sel.i);
         } else {
           const hit = [...rects].reverse().find((r) => p.fx >= r.l && p.fx <= r.l + r.w && p.fy >= r.t && p.fy <= r.t + r.h);
           if (!hit) return;
@@ -677,7 +682,10 @@ function OverlayHandles({ handles, boxes }: { handles: Handles; boxes: OverlayBo
         if (!g.moved && Math.hypot((p.fx - g.px) * p.w, (p.fy - g.py) * p.h) < 2) return;
         g.moved = true;
         const o = items[g.i];
-        if (g.resize && o.src === "label") {           // a label: its words bigger
+        if (g.side) {                                   // a label's lines: as far as its side
+          const w = Math.min(1, Math.max(0.1, 2 * Math.abs(p.fx - g.x)));
+          onMove(g.i, { ...o, width: Math.round(w * 100) / 100 });
+        } else if (g.resize && o.src === "label") {           // a label: its words bigger
           const k = Math.min(4, Math.max(0.2, ((g.size ?? 1) * 2 * Math.abs(p.fx - g.x)) / Math.max(g.w, 1e-3)));
           onMove(g.i, { ...o, size: Math.round(k * 20) / 20 });
         } else if (g.resize) {
@@ -697,10 +705,12 @@ function OverlayHandles({ handles, boxes }: { handles: Handles; boxes: OverlayBo
       onPointerUp={() => {
         grab.current = null;
         setGuide(null);
+        setSiding(null);
       }}
       onPointerCancel={() => {
         grab.current = null;
         setGuide(null);
+        setSiding(null);
       }}
     >
       {rects.map((r) => (
@@ -710,6 +720,9 @@ function OverlayHandles({ handles, boxes }: { handles: Handles; boxes: OverlayBo
           style={{ left: `${r.l * 100}%`, top: `${r.t * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }}
         >
           {r.i === picked && <span className="absolute -right-1 -bottom-1 size-2 cursor-nwse-resize bg-pink" />}
+          {r.i === picked && items[r.i]?.src === "label" && (
+            <span className="absolute top-1/2 -right-[3px] h-[40%] max-h-5 min-h-2.5 w-1.5 -translate-y-1/2 cursor-ew-resize rounded-full border border-white bg-pink" />
+          )}
         </div>
       ))}
       {guide?.x && <span className="pointer-events-none absolute top-0 bottom-0 left-1/2 w-px bg-pink/60" />}

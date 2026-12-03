@@ -413,7 +413,7 @@ function Playlist({ d, info, onChange, preview }: { d: Dict; info: Info; onChang
           />
         </Field>
       )}
-      {style === "cam" && <CameraAims d={d} info={info} onChange={onChange} preview={preview} />}
+      {(style === "cam" || style === "flat") && <CameraAims d={d} info={info} onChange={onChange} preview={preview} />}
       <Field label="Tracks shown">
         <Segments
           value={all}
@@ -669,13 +669,14 @@ function aimOptions(d: Dict, info: Info): AimOption[] {
 
 const r4 = (v: number) => Math.round(v * 10000) / 10000;
 
-/** A camera scene's moves ("aims" in the plan, fltut/camview.py): the camera zooms in on one pattern, or
- *  out to the whole playlist, for a while. Each has its window over the scene's bars, like an overlay's,
- *  and whips there or glides (a smooth zoom, straight on). (mac: CameraAims.swift) */
+/** A playlist scene's moves ("aims" in the plan, fltut/camview.py, fltut/zoomview.py): it zooms in on one
+ *  pattern (the camera also out to the whole playlist) for a while. Each has its window over the scene's
+ *  bars, like an overlay's, and whips there or glides (a smooth zoom, straight on). (mac: CameraAims.swift) */
 function CameraAims({ d, info, onChange, preview }: { d: Dict; info: Info; onChange: (d: Dict) => void; preview: PreviewHooks }) {
   const aims = Array.isArray(d.aims) ? (d.aims as Dict[]) : [];
   const options = aimOptions(d, info);
-  const held = str(d, "cam_between") === "all";
+  const flat = str(d, "style", "flat") === "flat";
+  const held = !flat && str(d, "cam_between") === "all";
   const store = (list: Dict[]) => onChange(set(d, "aims", list.length ? list : undefined));
   const update = (i: number, f: (a: Dict) => Dict) => store(aims.map((a, j) => (j === i ? f(a) : a)));
   // after the last one
@@ -689,12 +690,14 @@ function CameraAims({ d, info, onChange, preview }: { d: Dict; info: Info; onCha
     store([...aims, a]);
   };
   const addWhole = () => store([...aims, after > 0 ? { all: true, glide: 4, at: after } : { all: true, glide: 4 }]);
-  const adds: [number, string][] = [...(held ? [] : [[-2, "The whole playlist"] as [number, string]]), ...options.map((o): [number, string] => [o.track, o.label])];
+  const adds: [number, string][] = [...(held || flat ? [] : [[-2, "The whole playlist"] as [number, string]]), ...options.map((o): [number, string] => [o.track, o.label])];
   return (
     <Field
       label="Moves"
       help={
-        held
+        flat
+          ? "Zoom in on a pattern for a while, sharp up close. Drag a move's window to when it's on."
+          : held
           ? "Zoom in on a pattern for a while, then back out to the whole playlist. Drag a move's window to when it's on."
           : "Zoom in on a pattern, or out to the whole playlist, for a while, instead of the usual angles. Drag a move's window to when it's on."
       }
@@ -738,11 +741,12 @@ function AimRow({
   remove: () => void;
 }) {
   const whole = aim.all === true;
+  const flat = str(scene, "style", "flat") === "flat";
   const track = num(aim, "track", 0);
-  const held = str(scene, "cam_between") === "all";
+  const held = !flat && str(scene, "cam_between") === "all";
   const opts: [number, string][] = options.map((o) => [o.track, o.label]);
   if (!whole && !options.some((o) => o.track === track)) opts.push([track, `Track ${track + 1} (not shown)`]);
-  if (whole || !held) opts.unshift([-1, "The whole playlist"]);
+  if (whole || (!held && !flat)) opts.unshift([-1, flat ? "The whole playlist (the camera's)" : "The whole playlist"]);
   // its window, in the song's bars like the rest of the editor; stored in beats from the scene's start
   const from = num(scene, "start_bar", 0);
   const to = from + Math.max(0.25, num(scene, "bars", 4));
@@ -814,10 +818,18 @@ function AimRow({
           />
         </div>
       )}
-      <div className="flex items-center gap-3" title="Whip: a quick cut there at an angle, like the camera's own. Glide: a smooth zoom, straight on, taking this long">
+      <div
+        className="flex items-center gap-3"
+        title={flat ? "Whip: a quick zoom straight in. Glide: a smooth zoom, taking this long" : "Whip: a quick cut there at an angle, like the camera's own. Glide: a smooth zoom, straight on, taking this long"}
+      >
         <Segments value={glide > 0} onChange={(v) => change((x) => set(x, "glide", v ? 4 : undefined))} options={[[false, "Whip"], [true, "Glide"]]} />
         {glide > 0 && <NumberInput value={glide} min={0.25} max={64} step={1} unit="beats" onChange={(v) => change((x) => set(x, "glide", Math.max(0.25, v)))} />}
       </div>
+      {flat && !whole && (
+        <Check checked={flag(aim, "names")} onChange={(v) => change((x) => set(x, "names", v || undefined))}>
+          Names on the clips
+        </Check>
+      )}
     </div>
   );
 }

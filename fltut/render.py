@@ -271,6 +271,9 @@ def build_scenes(ctx: Ctx, log=print, prepare: bool = True):
             elif k == "playlist" and spec.get("style") == "3d":
                 from .stage_view import Stage3DView
                 v = Stage3DView(ctx, spec, idx)
+            elif k == "playlist" and spec.get("aims"):            # flat, zooming in for its moves
+                from .zoomview import ZoomPlaylistView
+                v = ZoomPlaylistView(ctx, spec, idx)
             elif k == "playlist":
                 v = views.PlaylistView(ctx, spec, idx)
             elif k == "pianoroll":

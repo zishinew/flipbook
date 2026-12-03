@@ -404,6 +404,10 @@ private struct OverlayControls: View {
                 Field(label: "Size", help: "100% is the titles' size. Or drag its corner on the preview.") {
                     ValueSlider(value: num("size", 1, scale: 100), range: 20...400, step: 5, defaultValue: 100, unit: "%")
                 }
+                Field(label: "Width", help: "How far its lines run before they wrap, in % of the frame's width. Or drag its side on the preview.") {
+                    ValueSlider(value: num("width", Self.labelWidth, scale: 100), range: 10...100, step: 1,
+                                defaultValue: Self.labelWidth * 100, unit: "%")
+                }
             } else {
                 Field(label: "Size", help: "Its width, in % of the frame's width. Or drag its corner on the preview.") {
                     ValueSlider(value: num("w", base.w, scale: 100), range: 3...200, step: 1, defaultValue: base.w * 100, unit: "%")
@@ -530,6 +534,9 @@ private struct OverlayControls: View {
     }
 
     /// a number of the overlay's; its default leaves the key out
+    /// how far a label's lines run when it has no width of its own (fltut's Label.WRAP, over the frame)
+    static let labelWidth = 0.63
+
     private func num(_ k: String, _ def: Double, scale: Double = 1) -> Binding<Double> {
         Binding(get: { (o.num(k) ?? def) * scale }, set: { v in
             let x = v / scale
@@ -585,7 +592,8 @@ struct OverlayThumb: View {
 
 // MARK: on the preview
 
-/// the overlays' boxes over the preview: pick one, drag it to move it, drag its corner to size it
+/// the overlays' boxes over the preview: pick one, drag it to move it, drag its corner to size it (and a
+/// label's side to make its lines run further)
 struct OverlayHandles: View {
     @Environment(Studio.self) private var studio
     let target: String
@@ -599,6 +607,8 @@ struct OverlayHandles: View {
         var i: Int
         var resize: Bool
         var x: Double, y: Double, w: Double
+        /// a label's side: how far its lines run
+        var side = false
         var moved = false
         /// a label's size when the drag started
         var base: Double?
@@ -633,6 +643,11 @@ struct OverlayHandles: View {
                     if on {
                         Rectangle().fill(Theme.pink).frame(width: 8, height: 8)
                             .offset(x: b.rect.maxX - 4, y: b.rect.maxY - 4)
+                        if b.src == "label" {
+                            Capsule().fill(Theme.pink).overlay(Capsule().strokeBorder(.white, lineWidth: 1))
+                                .frame(width: 6, height: min(20, max(10, b.rect.height * 0.4)))
+                                .offset(x: b.rect.maxX - 3, y: b.rect.midY - min(20, max(10, b.rect.height * 0.4)) / 2)
+                        }
                     }
                 }
                 if let d = drag, d.moved, !d.resize, let b = boxes.first(where: { $0.i == d.i }) {
@@ -671,7 +686,10 @@ struct OverlayHandles: View {
 
     /// a label's width and height (fractions of the frame): as the preview drew it, else a guess from its words
     private func labelSize(_ i: Int, _ o: Dict) -> (Double, Double) {
-        if stills.shown == target, let b = stills.boxes.first(where: { $0.i == i }), b.w > 0 { return (b.w, b.h) }
+        if stills.shown == target, let b = stills.boxes.first(where: { $0.i == i }), b.w > 0 {
+            if let d = drag, d.side, d.i == i, let w = o.num("width") { return (w, b.h) }   // (its side, as it's dragged)
+            return (b.w, b.h)
+        }
         let k = o.num("size") ?? 1
         let lines = (o.str("text") ?? "").split(separator: "\n", omittingEmptySubsequences: false)
         let longest = Double(lines.map(\.count).max() ?? 1)
@@ -690,6 +708,8 @@ struct OverlayHandles: View {
             if let sel = stills.picked[target], let b = boxes.first(where: { $0.i == sel }),
                hypot(p.x - b.rect.maxX, p.y - b.rect.maxY) < 12 {
                 drag = Grab(i: sel, resize: true, x: b.x, y: b.y, w: b.w)
+            } else if let sel = stills.picked[target], let b = boxes.first(where: { $0.i == sel }), onSide(p, b) {
+                drag = Grab(i: sel, resize: true, x: b.x, y: b.y, w: b.w, side: true)
             } else if let b = boxes.last(where: { $0.rect.contains(p) }) ?? boxes.first(where: { $0.i == stills.picked[target] && $0.rect.insetBy(dx: -6, dy: -6).contains(p) }) {
                 pick(b.i)
                 drag = Grab(i: b.i, resize: false, x: b.x, y: b.y, w: b.w)
@@ -701,7 +721,10 @@ struct OverlayHandles: View {
         if !g.moved && hypot(v.translation.width, v.translation.height) < 2 { return }
         g.moved = true
         drag = g
-        if g.resize, list.items.indices.contains(g.i), list.items[g.i].isLabel {   // a label: its words bigger
+        if g.side {                                            // a label's lines: as far as its side
+            let w: Double = min(1, max(0.1, 2 * abs(Double(v.location.x) - g.x * Double(size.width)) / Double(size.width)))
+            list.update(g.i) { $0["width"] = .number((w * 100).rounded() / 100) }
+        } else if g.resize, list.items.indices.contains(g.i), list.items[g.i].isLabel {   // a label: its words bigger
             if drag?.base == nil { drag?.base = list.items[g.i].num("size") ?? 1 }
             let w = 2 * abs(v.location.x - g.x * size.width) / size.width
             let k = min(4, max(0.2, (drag?.base ?? 1) * w / max(g.w, 1e-3)))
@@ -723,6 +746,11 @@ struct OverlayHandles: View {
         }
     }
 
+    /// on a picked label's right side (not its corner)
+    private func onSide(_ p: CGPoint, _ b: Box) -> Bool {
+        b.src == "label" && abs(p.x - b.rect.maxX) < 7 && p.y > b.rect.minY - 2 && p.y < b.rect.maxY - 12
+    }
+
     private func ended() {
         if let g = drag, g.i < 0 { withAnimation(Motion.snappy) { stills.picked[target] = nil } }
         drag = nil
@@ -739,6 +767,8 @@ struct OverlayHandles: View {
         guard case .active(let p) = phase else { NSCursor.arrow.set(); return }
         if let sel = stills.picked[target], let b = boxes.first(where: { $0.i == sel }), hypot(p.x - b.rect.maxX, p.y - b.rect.maxY) < 12 {
             NSCursor.crosshair.set()
+        } else if let sel = stills.picked[target], let b = boxes.first(where: { $0.i == sel }), onSide(p, b) {
+            NSCursor.resizeLeftRight.set()
         } else if boxes.contains(where: { $0.rect.contains(p) }) {
             NSCursor.openHand.set()
         } else {

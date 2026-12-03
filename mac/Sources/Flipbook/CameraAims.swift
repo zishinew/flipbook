@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// A camera scene's moves ("aims" in the plan, fltut/camview.py): the camera zooms in on one pattern, or
-/// out to the whole playlist, for a while. Each has its window over the scene's bars, like an overlay's,
-/// and whips there or glides (a smooth zoom, straight on).
+/// A playlist scene's moves ("aims" in the plan, fltut/camview.py, fltut/zoomview.py): it zooms in on one
+/// pattern (the camera also out to the whole playlist) for a while. Each has its window over the scene's
+/// bars, like an overlay's, and whips there or glides (a smooth zoom, straight on).
 struct CameraAims: View {
     let d: Binding<Dict>
     let info: ProjectInfo
@@ -13,8 +13,11 @@ struct CameraAims: View {
         let s = d.wrappedValue
         let aims = s["aims"]?.array?.compactMap(\.object) ?? []
         let options = patterns(s)
-        let held = s.str("cam_between") == "all"
-        Field(label: "Moves", help: held
+        let flat = (s.str("style") ?? "flat") == "flat"
+        let held = !flat && s.str("cam_between") == "all"
+        Field(label: "Moves", help: flat
+              ? "Zoom in on a pattern for a while, sharp up close. Drag a move's window to when it's on."
+              : held
               ? "Zoom in on a pattern for a while, then back out to the whole playlist. Drag a move's window to when it's on."
               : "Zoom in on a pattern, or out to the whole playlist, for a while, instead of the usual angles. Drag a move's window to when it's on.") {
             VStack(alignment: .leading, spacing: 12) {
@@ -23,7 +26,7 @@ struct CameraAims: View {
                            set: { f in update(i, f) }, remove: { remove(i) })
                 }
                 Menu {
-                    if !held { Button("The whole playlist") { addWhole() } }
+                    if !held && !flat { Button("The whole playlist") { addWhole() } }
                     ForEach(options, id: \.track) { o in
                         Button(o.label) { add(o) }
                     }
@@ -116,10 +119,11 @@ private struct AimRow: View {
     var body: some View {
         let whole = aim.flag("all") == true
         let track = Int(aim.num("track") ?? 0)
-        let held = scene.str("cam_between") == "all"
+        let flat = (scene.str("style") ?? "flat") == "flat"
+        let held = !flat && scene.str("cam_between") == "all"
         var opts = options.map { ($0.track, $0.label) }
         if !whole && !options.contains(where: { $0.track == track }) { opts.append((track, "Track \(track + 1) (not shown)")) }
-        if whole || !held { opts.insert((-1, "The whole playlist"), at: 0) }
+        if whole || (!held && !flat) { opts.insert((-1, flat ? "The whole playlist (the camera's)" : "The whole playlist"), at: 0) }
         // its window, in the song's bars like the rest of the editor; stored in beats from the scene's start
         let from = scene.num("start_bar") ?? 0, to = from + max(0.25, scene.num("bars") ?? 4)
         let s = min(to - 0.25, from + (aim.num("at") ?? 0) / 4)
@@ -181,7 +185,15 @@ private struct AimRow: View {
                 }
             }
             .animation(Motion.quick, value: glide > 0)
-            .help("Whip: a quick cut there at an angle, like the camera's own. Glide: a smooth zoom, straight on, taking this long")
+            .help(flat ? "Whip: a quick zoom straight in. Glide: a smooth zoom, taking this long"
+                  : "Whip: a quick cut there at an angle, like the camera's own. Glide: a smooth zoom, straight on, taking this long")
+            if flat && !whole {
+                Toggle("Names on the clips", isOn: Binding(get: { aim.flag("names") == true }, set: { v in
+                    set { if v { $0["names"] = .bool(true) } else { $0.removeValue(forKey: "names") } }
+                }))
+                .toggleStyle(.square).font(Theme.font(12)).foregroundStyle(Theme.muted)
+                .help("Each clip's name on it while it's in close")
+            }
         }
         .padding(.vertical, 10).padding(.horizontal, 10)
         .background(Rectangle().fill(hover ? Theme.rail : Theme.field.opacity(0.6)))

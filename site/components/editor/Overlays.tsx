@@ -12,6 +12,9 @@ import { ColourPicker, PART_PRESETS } from "./SettingsEditor";
 import { Check, Field, NumberInput, Segments, Select, Slider, textButton } from "./ui";
 import { useStudio } from "./studio";
 
+/** how far a label's lines run when it has no width of its own (fltut's Label.WRAP, over the frame) */
+export const LABEL_WIDTH = 0.63;
+
 /** a preset and where it starts out (keep in step with PRESETS in fltut/overlays.py) */
 export type OverlayPreset = {
   name: string;
@@ -534,9 +537,14 @@ function OverlayControls({
         <Slider value={num(o, "y", base.y) * 100} min={-25} max={125} step={0.5} def={base.y * 100} format={(v) => where(v, "top", "bottom")} onChange={(v) => setNum("y", base.y)(v === undefined ? undefined : v / 100)} />
       </Field>
       {label ? (
-        <Field label="Size" help="100% is the titles' size. Or drag its corner on the preview.">
-          <Slider value={num(o, "size", 1) * 100} min={20} max={400} step={5} def={100} unit="%" onChange={(v) => setNum("size", 1)(v === undefined ? undefined : v / 100)} />
-        </Field>
+        <>
+          <Field label="Size" help="100% is the titles' size. Or drag its corner on the preview.">
+            <Slider value={num(o, "size", 1) * 100} min={20} max={400} step={5} def={100} unit="%" onChange={(v) => setNum("size", 1)(v === undefined ? undefined : v / 100)} />
+          </Field>
+          <Field label="Width" help="How far its lines run before they wrap, in % of the frame's width. Or drag its side on the preview.">
+            <Slider value={num(o, "width", LABEL_WIDTH) * 100} min={10} max={100} step={1} def={LABEL_WIDTH * 100} unit="%" onChange={(v) => setNum("width", LABEL_WIDTH)(v === undefined ? undefined : v / 100)} />
+          </Field>
+        </>
       ) : (
         <Field label="Size" help="Its width, in % of the frame's. Or drag its corner on the preview.">
           <Slider value={num(o, "w", base.w) * 100} min={3} max={200} step={1} def={base.w * 100} unit="%" onChange={(v) => setNum("w", base.w)(v === undefined ? undefined : v / 100)} />

@@ -400,7 +400,7 @@ struct PictureSection: View {
                 }), range: 50...200, step: 5, defaultValue: 100, unit: "%")
             }
         }
-        if style == "cam" { CameraAims(d: d, info: info, target: id?.uuidString) }
+        if style == "cam" || style == "flat" { CameraAims(d: d, info: info, target: id?.uuidString) }
         let allTracks = s["tracks"] == nil || s.str("tracks") == "all"
         Field(label: "Tracks shown") {
             Segments(selection: Binding(get: { allTracks }, set: { all in

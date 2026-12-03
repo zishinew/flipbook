@@ -745,12 +745,16 @@ class Label(Preset):
     x, y = 0.5, 0.72
     PX = 62                           # the titles' size, px on the full frame
     SS = 2                            # drawn this many times bigger, then shrunk to fit
+    WRAP = 680                        # a longer line wraps, as the titles do in the screen's column
 
     def __init__(self, seed: int, text: str, style: str = "plain", size: float = 1.0):
         super().__init__(seed)
         self.style = style if style in ("plain", "box", "ink") else "plain"
         px = max(8, int(round(self.PX * min(4.0, max(0.2, size)) * self.SS)))
         lines = [ln.strip() for ln in (text or "").split("\n")] or [""]
+        f = S.font(px, None, S.TEXT_WEIGHT)
+        room = self.WRAP * self.SS
+        lines = [part for ln in lines for part in (S.wrap(ln, room, f.getlength) if f.getlength(ln) > room else [ln])]
         masks = [S.text_mask(ln or " ", px, weight=S.TEXT_WEIGHT) for ln in lines]
         step = int(round(px * 1.23))
         tw = max(m.shape[1] for m, _ in masks)

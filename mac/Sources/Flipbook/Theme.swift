@@ -383,6 +383,40 @@ struct ResetButton: View {
     }
 }
 
+extension View {
+    /// Return starts a new line in a multi-line TextField (what Option-Return does) instead of ending the edit
+    func returnStartsNewLine() -> some View { modifier(ReturnStartsNewLine()) }
+}
+
+/// (SwiftUI's TextField takes Return before .onKeyPress sees it, so this watches the keys while it's edited)
+private struct ReturnStartsNewLine: ViewModifier {
+    @FocusState private var editing: Bool
+    @State private var monitor: Any?
+
+    func body(content: Content) -> some View {
+        content
+            .focused($editing)
+            .onChange(of: editing) { _, on in on ? watch() : stop() }
+            .onDisappear { stop() }
+    }
+
+    private func watch() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+            guard e.keyCode == 36 || e.keyCode == 76,          // Return, Enter
+                  e.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
+                  let editor = e.window?.firstResponder as? NSTextView, editor.isFieldEditor else { return e }
+            editor.insertNewlineIgnoringFieldEditor(nil)
+            return nil
+        }
+    }
+
+    private func stop() {
+        if let m = monitor { NSEvent.removeMonitor(m) }
+        monitor = nil
+    }
+}
+
 /// a number with stepper arrows and a unit
 struct NumberField: View {
     @Binding var value: Double

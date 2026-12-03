@@ -358,7 +358,7 @@ private struct OverlayControls: View {
                 Field(label: "Words", help: "A new line starts a new line") {
                     TextField("Your words", text: Binding(get: { o.str("text") ?? "" }, set: { v in list.update(i) { $0["text"] = .string(v) } }),
                               axis: .vertical)
-                        .textFieldStyle(.plain).font(Theme.font(14)).lineLimit(1...5)
+                        .textFieldStyle(.plain).font(Theme.font(14)).lineLimit(1...5).returnStartsNewLine()
                         .padding(.horizontal, 8).padding(.vertical, 6)
                         .background(Rectangle().fill(Theme.field))
                         .frame(maxWidth: 300)

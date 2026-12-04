@@ -1,7 +1,9 @@
 """The flat playlist's moves: it zooms in on a pattern for a while, straight on (the scene's "aims", as in
 the camera view; Plan: a playlist scene without a "style", with "aims"). Up close the strips are drawn
 again at that size, so they stay sharp, and a move can put the clips' names on them; at rest it's the
-flat playlist, pixel for pixel."""
+flat playlist, pixel for pixel. The scene's "view_zoom" (1: the whole playlist) holds it closer at rest,
+round the playhead and the height "view_y" (0: the top track's middle, 1: the bottom one's), which
+stays put on the page; a move brings its track to that height, its zoom on top of the view's."""
 from __future__ import annotations
 
 import math
@@ -16,7 +18,8 @@ from .camview import AIM_BEATS, QUICK_BLUR, _smooth
 from .views import Playhead, PlaylistView, Row, clip_colours, clip_ref, clip_wave, mono_of, slide_x, wave_cols
 
 F32 = np.float32
-ZOOM = 2.0               # how close a move is (times the flat view), before its "Closer"
+ZOOM = 2.0               # how close a move is (times the view at rest), before its "Closer"
+VIEW_MOST = 6.0          # the closest the view holds at rest
 WHIP = 3.5               # half a whip, frames
 NAME_WEIGHT = 560        # the names' font weight
 
@@ -36,6 +39,10 @@ class ZoomPlaylistView(PlaylistView):
         self.heads = [e for e in self.elements if isinstance(e, Playhead)]
         # the picture: the strips' column, with the playhead's ends
         self.vp = (self.bx0, self.top - 10, self.bx1, self.top + self.block_h + 10)
+        self.rest = min(VIEW_MOST, max(1.0, float(self.spec.get("view_zoom") or 1)))
+        vy = self.spec.get("view_y")
+        vy = 0.5 if vy is None else min(1.0, max(0.0, float(vy)))
+        self.anchor = self.top + self.rh / 2 + vy * (self.block_h - self.rh)   # (0.5: the column's middle)
         self.whip = WHIP / self.fps
         self.moves = self._moves()
         self.colours = S._state()                      # the screen's (it's drawn later, outside its colour)
@@ -58,7 +65,7 @@ class ZoomPlaylistView(PlaylistView):
             t0 = float(a.get("at", 0) or 0) * beat
             t1 = t0 + max(0.25, float(a.get("beats") or AIM_BEATS)) * beat
             glide = max(0.0, float(a.get("glide") or 0)) * beat
-            zoom = max(1.2, ZOOM * min(2.0, max(0.5, float(a.get("zoom") or 1.0))))
+            zoom = self.rest * max(1.2, ZOOM * min(2.0, max(0.5, float(a.get("zoom") or 1.0))))
             y = self.top + self.tracks.index(track) * (self.rh + self.gap) + self.rh / 2
             out.append(Move(t0, t1, zoom, y, glide, bool(a.get("names"))))
         return out
@@ -71,9 +78,11 @@ class ZoomPlaylistView(PlaylistView):
 
     def pose(self, t: float):
         """(zoom, the page spot at the picture's middle, how much the names show) at time t. It closes in
-        on the playhead, which stays put, and on the track, which comes to the middle"""
+        on the playhead, which stays put, and on the track, which comes to the view's height"""
         vx0, vy0, vx1, vy1 = self.vp
-        z, ty = 1.0, (vy0 + vy1) / 2
+        cy, ay = (vy0 + vy1) / 2, self.anchor
+        z = self.rest
+        ty = ay - (ay - cy) / z                        # (the height stays put)
         names = 0.0
         for a in self.moves:
             g = a.glide if a.glide > 0 else 2 * self.whip
@@ -81,9 +90,10 @@ class ZoomPlaylistView(PlaylistView):
             w = min(w_in, 1 - _smooth((t - (a.t1 - g / 2)) / g))
             if w <= 0:
                 continue
-            qy, qz = a.y, a.zoom
+            qz = a.zoom
             if a.glide <= 0 and a.t0 > 0 and t >= a.t0:   # a whip slams in: lands a little wide, snaps in
                 qz /= 1 + 0.2 * math.exp(-(t - a.t0) / 0.11)
+            qy = a.y - (ay - cy) / qz                  # (its track at the view's height)
             nz = z * (qz / z) ** w                     # evenly, in steps of the same ratio, and the track
             ty = qy - (1 - w) * (qy - ty) * z / nz     # on a straight line across the picture
             z = nz
@@ -98,7 +108,7 @@ class ZoomPlaylistView(PlaylistView):
 
     # ------------------------------------------------------------------ drawing
     def render(self, lt: float) -> np.ndarray:
-        if lt < self.lead or not self.moves:
+        if lt < self.lead or not (self.moves or self.rest > 1):
             return super().render(lt)
         ct = lt - self.lead
         z, tx, ty, names = self.pose(ct)

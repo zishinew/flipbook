@@ -175,7 +175,7 @@ python3 -m fltut voice plan.json --spectrum               # its spectrum going i
 
 Plan JSON knobs per scene: `title`, `subtitle`, `start_bar`, `bars`, `audio` (`"mix"`, `"sample"`, or a list of
 channel indexes), `tracks`, `visible_bars` (zoom), `flower`, `visualizer`, `enter` (`"cut"` or `"pop"`), `gap`,
-`fade_out`, `skip`, `style` (`"cam"`, `"3d"`), `shot_bars`, `cam_zoom`, `cam_between`, `aims` (see below), `playhead`, `title_gap`, `ring_out`, `seamless`, `stack`,
+`fade_out`, `skip`, `style` (`"cam"`, `"3d"`), `shot_bars`, `cam_zoom`, `cam_between`, `aims` (see below), `view_zoom`, `view_y`, `playhead`, `title_gap`, `ring_out`, `seamless`, `stack`,
 `drop_fx`, `drop_fx_bar`, `gain_db` (the scene's volume on top of the automatic level match), `master` (false: skip the master chain),
 `reactions` (`[{"name", "at", "db", "where", "image", "sound", "size", "duck"}]`, see below; `"reaction": "name"` for one, a bar in),
 `overlays` (`[{"src", "x", "y", "w", "at", "beats", "enter", "blend", "opacity", "rotate", "flip", "speed", "feather", "wobble", "seed", "bars", "off"}]`, see below; the visualizers are in it too); on the first scene `intro_overlays` (the same, over the hook), `hook_accent` (the key word, or a list of them; `[]` for none; unset: the word after "make"), `hook_images` (`[{"word", "path",
@@ -258,11 +258,14 @@ transition, hold the whole playlist and add a glide in on each part. In JSON: `"
 
 The **flat** look has **Moves** too: it zooms straight in on a track for a while (twice as close at 100%,
 **Closer** up to four times), whipping or gliding there the same way, and back out. It closes in on the
-playhead, which stays where it was, with the track brought to the middle. Up close the strips are drawn again
+playhead, which stays where it was, with the track brought to the **Zoom height**. Up close the strips are drawn again
 at that size, so notes and waveforms stay sharp instead of being blown up. **Names on the clips**
 (`"names": true`) puts each clip's name in a strip along its top while it's in close, drawn like its notes
 (cut out of the clip), the notes moved down out of the way; a name stays in view along a long clip and isn't
-shown on one too short to hold it whole. At rest the flat look is just as it was (`fltut/zoomview.py`).
+shown on one too short to hold it whole. At rest the flat look is just as it was (`fltut/zoomview.py`),
+unless **How close** holds it in (`"view_zoom"`, 1 to 4): fewer tracks, bigger, round the playhead and the
+**Zoom height** (`"view_y"`, 0 the top track to 1 the bottom one; the middle unset), which stays put on the
+page. Moves zoom in from there.
 Audio clips show their waveform as FL does, mirrored and as tall as the clip, scaled to the clip's own loudest
 so a quiet stem reads as plainly as a loud one, at any row size and up close (`views.clip_wave`).
 

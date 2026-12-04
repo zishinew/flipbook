@@ -400,6 +400,22 @@ struct PictureSection: View {
                 }), range: 50...200, step: 5, defaultValue: 100, unit: "%")
             }
         }
+        if style == "flat" {
+            let zoom = s.num("view_zoom") ?? 1
+            Field(label: "How close", help: "Closer shows fewer tracks, bigger, round the playhead. Moves zoom in from here.") {
+                ValueSlider(value: Binding(get: { zoom * 100 }, set: { v in
+                    if v < 100.5 { d.wrappedValue.removeValue(forKey: "view_zoom") } else { d.wrappedValue["view_zoom"] = .number((v / 5).rounded() * 5 / 100) }
+                }), range: 100...400, step: 5, defaultValue: 100, unit: "%")
+            }
+            if zoom > 1 || !(s["aims"]?.array?.isEmpty ?? true) {
+                Field(label: "Zoom height", help: "Where it zooms round, from the top track (0) to the bottom one (100). That spot stays put, and moves bring their track to it.") {
+                    ValueSlider(value: Binding(get: { (s.num("view_y") ?? 0.5) * 100 }, set: { v in
+                        if abs(v - 50) < 0.5 { d.wrappedValue.removeValue(forKey: "view_y") } else { d.wrappedValue["view_y"] = .number(v.rounded() / 100) }
+                    }), range: 0...100, step: 1, defaultValue: 50, unit: "%")
+                }
+                .transition(.reveal)
+            }
+        }
         if style == "cam" || style == "flat" { CameraAims(d: d, info: info, target: id?.uuidString) }
         let allTracks = s["tracks"] == nil || s.str("tracks") == "all"
         Field(label: "Tracks shown") {

@@ -413,6 +413,32 @@ function Playlist({ d, info, onChange, preview }: { d: Dict; info: Info; onChang
           />
         </Field>
       )}
+      {style === "flat" && (
+        <Field label="How close" help="Closer shows fewer tracks, bigger, round the playhead. Moves zoom in from here.">
+          <Slider
+            value={num(d, "view_zoom", 1) * 100}
+            min={100}
+            max={400}
+            step={5}
+            def={100}
+            unit="%"
+            onChange={(v) => onChange(set(d, "view_zoom", v === undefined || v < 100.5 ? undefined : (Math.round(v / 5) * 5) / 100))}
+          />
+        </Field>
+      )}
+      {style === "flat" && (num(d, "view_zoom", 1) > 1 || (Array.isArray(d.aims) && d.aims.length > 0)) && (
+        <Field label="Zoom height" help="Where it zooms round, from the top track (0) to the bottom one (100). That spot stays put, and moves bring their track to it.">
+          <Slider
+            value={num(d, "view_y", 0.5) * 100}
+            min={0}
+            max={100}
+            step={1}
+            def={50}
+            unit="%"
+            onChange={(v) => onChange(set(d, "view_y", v === undefined || Math.abs(v - 50) < 0.5 ? undefined : Math.round(v) / 100))}
+          />
+        </Field>
+      )}
       {(style === "cam" || style === "flat") && <CameraAims d={d} info={info} onChange={onChange} preview={preview} />}
       <Field label="Tracks shown">
         <Segments

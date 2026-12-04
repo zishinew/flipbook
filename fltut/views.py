@@ -176,6 +176,18 @@ def colour_of(plan: dict, spec: dict, part: str):
     return None
 
 
+def clip_colours(plan: dict) -> dict:
+    """the video's own colours for clips, by name ("clip_colors": {name: hex}): each audio file's clips in
+    its colour, say, so you can tell which is which. Unset, a clip is in the screen's colour"""
+    c = (plan or {}).get("clip_colors")
+    out = {}
+    for k, v in (c.items() if isinstance(c, dict) else ()):
+        rgb = S.parse_hex(v)
+        if rgb is not None:
+            out[str(k)] = rgb
+    return out
+
+
 class El:
     t0 = 0.0
     side = "right"
@@ -804,6 +816,7 @@ class PlaylistView(SceneView):
         tpb = p.ticks_per_bar
         sw = int(math.ceil((self.b1 - self.b0) * self.ppb)) + 2
         K = np.zeros((self.rh, sw, 3), F32)
+        own = clip_colours(self.ctx.plan)
         for clip in p.clips:
             if clip.track != track:
                 continue
@@ -819,7 +832,7 @@ class PlaylistView(SceneView):
             else:
                 self._audio(body, clip)
             a, b = max(0, x0), min(sw, x1)
-            K[:, a:b] = S.block(1 - body)[:, a - x0:b - x0]
+            K[:, a:b] = S.block(1 - body, color=own.get(p.clip_name(clip)))[:, a - x0:b - x0]
         return K
 
     def _pattern(self, body, clip):

@@ -122,7 +122,8 @@ decoding the audio and video and encoding the MP4. On a Mac, the app:
    - **Look & settings:** anything wrong first (missing samples), then the kind of video (see above), then the look (colour: six to pick from
      or any colour; style: Filled, Outline, Tint or Mono; hand-drawn wobble; the mascot; *Sizes*, folded:
      the title, credit, screen and waveform box for the whole video; *Colours*, folded: the hook, title,
-     credit, screen, waveform box and sakura each in their own colour), the sound (master chain, the silence
+     credit, screen, waveform box and sakura each in their own colour; *Audio files*, folded: each audio file on
+     the playlist in its own colour), the sound (master chain, the silence
      between scenes, fades folded), the video file (where it saves, 30/60 fps, final or draft), the
      project's files (.flp, stems folder), and **Save as my defaults**: new projects start with this page's
      kind of video, look, sizes, colours, sound and video settings (*Forget my defaults* goes back to Flipbook's). The web app keeps
@@ -208,6 +209,9 @@ for that scene (`hook_scale` is read from the top or the first scene). The 3D lo
 its colour, as `accent` does; the hook's key word is a lighter tint of the hook's colour unless `hook_color` is
 set. In the mono look a part with its own colour is drawn filled in it. A label, preset or visualizer overlay
 takes `"color"` the same way (not your own files or the footage clips). `style.inked` draws each part in its colour.
+`clip_colors` (top of the plan) colours clips by name, `{"<clip name>": "#rrggbb"}`: each audio file's clips in
+its own colour, say, so the stems from one beat stand apart from another's. It holds in the flat and camera
+playlists, up close too; unset, a clip is in the screen's colour (`views.clip_colours`).
 
 **Speed**: the video is cut into 2-second parts that forked processes draw and encode at the same time, then
 joined without re-encoding (`render._render_parallel`). Every frame depends only on its time, so a part can start

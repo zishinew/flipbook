@@ -13,7 +13,7 @@ from . import motion as M
 from . import style as S
 from .audio import SR
 from .camview import AIM_BEATS, QUICK_BLUR, _smooth
-from .views import Playhead, PlaylistView, Row, clip_ref, clip_wave, mono_of, slide_x, wave_cols
+from .views import Playhead, PlaylistView, Row, clip_colours, clip_ref, clip_wave, mono_of, slide_x, wave_cols
 
 F32 = np.float32
 ZOOM = 2.0               # how close a move is (times the flat view), before its "Closer"
@@ -193,6 +193,7 @@ class ZoomPlaylistView(PlaylistView):
             return got
         p = self.proj
         tpb = p.ticks_per_bar
+        own = clip_colours(self.ctx.plan)
         out = []
         for clip in p.clips:
             if clip.track != track:
@@ -203,7 +204,8 @@ class ZoomPlaylistView(PlaylistView):
             x0, x1 = int(round(self._bx(cb0))) + 2, int(round(self._bx(cb1))) - 2
             if x1 - x0 < 3:
                 continue
-            c = {"x0": x0, "x1": x1, "name": p.clip_name(clip), "kind": clip.kind}
+            name = p.clip_name(clip)
+            c = {"x0": x0, "x1": x1, "name": name, "kind": clip.kind, "colour": own.get(name)}
             if clip.kind == "pattern":
                 c["notes"] = self._note_boxes(clip)
             else:
@@ -265,7 +267,7 @@ class ZoomPlaylistView(PlaylistView):
         drawn like the notes"""
         st = self.colours
         look = st[5]
-        K, Ks = 255.0 - np.asarray(st[0], F32), 255.0 - np.asarray(st[2], F32)
+        Kp, Ksp = 255.0 - np.asarray(st[0], F32), 255.0 - np.asarray(st[2], F32)
         ink = np.zeros((h, X1 - X0, 3), F32)
         nb = max(1, round(min(self.rh * 0.4, 14) * sr))          # the name's strip, all the way in
         band = min(h // 2, int(round(nb * names))) if names > 0 else 0
@@ -284,6 +286,10 @@ class ZoomPlaylistView(PlaylistView):
             content = 1 - body
             if band > 0:
                 self._name(content, c["name"], a, b, wa, X0, nb, band, names)
+            K, Ks = Kp, Ksp
+            if c["colour"] is not None:                # (its own colour, as S.block() draws it)
+                K = 255.0 - np.asarray(c["colour"], F32)
+                Ks = 255.0 - np.asarray(S._mix(c["colour"], S.BG, 0.72), F32)
             if look in ("outline", "tint"):
                 line = max(1, round((2 if look == "outline" else 1) * sr))
                 L = max(1, min(line, h // 2, (b - a) // 2))

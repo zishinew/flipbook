@@ -11,6 +11,7 @@ struct SettingsEditor: View {
     @AppStorage("showFades") private var showFades = false
     @AppStorage("showSizes") private var showSizes = false
     @AppStorage("showColours") private var showColours = false
+    @AppStorage("showFileColours") private var showFiles = false
     @State private var template = Template.saved
 
     var body: some View {
@@ -102,6 +103,18 @@ struct SettingsEditor: View {
                         .font(Theme.font(11.5)).foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, Theme.labelWidth + 16)
+                }
+                let files = studio.info.map(FileColorPicker.files) ?? []
+                if !files.isEmpty {
+                    Folded(title: "Audio files", open: $showFiles, changed: s["clip_colors"] != nil) {
+                        ForEach(files, id: \.self) { name in
+                            Field(label: name) { FileColorPicker(d: t, name: name) }
+                        }
+                        Text("Give a file's clips their own colour, so you can tell them apart. Unset, they're in the screen's colour.")
+                            .font(Theme.font(11.5)).foregroundStyle(Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.leading, Theme.labelWidth + 16)
+                    }
                 }
             }
             EditorSection(title: "Sound") {
@@ -226,6 +239,31 @@ struct PartColorPicker: View {
             if let v, v.lowercased() != fallback.lowercased() { c[part] = .string(v) } else { c.removeValue(forKey: part) }
             if c.isEmpty { d.wrappedValue.removeValue(forKey: "colors") } else { d.wrappedValue["colors"] = .object(c) }
         }), size: 16, fallback: fallback, resetHelp: "Back to the video's colour", presets: PartColor.presets)
+    }
+}
+
+/// an audio file's clips' own colour (the video's "clip_colors"); at the screen's colour the key is left out
+struct FileColorPicker: View {
+    let d: Binding<Dict>
+    let name: String
+
+    /// the audio files on the playlist, in track order (an audio clip is named after its file's channel)
+    static func files(_ info: ProjectInfo) -> [String] {
+        let audio = Set(info.channels.filter { $0.kind == "audio_clip" }.map(\.name))
+        var out: [String] = []
+        for t in info.tracks {
+            for c in t.clips where c.pattern < 0 && audio.contains(c.name) && !out.contains(c.name) { out.append(c.name) }
+        }
+        return out
+    }
+
+    var body: some View {
+        let fallback = PartColor.video(d.wrappedValue, "screen")
+        AccentPicker(hex: Binding(get: { d.wrappedValue["clip_colors"]?.object?.str(name) }, set: { v in
+            var c = d.wrappedValue["clip_colors"]?.object ?? [:]
+            if let v, v.lowercased() != fallback.lowercased() { c[name] = .string(v) } else { c.removeValue(forKey: name) }
+            if c.isEmpty { d.wrappedValue.removeValue(forKey: "clip_colors") } else { d.wrappedValue["clip_colors"] = .object(c) }
+        }), size: 16, fallback: fallback, resetHelp: "Back to the screen's colour", presets: PartColor.presets)
     }
 }
 

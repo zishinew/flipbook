@@ -69,6 +69,8 @@ export function SettingsEditor({
   const [showFades, setShowFades] = useStored("showFades", false);
   const [showSizes, setShowSizes] = useStored("showSizes", false);
   const [showColours, setShowColours] = useStored("showColours", false);
+  const [showFiles, setShowFiles] = useStored("showFileColours", false);
+  const files = audioFiles(info);
   // your defaults for new projects (kept in this browser): undefined while they're read
   const [template, setTemplate] = useState<Dict | null | undefined>(undefined);
   useEffect(() => {
@@ -140,6 +142,18 @@ export function SettingsEditor({
             Unset, a part is in the colour above. A scene can change its own in its Picture and Extras tabs.
           </p>
         </Folded>
+        {files.length > 0 && (
+          <Folded title="Audio files" open={showFiles} onOpen={setShowFiles} changed={top.clip_colors !== undefined}>
+            {files.map((name) => (
+              <Field key={name} label={name}>
+                <FileColour top={top} name={name} onChange={onChange} />
+              </Field>
+            ))}
+            <p className="text-[13px] text-muted sm:pl-[174px]">
+              Give a file&apos;s clips their own colour, so you can tell them apart. Unset, they&apos;re in the screen&apos;s colour.
+            </p>
+          </Folded>
+        )}
       </Section>
 
       <Section title="Sound">
@@ -268,6 +282,34 @@ export function PartColour({ d, part, fallback, onChange }: { d: Dict; part: str
       onChange={(v) => {
         const c = set(own, part, v);
         onChange(set(d, "colors", Object.keys(c).length ? c : undefined));
+      }}
+    />
+  );
+}
+
+/** the audio files on the playlist, in track order (an audio clip is named after its file's channel) */
+export function audioFiles(info: Info): string[] {
+  const audio = new Set(info.channels.filter((c) => c.kind === "audio_clip").map((c) => c.name));
+  const out: string[] = [];
+  for (const t of info.tracks)
+    for (const [, , name, pid] of t.clips) if (pid < 0 && audio.has(name) && !out.includes(name)) out.push(name);
+  return out;
+}
+
+/** an audio file's clips' own colour (the video's "clip_colors"); at the screen's colour the key is left out
+ *  (as the Mac app's FileColorPicker) */
+function FileColour({ top, name, onChange }: { top: Dict; name: string; onChange: (d: Dict) => void }) {
+  const own = (top.clip_colors && typeof top.clip_colors === "object" ? top.clip_colors : {}) as Dict;
+  const fallback = videoColour(top, "screen");
+  return (
+    <ColourPicker
+      small
+      value={str(own, name) || undefined}
+      fallback={fallback}
+      presets={PART_PRESETS}
+      onChange={(v) => {
+        const c = set(own, name, v);
+        onChange(set(top, "clip_colors", Object.keys(c).length ? c : undefined));
       }}
     />
   );

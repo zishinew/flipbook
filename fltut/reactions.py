@@ -2,9 +2,12 @@
 that comes in gets a reaction. The library is fltut/assets/reactions: each `<name>.wav` with an
 image of the same name (.png .jpg .webp .gif). Drop in a pair to add one.
 
-On a scene: "reactions": [{"name", "at", "image", "sound", "db", "where", "size", "duck"}]
+On a scene: "reactions": [{"name", "at", "beats", "enter", "image", "sound", "db", "where", "size", "duck"}]
   name   which one from the library (its sound and picture)
   at     beats from the start of the scene's music (default 4: one bar in)
+  beats  how long the picture's up (default: while its sound plays, and a little after)
+  enter  "pop" (default: in with a bounce, out by shrinking), "slide" (in from the nearest side of the
+         frame and back out that way) or "cut" (just there, then gone)
   image / sound   a file of your own in place of the library's
   db     the sound's level on top of the default (0)
   where  "below" (default: in the free space under the FL picture, never over the notes), "center",
@@ -13,8 +16,9 @@ On a scene: "reactions": [{"name", "at", "image", "sound", "db", "where", "size"
   duck   dB the music dips under the sound (default 3)
 "reaction": "name" is the short form of one reaction one bar in.
 
-The sound is mixed into the scene's soundtrack (not what the visualizer hears). The picture pops in
-on its sound with an overshoot and a tilt, holds while it plays, and pops out; it boils like the rest
+The sound is mixed into the scene's soundtrack (not what the visualizer hears). The picture comes in
+on its sound (pops in with an overshoot and a tilt, unless it slides or cuts), holds while it plays
+(or its beats), and goes; it boils like the rest
 of the page, drawn over the frame after the page's own boil. Under the picture, it goes in the biggest
 empty band below the middle of the frame for the whole time it's up (place_all, before drawing), shrunk
 to fit if the band is short."""
@@ -40,6 +44,9 @@ PEAK = 0.5               # every sound effect peaks here (-6 dBFS) before its db
 DUCK_DB = 3.0
 POP_IN = 0.24            # s
 POP_OUT = 0.16
+SLIDE_IN = 0.3
+SLIDE_OUT = 0.22
+ENTERS = ("pop", "slide", "cut")
 HOLD_PAD = 0.3           # the picture stays this long past its sound
 MIN_HOLD = 0.9
 BOIL_PX = 2.2            # its own boil, about the page's
@@ -144,12 +151,27 @@ def back_out(p: float, s: float = 2.2) -> float:
     return 1 + (s + 1) * p ** 3 + s * p ** 2
 
 
-class Reaction:
-    """one meme on screen: pops in on its sound, holds, pops out"""
+def _ease(p: float) -> float:
+    p = min(1.0, max(0.0, p))
+    return 1 - (1 - p) ** 3
 
-    def __init__(self, spec: dict, t0: float, secs: float, seed: int, end: float | None = None):
+
+def _smooth(p: float) -> float:
+    p = min(1.0, max(0.0, p))
+    return p * p * (3 - 2 * p)
+
+
+class Reaction:
+    """one meme on screen: comes in on its sound (pops, slides or cuts), holds, goes"""
+
+    def __init__(self, spec: dict, t0: float, secs: float, seed: int, end: float | None = None,
+                 beat: float | None = None):
         self.t0 = t0
-        self.t1 = t0 + max(MIN_HOLD, secs + HOLD_PAD)
+        n = float(spec.get("beats") or 0)
+        self.t1 = t0 + (n * beat if n > 0 and beat else max(MIN_HOLD, secs + HOLD_PAD))
+        self.enter = str(spec.get("enter") or "pop")
+        if self.enter not in ENTERS:
+            self.enter = "pop"
         if end is not None:
             self.t1 = min(self.t1, end)
         self.where = spec.get("where") or "below"
@@ -236,7 +258,13 @@ class Reaction:
 
     def draw(self, lt: float, f: np.ndarray) -> None:
         a, b = lt - self.t0, self.t1 - lt
-        if b < POP_OUT:                                # pops out: shrinks away, quick
+        away = 0.0                                     # sliding: how far off it still is (1: out of frame)
+        if self.enter == "cut":
+            sc, ang = 1.0, self.tilt
+        elif self.enter == "slide":
+            sc, ang = 1.0, self.tilt
+            away = 1 - min(_ease(a / SLIDE_IN), _smooth(b / SLIDE_OUT))
+        elif b < POP_OUT:                              # pops out: shrinks away, quick
             q = b / POP_OUT
             sc, ang = q * q * (0.9 + 0.1 * q), self.tilt * (2 - q)
         else:                                          # pops in with an overshoot, settles into its tilt
@@ -261,6 +289,14 @@ class Reaction:
             cx, cy = cx * k, cy * k
         else:
             cx, cy = self._centre(W, H)
+        if away > 0:                                   # from the nearest side, all the way off
+            h, w = rgba.shape[:2]
+            side = min((cx, 0), (W - cx, 1), (cy, 2), (H - cy, 3))[1]
+            far = (cx + w / 2, W - cx + w / 2, cy + h / 2, H - cy + h / 2)[side] * away
+            if side < 2:
+                cx += far if side else -far
+            else:
+                cy += far if side == 3 else -far
         x0, y0 = int(round(cx - rgba.shape[1] / 2)), int(round(cy - rgba.shape[0] / 2))
         xa, ya = max(0, x0), max(0, y0)
         xb, yb = min(W, x0 + rgba.shape[1]), min(H, y0 + rgba.shape[0])
@@ -284,7 +320,7 @@ def attach(v, spec: dict, beat: float, seed: int, log=print, pictures: bool = Tr
         if t0 + secs > end + 1e-3:
             log(f"reaction {r.get('name', '?')!r} runs past the end of its scene: cut off")
         if pictures:
-            v.reactions.append(Reaction(r, t0, secs, seed * 7 + k, end=end))
+            v.reactions.append(Reaction(r, t0, secs, seed * 7 + k, end=end, beat=beat))
 
 
 def draw(scene, lt: float, frame: np.ndarray) -> np.ndarray:

@@ -453,7 +453,15 @@ export function Editor({
               extras={
                 <>
                   <Section title="Reactions">
-                    <ReactionsSection d={scene.d} info={info} onChange={(d) => setScene(scene.id, d)} />
+                    <ReactionsSection
+                      d={scene.d}
+                      info={info}
+                      onChange={(d) => setScene(scene.id, d)}
+                      playhead={() => preview.current?.shown(scene.id) ?? null}
+                      reveal={(start, end, settle) => {
+                        if (!preview.current?.reveal(scene.id, start, end, settle)) setChosen((c) => ({ ...c, [scene.id]: start + settle }));
+                      }}
+                    />
                   </Section>
                   <Section title="Overlays">
                     <OverlaysSection

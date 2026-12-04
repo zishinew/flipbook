@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import SwiftUI
 
 /// one meme + sound effect from fltut/assets/reactions (`fltut inspect --json`)
@@ -12,10 +13,13 @@ struct ReactionInfo: Decodable, Identifiable, Hashable {
     var title: String { name.replacingOccurrences(of: "_", with: " ") }
 }
 
-/// a scene's reactions: a meme pops in with its sound, at a bar and beat of the scene
+/// a scene's reactions: a meme comes in with its sound, when it's picked on a small FL playlist of the
+/// scene, like overlays
 struct ReactionsSection: View {
     let d: Binding<Dict>
     let info: ProjectInfo
+    /// the scene's id, for its preview
+    let target: String
 
     private var library: [ReactionInfo] { info.reactions ?? [] }
 
@@ -27,7 +31,15 @@ struct ReactionsSection: View {
                     .font(Theme.font(12)).foregroundStyle(Theme.faint)
             }
             ForEach(Array(list.enumerated()), id: \.offset) { i, r in
-                row(i, r)
+                VStack(alignment: .leading, spacing: 14) {
+                    row(i, r)
+                    when(i, r)
+                    Field(label: "Comes in", help: "How it comes in and goes: pops in with a bounce, slides in from the nearest side, or none (it's just there)") {
+                        Segments(selection: Binding(get: { r.str("enter") ?? "pop" }, set: { v in
+                            update(i) { if v == "pop" { $0.removeValue(forKey: "enter") } else { $0["enter"] = .string(v) } }
+                        }), options: [("pop", "Pop"), ("slide", "Slide"), ("cut", "None")])
+                    }
+                }
             }
             if !library.isEmpty {
                 Field(label: list.isEmpty ? "Reaction" : "", help: list.isEmpty ? "A meme and its sound effect that pop in on this scene, like a reaction to the sound." : nil) {
@@ -52,9 +64,6 @@ struct ReactionsSection: View {
         let lib = library.first { $0.name == name }
         let image = r.str("image") ?? lib?.image
         let sound = r.str("sound") ?? lib?.sound
-        let zero = (d.wrappedValue.num("start_bar") ?? 0) * 4      // the song's bars, like FL's playlist
-        let at = zero + (r.num("at") ?? 4)
-        let bars = max(1, d.wrappedValue.num("bars") ?? 8)
         Field(label: "Reaction \(i + 1)") {
             HStack(alignment: .top, spacing: 14) {
                 Thumb(path: image)
@@ -72,16 +81,6 @@ struct ReactionsSection: View {
                         }
                         Button { remove(i) } label: { Image(systemName: "xmark") }
                             .buttonStyle(.borderless).foregroundStyle(Theme.muted).help("Remove this reaction")
-                    }
-                    HStack(spacing: 8) {
-                        Text("Bar").font(Theme.font(12)).foregroundStyle(Theme.muted)
-                        NumberField(value: Binding(get: { floor(at / 4) + 1 }, set: { v in
-                            update(i) { $0["at"] = .number(max(0, (v - 1) * 4 + at.truncatingRemainder(dividingBy: 4) - zero)) }
-                        }), range: (floor(zero / 4) + 1)...(floor(zero / 4) + ceil(bars)), width: 44)
-                        Text("beat").font(Theme.font(12)).foregroundStyle(Theme.muted)
-                        NumberField(value: Binding(get: { at.truncatingRemainder(dividingBy: 4) + 1 }, set: { v in
-                            update(i) { $0["at"] = .number(max(0, floor(at / 4) * 4 + v - 1 - zero)) }
-                        }), range: 1...4.75, step: 0.25, width: 46)
                     }
                     HStack(spacing: 8) {
                         Text("Volume").font(Theme.font(12)).foregroundStyle(Theme.muted)
@@ -102,6 +101,63 @@ struct ReactionsSection: View {
                 }
             }
         }
+    }
+
+    /// when it's up: a pink window on the scene's bars (the song's, like FL's playlist), to drag about or
+    /// by its edges. Stored in beats from the scene's start; how long only once its end is moved (until
+    /// then, while its sound plays and a little after)
+    @ViewBuilder
+    private func when(_ i: Int, _ r: Dict) -> some View {
+        let scene = d.wrappedValue
+        let beat = info.beatSeconds
+        let from = scene.num("start_bar") ?? 0, to = from + max(0.25, scene.num("bars") ?? 8)
+        let s = min(to - 0.25, from + max(0, r.num("at") ?? 4) / 4)
+        let n = r.num("beats") ?? 0
+        let e = min(to, s + (n > 0 ? n / 4 : hold(r) / beat / 4))
+        Field(label: "When", help: "Drag the pink window to when it's up, or its edges to when it comes in and goes, as in FL's playlist") {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 14) {
+                    Text("\(barSpot(s)) \u{2192} \(barSpot(e).lowercased())")
+                        .font(Theme.font(13)).monospacedDigit()
+                    if n > 0 {
+                        Button("As long as its sound") { update(i) { $0.removeValue(forKey: "beats") } }
+                            .buttonStyle(.text).font(Theme.font(12))
+                    }
+                }
+                TimeMap(info: scene.num("start_bar") != nil ? info : nil, from: from, to: to, start: s, end: e,
+                        playhead: previewBar(target, from: from, to: to, beat: beat),
+                        change: { a, b in
+                            update(i) {
+                                $0["at"] = .number(max(0, round4((a - from) * 4)))
+                                if abs((b - a) - (e - s)) > 1e-6 { $0["beats"] = .number(max(0.25, round4((b - a) * 4))) }   // (not just moved)
+                            }
+                        },
+                        settled: {                   // (where it was let go: the plan now, not this drawing of it)
+                            guard items.indices.contains(i) else { return }
+                            let now = items[i], t = max(0, now.num("at") ?? 4) * beat, n = now.num("beats") ?? 0
+                            revealPreview(target, from: t, to: t + (n > 0 ? n * beat : hold(now)), settle: 0.15)
+                        })
+            }
+        }
+    }
+
+    /// how long it's up when its end wasn't moved, in seconds (fltut's reactions: its sound and a little after)
+    private func hold(_ r: Dict) -> Double {
+        let name = r.str("name") ?? ""
+        let secs = r.str("sound").map(Self.seconds) ?? library.first { $0.name == name }?.seconds ?? 0
+        return max(0.9, secs + 0.3)
+    }
+
+    /// a sound file's length, in seconds (0 if it can't be read)
+    private static var lengths: [String: Double] = [:]
+    private static func seconds(_ path: String) -> Double {
+        if let s = lengths[path] { return s }
+        var s = 0.0
+        if let f = try? AVAudioFile(forReading: URL(fileURLWithPath: path)), f.fileFormat.sampleRate > 0 {
+            s = Double(f.length) / f.fileFormat.sampleRate
+        }
+        lengths[path] = s
+        return s
     }
 
     // MARK: the plan

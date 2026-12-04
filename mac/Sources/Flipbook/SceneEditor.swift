@@ -610,7 +610,7 @@ struct ExtrasSection: View {
                 }
             }
         }
-        EditorSection(title: "Reactions") { ReactionsSection(d: d, info: info) }
+        EditorSection(title: "Reactions") { ReactionsSection(d: d, info: info, target: id.uuidString) }
         EditorSection(title: "Overlays") { OverlaysSection(d: d, key: "overlays", target: id.uuidString) }
     }
 }

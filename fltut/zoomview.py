@@ -2,8 +2,10 @@
 the camera view; Plan: a playlist scene without a "style", with "aims"). Up close the strips are drawn
 again at that size, so they stay sharp, and a move can put the clips' names on them; at rest it's the
 flat playlist, pixel for pixel. The scene's "view_zoom" (1: the whole playlist) holds it closer at rest,
-round the playhead and the height "view_y" (0: the top track's middle, 1: the bottom one's), which
-stays put on the page; a move brings its track to that height, its zoom on top of the view's."""
+round the playhead and the height "view_y" (0: the top track's top edge, 1: the bottom one's bottom
+edge, 0.5: the middle), which stays put on the page, so the track there stays whole; a move brings its
+track to that height (the same way: its top edge, its bottom edge or its middle), its zoom on top of
+the view's."""
 from __future__ import annotations
 
 import math
@@ -42,7 +44,8 @@ class ZoomPlaylistView(PlaylistView):
         self.rest = min(VIEW_MOST, max(1.0, float(self.spec.get("view_zoom") or 1)))
         vy = self.spec.get("view_y")
         vy = 0.5 if vy is None else min(1.0, max(0.0, float(vy)))
-        self.anchor = self.top + self.rh / 2 + vy * (self.block_h - self.rh)   # (0.5: the column's middle)
+        self.vy = vy
+        self.anchor = self.top + vy * self.block_h     # (0.5: the column's middle; 0: its top edge)
         self.whip = WHIP / self.fps
         self.moves = self._moves()
         self.colours = S._state()                      # the screen's (it's drawn later, outside its colour)
@@ -93,7 +96,7 @@ class ZoomPlaylistView(PlaylistView):
             qz = a.zoom
             if a.glide <= 0 and a.t0 > 0 and t >= a.t0:   # a whip slams in: lands a little wide, snaps in
                 qz /= 1 + 0.2 * math.exp(-(t - a.t0) / 0.11)
-            qy = a.y - (ay - cy) / qz                  # (its track at the view's height)
+            qy = a.y + (self.vy - 0.5) * self.rh - (ay - cy) / qz   # (its track at the view's height)
             nz = z * (qz / z) ** w                     # evenly, in steps of the same ratio, and the track
             ty = qy - (1 - w) * (qy - ty) * z / nz     # on a straight line across the picture
             z = nz

@@ -264,8 +264,8 @@ at that size, so notes and waveforms stay sharp instead of being blown up. **Nam
 (cut out of the clip), the notes moved down out of the way; a name stays in view along a long clip and isn't
 shown on one too short to hold it whole. At rest the flat look is just as it was (`fltut/zoomview.py`),
 unless **How close** holds it in (`"view_zoom"`, 1 to 4): fewer tracks, bigger, round the playhead and the
-**Zoom height** (`"view_y"`, 0 the top track to 1 the bottom one; the middle unset), which stays put on the
-page. Moves zoom in from there.
+**Zoom height** (`"view_y"`, 0 the top track's top edge to 1 the bottom one's bottom edge; the middle unset),
+which stays put on the page, so the track there stays whole. Moves zoom in from there.
 Audio clips show their waveform as FL does, mirrored and as tall as the clip, scaled to the clip's own loudest
 so a quiet stem reads as plainly as a loud one, at any row size and up close (`views.clip_wave`).
 

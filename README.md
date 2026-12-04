@@ -251,12 +251,15 @@ transition, hold the whole playlist and add a glide in on each part. In JSON: `"
 (true: the whole playlist), "at" (beats from the scene's start), "beats" (8), "zoom" (1; 0.5 to 2), "glide"
 (beats; 0 or unset: a whip), "bar", "off", "names"}]`.
 
-The **flat** look has **Moves** too: it zooms straight in on a pattern for a while (twice as close at 100%,
-**Closer** up to four times), whipping or gliding there the same way, and back out. Up close the strips are
-drawn again at that size, so notes and waveforms stay sharp instead of being blown up. **Names on the clips**
+The **flat** look has **Moves** too: it zooms straight in on a track for a while (twice as close at 100%,
+**Closer** up to four times), whipping or gliding there the same way, and back out. It closes in on the
+playhead, which stays where it was, with the track brought to the middle. Up close the strips are drawn again
+at that size, so notes and waveforms stay sharp instead of being blown up. **Names on the clips**
 (`"names": true`) puts each clip's name in a strip along its top while it's in close, drawn like its notes
 (cut out of the clip), the notes moved down out of the way; a name stays in view along a long clip and isn't
 shown on one too short to hold it whole. At rest the flat look is just as it was (`fltut/zoomview.py`).
+Audio clips show their waveform as FL does, mirrored and as tall as the clip, scaled to the clip's own loudest
+so a quiet stem reads as plainly as a loud one, at any row size and up close (`views.clip_wave`).
 
 **Drums into the final beat**: the drums scene ends on a drop the song builds into (its own risers,
 transitions, crashes and rolls, found by name), and the final beat follows with `"seamless": true`: no gap,

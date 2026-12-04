@@ -696,7 +696,7 @@ function CameraAims({ d, info, onChange, preview }: { d: Dict; info: Info; onCha
       label="Moves"
       help={
         flat
-          ? "Zoom in on a pattern for a while, sharp up close. Drag a move's window to when it's on."
+          ? "Zoom in on a track at the playhead for a while, sharp up close. Drag a move's window to when it's on."
           : held
           ? "Zoom in on a pattern for a while, then back out to the whole playlist. Drag a move's window to when it's on."
           : "Zoom in on a pattern, or out to the whole playlist, for a while, instead of the usual angles. Drag a move's window to when it's on."

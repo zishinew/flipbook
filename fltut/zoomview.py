@@ -13,7 +13,7 @@ from . import motion as M
 from . import style as S
 from .audio import SR
 from .camview import AIM_BEATS, QUICK_BLUR, _smooth
-from .views import Playhead, PlaylistView, Row, slide_x
+from .views import Playhead, PlaylistView, Row, clip_ref, clip_wave, mono_of, slide_x, wave_cols
 
 F32 = np.float32
 ZOOM = 2.0               # how close a move is (times the flat view), before its "Closer"
@@ -22,11 +22,11 @@ NAME_WEIGHT = 560        # the names' font weight
 
 
 class Move:
-    """in on one pattern from t0 to t1 (seconds into the scene); target(t) -> its spot on the page.
-    glide: seconds of a smooth zoom there and back (0: it whips)"""
+    """in on one track from t0 to t1 (seconds into the scene), round the playhead; y: the track's middle on
+    the page. glide: seconds of a smooth zoom there and back (0: it whips)"""
 
-    def __init__(self, t0: float, t1: float, zoom: float, target, glide: float, names: bool):
-        self.t0, self.t1, self.zoom, self.target, self.glide, self.names = t0, t1, zoom, target, glide, names
+    def __init__(self, t0: float, t1: float, zoom: float, y: float, glide: float, names: bool):
+        self.t0, self.t1, self.zoom, self.y, self.glide, self.names = t0, t1, zoom, y, glide, names
 
 
 class ZoomPlaylistView(PlaylistView):
@@ -44,7 +44,7 @@ class ZoomPlaylistView(PlaylistView):
 
     # ------------------------------------------------------------------ where it looks
     def _moves(self) -> list[Move]:
-        p, tpb = self.proj, self.proj.ticks_per_bar
+        p = self.proj
         beat = self.bar_sec / 4
         out = []
         for a in self.spec.get("aims") or []:
@@ -53,18 +53,14 @@ class ZoomPlaylistView(PlaylistView):
             track = int(a["track"])
             if track not in self.tracks:
                 continue
-            clips = sorted((c.pos / tpb, (c.pos + c.length) / tpb) for c in p.clips if c.track == track and not c.muted)
-            if not clips:
+            if not any(c.track == track and not c.muted for c in p.clips):
                 continue
-            if a.get("bar") is not None:
-                clips = [min(clips, key=lambda c: abs(c[0] - float(a["bar"])))]
             t0 = float(a.get("at", 0) or 0) * beat
             t1 = t0 + max(0.25, float(a.get("beats") or AIM_BEATS)) * beat
             glide = max(0.0, float(a.get("glide") or 0)) * beat
             zoom = max(1.2, ZOOM * min(2.0, max(0.5, float(a.get("zoom") or 1.0))))
-            ease = max(1.0, glide / self.bar_sec) if glide > 0 else 0.0
-            out.append(Move(t0, t1, zoom, self._target(clips, self.tracks.index(track), zoom, ease), glide,
-                            bool(a.get("names"))))
+            y = self.top + self.tracks.index(track) * (self.rh + self.gap) + self.rh / 2
+            out.append(Move(t0, t1, zoom, y, glide, bool(a.get("names"))))
         return out
 
     def _scrollf(self, t: float) -> float:
@@ -73,39 +69,11 @@ class ZoomPlaylistView(PlaylistView):
         sx = (cur - self.ph_frac * self.vis_bars - self.b0) * self.ppb
         return max(0.0, min(float(self.strips[0].shape[1] - self.bw), sx))
 
-    def _target(self, clips, row: int, zoom: float, ease: float):
-        """the spot on the page it zooms in on at time t: just ahead of the playhead on the clip that's
-        playing (or coming next; or the last one), as camview's. A glide takes clips a bar or less apart
-        as one run and eases over to the next"""
-        y = self.top + row * (self.rh + self.gap) + self.rh / 2
-        if ease > 0:
-            runs = []
-            for a, b in clips:
-                if runs and a - runs[-1][1] <= 1.0:
-                    runs[-1] = (runs[-1][0], max(runs[-1][1], b))
-                else:
-                    runs.append((a, b))
-            clips = runs
-        ahead = 0.3 * self.vis_bars / zoom
-
-        def spot(a: float, b: float, cur: float, t: float) -> float:
-            x_bar = (a + b) / 2 if b - a < 2 * ahead else min(max(cur + ahead, a + ahead), b - ahead)
-            return self.bx0 + (x_bar - self.b0) * self.ppb - self._scrollf(t)
-
-        def at(t: float):
-            cur = self.start_bar + t / self.bar_sec
-            i = next((k for k, (a, b) in enumerate(clips) if b > cur), len(clips) - 1)
-            x = spot(*clips[i], cur, t)
-            if ease > 0 and i > 0 and clips[i - 1][1] <= cur:
-                x0 = spot(*clips[i - 1], cur, t)
-                x = x0 + (x - x0) * _smooth((cur - clips[i - 1][1]) / ease)
-            return x, y
-        return at
-
     def pose(self, t: float):
-        """(zoom, the page spot at the picture's middle, how much the names show) at time t"""
+        """(zoom, the page spot at the picture's middle, how much the names show) at time t. It closes in
+        on the playhead, which stays put, and on the track, which comes to the middle"""
         vx0, vy0, vx1, vy1 = self.vp
-        z, tx, ty = 1.0, (vx0 + vx1) / 2, (vy0 + vy1) / 2
+        z, ty = 1.0, (vy0 + vy1) / 2
         names = 0.0
         for a in self.moves:
             g = a.glide if a.glide > 0 else 2 * self.whip
@@ -113,17 +81,18 @@ class ZoomPlaylistView(PlaylistView):
             w = min(w_in, 1 - _smooth((t - (a.t1 - g / 2)) / g))
             if w <= 0:
                 continue
-            qx, qy = a.target(t)
-            qz = a.zoom
+            qy, qz = a.y, a.zoom
             if a.glide <= 0 and a.t0 > 0 and t >= a.t0:   # a whip slams in: lands a little wide, snaps in
                 qz /= 1 + 0.2 * math.exp(-(t - a.t0) / 0.11)
-            nz = z * (qz / z) ** w                     # evenly, in steps of the same ratio, and the spot
-            tx = qx - (1 - w) * (qx - tx) * z / nz     # on a straight line across the picture
-            ty = qy - (1 - w) * (qy - ty) * z / nz
+            nz = z * (qz / z) ** w                     # evenly, in steps of the same ratio, and the track
+            ty = qy - (1 - w) * (qy - ty) * z / nz     # on a straight line across the picture
             z = nz
             if a.names:
                 names = max(names, w * w)
         z = max(1.0, z)
+        cx = (vx0 + vx1) / 2
+        px = self.heads[0].x + 1 if self.heads else self.bx0 + self.ph_frac * self.bw
+        tx = px - (px - cx) / z                        # (the playhead where it was)
         hw, hh = (vx1 - vx0) / (2 * z), (vy1 - vy0) / (2 * z)  # (the picture stays on the column)
         return z, min(max(tx, vx0 + hw), vx1 - hw), min(max(ty, vy0 + hh), vy1 - hh), names
 
@@ -273,26 +242,22 @@ class ZoomPlaylistView(PlaylistView):
         return np.array(boxes, np.float64).reshape(-1, 4) if boxes else None
 
     def _wave_of(self, clip, cw: int):
-        """_audio()'s sound for the clip: (its samples, mono; the share of the clip they fill; the
-        loudness the waveform is scaled to, as the flat strip has it), or None"""
+        """_audio()'s sound for the clip: (its samples, mono; the share of the clip they fill; the level its
+        waveform reaches the edges at, as the flat strip has it), or None"""
         a = self.ctx.sample_for(clip.ref)
         if a is None:
             return None
         p = self.proj
         start = 0.0 if math.isnan(clip.start_off) or clip.start_off <= 0 else clip.start_off / 1000
         dur = p.ticks_to_sec(clip.length)
-        seg = np.asarray(a[int(start * SR):int((start + dur) * SR)], F32)
-        seg = seg.mean(axis=1) if seg.ndim == 2 else seg
+        seg = mono_of(a[int(start * SR):int((start + dur) * SR)])
         if dur <= 0 or len(seg) == 0:
             return None
         share = len(seg) / SR / dur
         ncols = min(cw, int(round(share * cw)))
         if ncols <= 0:
             return None
-        edges = np.linspace(0, len(seg), ncols + 1).astype(int)
-        pk = np.maximum.reduceat(np.abs(seg), np.minimum(edges[:-1], len(seg) - 1))
-        ref = float(np.percentile(pk, 98) or 1.0) / 0.9
-        return seg, share, ref
+        return seg, share, clip_ref(wave_cols(seg, ncols)[0])
 
     def _row_ink(self, track: int, org: float, sr: float, X0: int, X1: int, h: int, names: float = 0.0):
         """the ink (h, X1 - X0, 3) of a track's strip drawn sr times the page's size, its px 0 at org. names:
@@ -315,7 +280,7 @@ class ZoomPlaylistView(PlaylistView):
                 if c["notes"] is not None:
                     self._cut_notes(under, c["notes"], a, wa, sr, sr * (h - band) / h)
             elif c["wave"] is not None:
-                self._cut_wave(under, c["wave"], a, b, wa, sr)
+                self._cut_wave(under, c["wave"], a, b, wa, sr, top=band > 0)
             content = 1 - body
             if band > 0:
                 self._name(content, c["name"], a, b, wa, X0, nb, band, names)
@@ -345,36 +310,21 @@ class ZoomPlaylistView(PlaylistView):
             body[max(0, ys0[i]):ys1[i], max(0, xs0[i]):min(w, xs1[i])] = 0
 
     @staticmethod
-    def _cut_wave(body, wave, a: int, b: int, wa: int, sr: float):
-        """the waveform cut out of a clip's body, its columns at this size"""
+    def _cut_wave(body, wave, a: int, b: int, wa: int, sr: float, top: bool = False):
+        """the waveform cut out of a clip's body, its columns at this size (as _audio() at sr 1). top: the
+        body's top is the name's strip already (no margin under it)"""
         seg, share, ref = wave
         h, w = body.shape
-        cw = b - a
-        ncols = min(cw, int(round(share * cw)))
+        ncols = min(b - a, int(round(share * (b - a))))
         ca, cb = max(0, wa - a), min(ncols, wa - a + w)
-        if cb <= ca:
-            return
-        n = len(seg)
-        edges = np.linspace(0, n, ncols + 1).astype(int)[ca:cb + 1]
-        part = seg[edges[0]:edges[-1]]
-        if len(part) == 0:
-            return
-        loc = np.minimum(edges[:-1] - edges[0], len(part) - 1)
-        pk = np.maximum.reduceat(np.abs(part), loc).astype(F32)
-        cnt = np.maximum(1, edges[1:] - edges[:-1])
-        rms = np.sqrt(np.add.reduceat(part.astype(np.float64) ** 2, loc) / cnt).astype(F32)
-        empty = edges[1:] <= edges[:-1]
-        pk[empty], rms[empty] = 0, 0
         inset = max(1, round(2 * sr))
-        hb = h - 2 * inset
-        if hb <= 0:
+        y0 = 0 if top else inset
+        hb = h - inset - y0
+        if cb <= ca or hb <= 0:
             return
-        half = hb / 2
-        hp = np.clip(pk / ref * (half - 6 * sr), 0.8 * sr, half - 4 * sr)
-        hr = np.clip(rms / ref * 1.5 * (half - 6 * sr), 0.8 * sr, half - 4 * sr)
-        rows = np.abs(np.arange(hb, dtype=F32)[:, None] + 0.5 - half)
-        cov = np.maximum(np.clip(hp[None] - rows + 0.5, 0, 1) * 0.55, np.clip(hr[None] - rows + 0.5, 0, 1))
-        body[inset:inset + hb, ca - (wa - a):cb - (wa - a)] *= 1 - cov
+        e0, e1 = (int(len(seg) * c / ncols) for c in (ca, cb))
+        pk, rms = wave_cols(seg[e0:e1], cb - ca)
+        body[y0:y0 + hb, ca - (wa - a):cb - (wa - a)] *= 1 - clip_wave(pk, rms, ref, hb, sr)
 
     # ------------------------------------------------------------------ the names
     def _name(self, content, name: str, a: int, b: int, wa: int, X0: int, nb: int, band: int, alpha: float):

@@ -86,6 +86,45 @@ def wave_cov(a: np.ndarray, w: int, h: int, gain: float = 1.0):
     return np.clip(hp[None] - rows + 0.5, 0, 1), np.clip(hr[None] - rows + 0.5, 0, 1)
 
 
+def wave_cols(mono: np.ndarray, cols: int):
+    """(peak, rms) per column of a mono sound spread over cols columns"""
+    n = len(mono)
+    if n == 0 or cols <= 0:
+        z = np.zeros(max(0, cols), F32)
+        return z, z
+    edges = np.linspace(0, n, cols + 1).astype(int)
+    loc = np.minimum(edges[:-1], n - 1)
+    pk = np.maximum.reduceat(np.abs(mono), loc).astype(F32)
+    cnt = np.maximum(1, edges[1:] - edges[:-1])
+    rms = np.sqrt(np.add.reduceat(mono.astype(np.float64) ** 2, loc) / cnt).astype(F32)
+    empty = edges[1:] <= edges[:-1]
+    pk[empty], rms[empty] = 0, 0
+    return pk, rms
+
+
+def clip_ref(pk: np.ndarray) -> float:
+    """the level a clip's waveform reaches its edges at: its own loudest (bar a stray click), so a quiet
+    one shows as plainly as a loud one; near silence stays a hairline"""
+    return max(0.03, float(np.percentile(pk, 99))) if len(pk) else 1.0
+
+
+def clip_wave(pk: np.ndarray, rms: np.ndarray, ref: float, h: int, s: float = 1.0) -> np.ndarray:
+    """an audio clip's waveform, as FL draws it: mirrored about the middle and as tall as the clip lets it
+    be (ref: clip_ref() touches the edges), whatever the row's size. Coverage (h, cols): the peaks light
+    (0.55), the body (rms) solid, a hairline through the quiet. s: px to a page px"""
+    half = h / 2
+    amp = max(0.5 * s, half - max(s, 0.06 * h))
+    hp = np.maximum(np.minimum(pk / ref, 1) * amp, 0.5 * s)
+    hr = np.maximum(np.minimum(rms / ref * 1.5, 1) * amp, 0.5 * s)
+    rows = np.abs(np.arange(h, dtype=F32)[:, None] + 0.5 - half)
+    return np.maximum(np.clip(hp[None] - rows + 0.5, 0, 1) * 0.55, np.clip(hr[None] - rows + 0.5, 0, 1))
+
+
+def mono_of(a) -> np.ndarray:
+    a = np.asarray(a, F32)
+    return a.mean(axis=1) if a.ndim == 2 else a
+
+
 # --------------------------------------------------------------------------
 # motion
 # --------------------------------------------------------------------------
@@ -818,13 +857,13 @@ class PlaylistView(SceneView):
         p = self.proj
         start = 0.0 if math.isnan(clip.start_off) or clip.start_off <= 0 else clip.start_off / 1000
         dur = p.ticks_to_sec(clip.length)
-        seg = a[int(start * SR):int((start + dur) * SR)]
+        seg = mono_of(a[int(start * SR):int((start + dur) * SR)])
         cw = body.shape[1]
         ncols = min(cw, int(round(len(seg) / SR / dur * cw))) if dur > 0 else 0
-        if ncols <= 0:
+        if ncols <= 0 or body.shape[0] <= 4:
             return
-        pk, rms = wave_cov(seg, ncols, body.shape[0] - 4, gain=0.9)
-        body[2:-2, :ncols] *= 1 - np.maximum(pk * 0.55, rms)
+        pk, rms = wave_cols(seg, ncols)
+        body[2:-2, :ncols] *= 1 - clip_wave(pk, rms, clip_ref(pk), body.shape[0] - 4)
 
     def build(self):
         n = len(self.tracks)

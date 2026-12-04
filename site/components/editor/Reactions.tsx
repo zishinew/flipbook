@@ -5,12 +5,21 @@
 import { useEffect, useRef, useState } from "react";
 import type { Dict, Info } from "@/lib/web-render";
 import { num, str } from "@/lib/plan";
-import { Field, NumberInput, Segments, Select, textButton } from "./ui";
+import { Field, NumberInput, Segments, Select, Slider, textButton } from "./ui";
 import { usePlayButton, useStudio } from "./studio";
 import { useThumb } from "./Overlays";
 import { TimeMap, barSpot } from "./TimeMap";
 
 const title = (name: string) => name.replace(/_/g, " ");
+
+/** the middles of fltut's spots, as fractions of the frame (reactions.py's _centre): where your own starts */
+const SPOTS: Record<string, [number, number]> = { below: [0.5, 0.76], center: [0.5, 0.5], top: [0.5, 0.3], left: [0.32, 0.5], right: [0.68, 0.5] };
+
+/** where along the frame, in words: "middle", "left 20", "right 35" */
+function along(v: number, lo: string, hi: string): string {
+  const d = v - 50;
+  return Math.abs(d) < 0.25 ? "middle" : `${d < 0 ? lo : hi} ${Math.round(Math.abs(d))}`;
+}
 
 /** the scene's reactions ("reaction": "name" reads as one, one bar in) */
 function items(d: Dict): Dict[] {
@@ -109,7 +118,17 @@ function Row({ i, r, d, info, preview, update, onRemove }: { i: number; r: Dict;
   const play = usePlayButton(`reaction:${i}:${sound}`, () => studio.url(sound), true);
   const pick = useRef<HTMLInputElement>(null);
   const choosing = useRef<"image" | "sound">("image");
-  const where = str(r, "where", "below");
+  // where it sits: one of fltut's spots (under the picture finds the free space there), or just where you
+  // put it, by its middle ([x, y] of the frame); turned to an angle, or leaning its own way
+  const named = str(r, "where", "below") === "bottom" ? "below" : str(r, "where", "below");
+  const own = Array.isArray(r.where) && r.where.length === 2 && r.where.every((v) => typeof v === "number") ? (r.where as [number, number]) : null;
+  const setOwn = (k: 0 | 1, v: number | undefined) =>
+    update((x) => {
+      const p: [number, number] = Array.isArray(x.where) && x.where.length === 2 ? [...(x.where as [number, number])] : [0.5, 0.5];
+      p[k] = v === undefined ? 0.5 : Math.round(v * 100) / 10000;
+      return { ...x, where: p };
+    });
+  const turned = typeof r.rotate === "number" ? r.rotate : null;
   const without = (r: Dict, k: string) => Object.fromEntries(Object.entries(r).filter(([x]) => x !== k));
   return (
     <div className="flex flex-col gap-4">
@@ -140,17 +159,6 @@ function Row({ i, r, d, info, preview, update, onRemove }: { i: number; r: Dict;
             <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted">
               Volume
               <NumberInput value={num(r, "db", 0)} min={-24} max={12} unit="dB" onChange={(v) => update((x) => (v === 0 ? without(x, "db") : { ...x, db: v }))} />
-              <Select
-                value={where === "bottom" ? "below" : where}
-                options={[
-                  ["below", "Under the picture"],
-                  ["center", "Middle"],
-                  ["top", "Top"],
-                  ["left", "Left"],
-                  ["right", "Right"],
-                ]}
-                onChange={(v) => update((x) => (v === "below" ? without(x, "where") : { ...x, where: v }))}
-              />
             </div>
             <div className="flex flex-wrap gap-x-5 gap-y-1">
               <button
@@ -240,6 +248,49 @@ function Row({ i, r, d, info, preview, update, onRemove }: { i: number; r: Dict;
           ]}
           onChange={(v) => update((x) => (v === "pop" ? without(x, "enter") : { ...x, enter: v }))}
         />
+      </Field>
+      <Field label="Where" help={!own && named === "below" ? "In the free space under the FL picture, so it never covers the notes." : undefined}>
+        <Select
+          value={own ? "own" : named}
+          options={[
+            ["below", "Under the picture"],
+            ["center", "Middle"],
+            ["top", "Top"],
+            ["left", "Left"],
+            ["right", "Right"],
+            ["own", "Where I put it"],
+          ]}
+          onChange={(v) => update((x) => (v === "own" ? { ...x, where: SPOTS[named] ?? SPOTS.below } : v === "below" ? without(x, "where") : { ...x, where: v }))}
+        />
+      </Field>
+      {own && (
+        <>
+          <Field label="Left – right" help="Where its middle is, across the frame.">
+            <Slider value={own[0] * 100} min={-25} max={125} step={0.5} def={50} format={(v) => along(v, "left", "right")} onChange={(v) => setOwn(0, v)} />
+          </Field>
+          <Field label="Up – down" help="Where its middle is, down the frame.">
+            <Slider value={own[1] * 100} min={-25} max={125} step={0.5} def={50} format={(v) => along(v, "top", "bottom")} onChange={(v) => setOwn(1, v)} />
+          </Field>
+        </>
+      )}
+      <Field label="Turn" help="Degrees, clockwise. Until it's turned, each one leans a little its own way.">
+        <div className="flex flex-wrap items-center gap-x-5">
+          <div className="min-w-[260px] flex-1">
+            <Slider
+              value={turned ?? 0}
+              min={-180}
+              max={180}
+              step={1}
+              format={(v) => (turned === null ? "its own lean" : `${Math.round(v)}°`)}
+              onChange={(v) => update((x) => (v === undefined ? without(x, "rotate") : { ...x, rotate: Math.round(v) }))}
+            />
+          </div>
+          {turned !== null && (
+            <button type="button" className={textButton} onClick={() => update((x) => without(x, "rotate"))}>
+              Its own lean
+            </button>
+          )}
+        </div>
       </Field>
     </div>
   );

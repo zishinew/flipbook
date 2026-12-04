@@ -39,6 +39,7 @@ struct ReactionsSection: View {
                             update(i) { if v == "pop" { $0.removeValue(forKey: "enter") } else { $0["enter"] = .string(v) } }
                         }), options: [("pop", "Pop"), ("slide", "Slide"), ("cut", "None")])
                     }
+                    spot(i, r)
                 }
             }
             if !library.isEmpty {
@@ -87,9 +88,6 @@ struct ReactionsSection: View {
                         NumberField(value: Binding(get: { r.num("db") ?? 0 }, set: { v in
                             update(i) { if v == 0 { $0.removeValue(forKey: "db") } else { $0["db"] = .number(v) } }
                         }), range: -24...12, step: 1, unit: "dB", width: 46)
-                        FlatPicker(selection: Binding(get: { let w = r.str("where") ?? "below"; return w == "bottom" ? "below" : w }, set: { v in
-                            update(i) { if v == "below" { $0.removeValue(forKey: "where") } else { $0["where"] = .string(v) } }
-                        }), options: [("below", "Under the picture"), ("center", "Middle"), ("top", "Top"), ("left", "Left"), ("right", "Right")])
                     }
                     HStack(spacing: 12) {
                         Button(r.str("image") == nil ? "Use my own picture…" : "Other picture…") { choose(i, "image") }
@@ -139,6 +137,69 @@ struct ReactionsSection: View {
                         })
             }
         }
+    }
+
+    /// where it sits and how it's turned: one of fltut's spots (under the picture finds the free space
+    /// there), or just where you put it, by its middle; turned to an angle, or leaning its own way
+    @ViewBuilder
+    private func spot(_ i: Int, _ r: Dict) -> some View {
+        let own = r["where"]?.doubles.flatMap { $0.count == 2 ? $0 : nil }
+        let named = { () -> String in let w = r.str("where") ?? "below"; return w == "bottom" ? "below" : w }()
+        Field(label: "Where", help: own == nil ? (named == "below" ? "In the free space under the FL picture, so it never covers the notes" : nil) : nil) {
+            FlatPicker(selection: Binding(get: { own == nil ? named : "own" }, set: { v in
+                update(i) {
+                    if v == "own" {
+                        let c = Self.spots[named] ?? Self.spots["below"]!
+                        $0["where"] = .array([.number(c.0), .number(c.1)])
+                    } else if v == "below" { $0.removeValue(forKey: "where") } else { $0["where"] = .string(v) }
+                }
+            }), options: [("below", "Under the picture"), ("center", "Middle"), ("top", "Top"), ("left", "Left"),
+                          ("right", "Right"), ("own", "Where I put it")])
+        }
+        if let own {
+            Field(label: "Left – right", help: "Where its middle is, across the frame") {
+                ValueSlider(value: place(i, own, 0), range: -25...125, step: 0.5, defaultValue: 50,
+                            format: { along($0, "left", "right") })
+            }
+            Field(label: "Up – down", help: "Where its middle is, down the frame") {
+                ValueSlider(value: place(i, own, 1), range: -25...125, step: 0.5, defaultValue: 50,
+                            format: { along($0, "top", "bottom") })
+            }
+        }
+        let turned = r.num("rotate")
+        Field(label: "Turn", help: "Degrees, clockwise. Until it's turned, each one leans a little its own way") {
+            HStack(spacing: 12) {
+                ValueSlider(value: Binding(get: { turned ?? 0 }, set: { v in update(i) { $0["rotate"] = .number(v.rounded()) } }),
+                            range: -180...180, step: 1, format: { turned == nil ? "its own lean" : "\(Int($0.rounded()))°" })
+                if turned != nil {
+                    ResetButton(help: "Back to leaning its own way") { update(i) { $0.removeValue(forKey: "rotate") } }
+                        .transition(.opacity)
+                }
+            }
+            .animation(Motion.quick, value: turned == nil)
+        }
+    }
+
+    /// the middles of fltut's spots, as fractions of the frame (reactions.py's _centre): where your own starts
+    private static let spots: [String: (Double, Double)] = [
+        "below": (0.5, 0.76), "center": (0.5, 0.5), "top": (0.5, 0.3), "left": (0.32, 0.5), "right": (0.68, 0.5),
+    ]
+
+    /// one of your own spot's two numbers, in % of the frame
+    private func place(_ i: Int, _ own: [Double], _ k: Int) -> Binding<Double> {
+        Binding(get: { own[k] * 100 }, set: { v in
+            var p = items.indices.contains(i) ? (items[i]["where"]?.doubles ?? own) : own     // (the plan now)
+            guard p.count == 2 else { return }
+            p[k] = round4(v / 100)
+            update(i) { $0["where"] = .array(p.map { .number($0) }) }
+        })
+    }
+
+    /// where along the frame, in words: "middle", "left 20", "right 35"
+    private func along(_ v: Double, _ lo: String, _ hi: String) -> String {
+        let d = v - 50
+        if abs(d) < 0.25 { return "middle" }
+        return "\(d < 0 ? lo : hi) \(Int(abs(d).rounded()))"
     }
 
     /// how long it's up when its end wasn't moved, in seconds (fltut's reactions: its sound and a little after)

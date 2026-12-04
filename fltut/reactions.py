@@ -2,7 +2,7 @@
 that comes in gets a reaction. The library is fltut/assets/reactions: each `<name>.wav` with an
 image of the same name (.png .jpg .webp .gif). Drop in a pair to add one.
 
-On a scene: "reactions": [{"name", "at", "beats", "enter", "image", "sound", "db", "where", "size", "duck"}]
+On a scene: "reactions": [{"name", "at", "beats", "enter", "image", "sound", "db", "where", "rotate", "size", "duck"}]
   name   which one from the library (its sound and picture)
   at     beats from the start of the scene's music (default 4: one bar in)
   beats  how long the picture's up (default: while its sound plays, and a little after)
@@ -11,7 +11,8 @@ On a scene: "reactions": [{"name", "at", "beats", "enter", "image", "sound", "db
   image / sound   a file of your own in place of the library's
   db     the sound's level on top of the default (0)
   where  "below" (default: in the free space under the FL picture, never over the notes), "center",
-         "top", "left", "right", or [x, y] as fractions of the frame
+         "top", "left", "right", or [x, y] as fractions of the frame (its middle, just there)
+  rotate degrees, clockwise, it rests at (default: each one leans a little its own way)
   size   the picture's longer side in px (default 540; each one varies a little around it)
   duck   dB the music dips under the sound (default 3)
 "reaction": "name" is the short form of one reaction one bar in.
@@ -178,7 +179,9 @@ class Reaction:
         self.fit = None                                # its size, once it's fitted (the varied size until then)
         self.at = None                                 # (x, y) once place() found it a spot
         rng = np.random.default_rng(seed)
-        self.tilt = float(rng.choice([-1, 1]) * rng.uniform(3.0, 6.5))
+        self.tilt = float(rng.choice([-1, 1]) * rng.uniform(3.0, 6.5))     # its swing coming in, and its lean
+        rot = spec.get("rotate")
+        self.turn = 0.0 if rot is None else -float(rot) - self.tilt          # turned: from its lean to there
         # never quite the same twice: its size, how far to the left or right, how high in the free space
         self.vary = float(rng.uniform(*VARY))
         self.side = float(rng.choice([-1, 1]) * rng.uniform(0.35, 1.0)) if rng.random() < 0.8 else float(rng.uniform(-0.3, 0.3))
@@ -218,8 +221,9 @@ class Reaction:
         if not self.drawings:
             return 0, 0
         w, h = self.drawings[0].size
-        a = math.radians(abs(self.tilt) + 2)
-        return (round(w * math.cos(a) + h * math.sin(a)), round(h * math.cos(a) + w * math.sin(a)))
+        a = math.radians(abs(self.tilt + self.turn) + 2)
+        c, s = abs(math.cos(a)), abs(math.sin(a))
+        return (round(w * c + h * s), round(h * c + w * s))
 
     def place(self, frames: list[np.ndarray]) -> None:
         """under the picture: the tallest band of empty rows below the middle of the frame, across where
@@ -273,6 +277,7 @@ class Reaction:
             ang = self.tilt * (1 + 1.6 * (1 - min(1.0, p)) ** 2)
             if a < 0.5:                                # a little shake as it lands
                 ang += 2.2 * math.sin(a * 46) * (1 - a / 0.5)
+        ang += self.turn                               # (0 unless it's turned)
         if sc <= 0.02:
             return
         im = self.drawings[B.index(lt)]

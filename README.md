@@ -177,7 +177,7 @@ Plan JSON knobs per scene: `title`, `subtitle`, `start_bar`, `bars`, `audio` (`"
 channel indexes), `tracks`, `visible_bars` (zoom), `flower`, `visualizer`, `enter` (`"cut"` or `"pop"`), `gap`,
 `fade_out`, `skip`, `style` (`"cam"`, `"3d"`), `shot_bars`, `cam_zoom`, `cam_between`, `aims` (see below), `view_zoom`, `view_y`, `playhead`, `title_gap`, `ring_out`, `seamless`, `stack`,
 `drop_fx`, `drop_fx_bar`, `gain_db` (the scene's volume on top of the automatic level match), `master` (false: skip the master chain),
-`reactions` (`[{"name", "at", "beats", "enter", "db", "where", "image", "sound", "size", "duck"}]`, see below; `"reaction": "name"` for one, a bar in),
+`reactions` (`[{"name", "at", "beats", "enter", "db", "where", "rotate", "image", "sound", "size", "duck"}]`, see below; `"reaction": "name"` for one, a bar in),
 `overlays` (`[{"src", "x", "y", "w", "at", "beats", "enter", "blend", "opacity", "rotate", "flip", "speed", "feather", "wobble", "seed", "bars", "off"}]`, see below; the visualizers are in it too); on the first scene `intro_overlays` (the same, over the hook), `hook_accent` (the key word, or a list of them; `[]` for none; unset: the word after "make"), `hook_images` (`[{"word", "path",
 "size"}]`: a picture that pops in beside a word as it's sung), `intro_word_times` (seconds into the voice file
 each word starts, when the automatic timing isn't exact; automatic timing listens to the line with the Mac's own on-device
@@ -277,12 +277,14 @@ lands like the drop.
 
 **Reactions**: a meme and its sound effect on a scene, like a reaction to the sound that just came in
 (each scene's **Reactions** in the app: pick one, drag its pink window on the scene's bars to when it's up (the song's bars, as in FL),
-how it **Comes in**, its volume and where it sits; **Play** previews the sound). The sound is mixed in at -6 dBFS peak plus `db`, with the music dipping 3 dB under
+how it **Comes in**, its volume, where it sits and how it's turned; **Play** previews the sound). The sound is mixed in at -6 dBFS peak plus `db`, with the music dipping 3 dB under
 it (`duck`); the picture pops in on it with an overshoot and a tilt, holds while it plays and pops out, boiling
 on its own. `enter` `"slide"` slides it in from the nearest side of the frame and back out; `"cut"` has it just
 there. `beats` holds it that long instead of the sound's length (dragging the window's end sets it). It goes under the FL picture (in the biggest empty space below it for as long as it's up, shrunk
 to fit if that's tight), so it never covers the notes. Each one is a little different: a bit bigger or smaller, pushed toward the left or right,
-higher or lower in the space, tilted its own way. `where` puts it in the middle, top, left or right instead. `at` is in beats from the start of the scene's music (4 = bar 2). The library is
+higher or lower in the space, tilted its own way. `where` puts it in the middle, top, left or right instead, or `[x, y]`: its middle
+just there, as fractions of the frame (**Where I put it** in the app). `rotate` turns it to that many degrees, clockwise,
+instead of its own lean. `at` is in beats from the start of the scene's music (4 = bar 2). The library is
 `fltut/assets/reactions/`: a `.wav` and a picture (`.png`, `.jpg`, `.webp`, `.gif`) with the same name; drop in a
 pair to add one. `image` / `sound` on a reaction use your own file instead.
 

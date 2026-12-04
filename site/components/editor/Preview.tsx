@@ -5,7 +5,7 @@
    stay ahead). And Listen: the soundtrack, from the scene you're on. */
 import { friendly } from "@/lib/friendly";
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
-import type { Dict, LiveClip, OverlayBox, Progress, Still, StillRequest } from "@/lib/web-render";
+import type { Dict, LiveClip, OverlayBox, Progress, ReactionBox, Still, StillRequest } from "@/lib/web-render";
 import { alone, clipPlan, flag, num, sceneTitle, str, toPlan, type Draft } from "@/lib/plan";
 import { presetOf } from "./Overlays";
 import { Range, Spinner, textButton, useStored } from "./ui";
@@ -42,7 +42,14 @@ export function loadingNote(p: Progress | null) {
 }
 
 /** the overlays of what the preview shows, to pick and drag about on it */
-export type Handles = { items: Dict[]; picked: number | null; onPick: (i: number | null) => void; onMove: (i: number, o: Dict) => void };
+export type Handles = {
+  items: Dict[];
+  picked: number | null;
+  onPick: (i: number | null) => void;
+  onMove: (i: number, o: Dict) => void;
+  /** the scene's reactions, to drag about: its list, putting one somewhere, and grabbing one */
+  reactions?: { items: Dict[]; onMove: (i: number, x: number, y: number) => void; onGrab: () => void };
+};
 
 /** what the editor can ask of the preview: play what it shows, pause it */
 /** now: where the preview is in that pane ("intro" or a scene's id), in seconds from its start;
@@ -430,7 +437,7 @@ export function PreviewPane({
             {err ? "" : loading ? loadingNote(loading) : "Drawing…"}
           </div>
         )}
-        {current && handles && !clipShown && <OverlayHandles handles={handles} boxes={shot.still.overlays} />}
+        {current && handles && !clipShown && <OverlayHandles handles={handles} boxes={shot.still.overlays} up={shot.still.reactions ?? []} />}
         {clip && (
           <video
             ref={vid}
@@ -618,12 +625,13 @@ const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const FRAME = 1080 / 1920;
 
 /** the overlays' boxes over the preview: pick one, drag it to move it, drag its corner to size it (and a
- * label's side to make its lines run further) */
-function OverlayHandles({ handles, boxes }: { handles: Handles; boxes: OverlayBox[] }) {
-  const { items, picked, onPick, onMove } = handles;
+ * label's side to make its lines run further); and the reactions up in it, to drag about */
+function OverlayHandles({ handles, boxes, up }: { handles: Handles; boxes: OverlayBox[]; up: ReactionBox[] }) {
+  const { items, picked, onPick, onMove, reactions } = handles;
   const layer = useRef<HTMLDivElement>(null);
-  const grab = useRef<{ i: number; resize: boolean; side?: boolean; x: number; y: number; w: number; px: number; py: number; moved: boolean; size?: number } | null>(null);
+  const grab = useRef<{ i: number; resize: boolean; side?: boolean; reaction?: boolean; x: number; y: number; w: number; px: number; py: number; moved: boolean; size?: number } | null>(null);
   const [siding, setSiding] = useState<number | null>(null);
+  const [moving, setMoving] = useState<number | null>(null);
   const [guide, setGuide] = useState<{ x: boolean; y: boolean } | null>(null);
   // its height over its width as fractions of the frame: as the engine drew it, else the preset's shape
   const ratio = (i: number) => {
@@ -651,6 +659,17 @@ function OverlayHandles({ handles, boxes }: { handles: Handles; boxes: OverlayBo
       return { i, x, y, w, h, l: x - w / 2, t: y - h / 2 };
     })
     .filter((r): r is NonNullable<typeof r> => !!r);
+  // the reactions up in the picture: their own spot from the plan (so one follows the drag before the
+  // picture catches up), else where the engine put it; their boxes as it drew them
+  const spots = !reactions
+    ? []
+    : up.flatMap((b) => {
+        const o = reactions.items[b.i];
+        if (!o) return [];
+        const own = Array.isArray(o.where) && o.where.length === 2 && o.where.every((v) => typeof v === "number") ? (o.where as [number, number]) : null;
+        const [x, y] = own ?? [b.x, b.y];
+        return [{ i: b.i, x, y, w: b.w, h: b.h, l: x - b.w / 2, t: y - b.h / 2 }];
+      });
   const at = (e: React.PointerEvent) => {
     const r = layer.current!.getBoundingClientRect();
     return { fx: (e.clientX - r.left) / r.width, fy: (e.clientY - r.top) / r.height, w: r.width, h: r.height };
@@ -662,9 +681,17 @@ function OverlayHandles({ handles, boxes }: { handles: Handles; boxes: OverlayBo
       onPointerDown={(e) => {
         const p = at(e);
         const sel = rects.find((r) => r.i === picked);
-        if (sel && Math.hypot((p.fx - (sel.l + sel.w)) * p.w, (p.fy - (sel.t + sel.h)) * p.h) < 12) {
+        const corner = !!sel && Math.hypot((p.fx - (sel.l + sel.w)) * p.w, (p.fy - (sel.t + sel.h)) * p.h) < 12;
+        const side = !!sel && items[sel.i]?.src === "label" && Math.abs((p.fx - (sel.l + sel.w)) * p.w) < 7 && p.fy > sel.t && (sel.t + sel.h - p.fy) * p.h > 12;
+        const spot = corner || side ? undefined : [...spots].reverse().find((r) => p.fx >= r.l && p.fx <= r.l + r.w && p.fy >= r.t && p.fy <= r.t + r.h);
+        if (spot && reactions) {                                    // a reaction (they're on top)
+          if (picked !== null) onPick(null);
+          reactions.onGrab();
+          grab.current = { i: spot.i, resize: false, reaction: true, x: spot.x, y: spot.y, w: spot.w, px: p.fx, py: p.fy, moved: false };
+          setMoving(spot.i);
+        } else if (sel && corner) {
           grab.current = { i: sel.i, resize: true, x: sel.x, y: sel.y, w: sel.w, px: p.fx, py: p.fy, moved: false, size: num(items[sel.i], "size", 1) };
-        } else if (sel && items[sel.i]?.src === "label" && Math.abs((p.fx - (sel.l + sel.w)) * p.w) < 7 && p.fy > sel.t && (sel.t + sel.h - p.fy) * p.h > 12) {
+        } else if (sel && side) {
           grab.current = { i: sel.i, resize: true, side: true, x: sel.x, y: sel.y, w: sel.w, px: p.fx, py: p.fy, moved: false };
           setSiding(sel.i);
         } else {
@@ -682,7 +709,16 @@ function OverlayHandles({ handles, boxes }: { handles: Handles; boxes: OverlayBo
         if (!g.moved && Math.hypot((p.fx - g.px) * p.w, (p.fy - g.py) * p.h) < 2) return;
         g.moved = true;
         const o = items[g.i];
-        if (g.side) {                                   // a label's lines: as far as its side
+        if (g.reaction) {
+          let x = g.x + p.fx - g.px;
+          let y = g.y + p.fy - g.py;
+          const sx = Math.abs(x - 0.5) < 0.012;
+          const sy = Math.abs(y - 0.5) < 0.012;
+          if (sx) x = 0.5;
+          if (sy) y = 0.5;
+          setGuide({ x: sx, y: sy });
+          reactions?.onMove(g.i, x, y);
+        } else if (g.side) {                                   // a label's lines: as far as its side
           const w = Math.min(1, Math.max(0.1, 2 * Math.abs(p.fx - g.x)));
           onMove(g.i, { ...o, width: Math.round(w * 100) / 100 });
         } else if (g.resize && o.src === "label") {           // a label: its words bigger
@@ -706,11 +742,13 @@ function OverlayHandles({ handles, boxes }: { handles: Handles; boxes: OverlayBo
         grab.current = null;
         setGuide(null);
         setSiding(null);
+        setMoving(null);
       }}
       onPointerCancel={() => {
         grab.current = null;
         setGuide(null);
         setSiding(null);
+        setMoving(null);
       }}
     >
       {rects.map((r) => (
@@ -724,6 +762,13 @@ function OverlayHandles({ handles, boxes }: { handles: Handles; boxes: OverlayBo
             <span className="absolute top-1/2 -right-[3px] h-[40%] max-h-5 min-h-2.5 w-1.5 -translate-y-1/2 cursor-ew-resize rounded-full border border-white bg-pink" />
           )}
         </div>
+      ))}
+      {spots.map((r) => (
+        <div
+          key={`r${r.i}`}
+          className={`absolute cursor-move border ${r.i === moving ? "border-pink" : "border-transparent hover:border-ink/25"}`}
+          style={{ left: `${r.l * 100}%`, top: `${r.t * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }}
+        />
       ))}
       {guide?.x && <span className="pointer-events-none absolute top-0 bottom-0 left-1/2 w-px bg-pink/60" />}
       {guide?.y && <span className="pointer-events-none absolute top-1/2 right-0 left-0 h-px bg-pink/60" />}

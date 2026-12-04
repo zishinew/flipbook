@@ -9,7 +9,7 @@ import { channelName, duplicate, estimateSeconds, ints, kindName, newScene, num,
 import { IntroEditor } from "./IntroEditor";
 import { ListenBar, PreviewPane, loadingNote, useListen, type Handles, type PreviewControls } from "./Preview";
 import { OverlaysSection, overlayItems, storeOverlays } from "./Overlays";
-import { ReactionsSection } from "./Reactions";
+import { moveReaction, reactionItems, ReactionsSection } from "./Reactions";
 import { stop, useLoading } from "./studio";
 import { SceneEditor, type SceneTab } from "./SceneEditor";
 import { DEFAULT_ACCENT, SettingsEditor } from "./SettingsEditor";
@@ -121,6 +121,11 @@ export function Editor({
         picked: picked[scene.id] ?? null,
         onPick: pick(scene.id, items),
         onMove: (i, o) => setScene(scene.id, storeOverlays(scene.d, "overlays", items.map((x, k) => (k === i ? o : x)))),
+        reactions: {
+          items: reactionItems(scene.d),
+          onMove: (i, x, y) => setScene(scene.id, moveReaction(scene.d, i, x, y)),
+          onGrab: () => setTab("extras"),
+        },
       };
     }
     if (pane !== "intro") return undefined;

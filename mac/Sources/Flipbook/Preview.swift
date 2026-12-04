@@ -22,6 +22,8 @@ final class Stills {
     var chosen: [String: Double] = [:]
     /// the overlays of what the picture shows: where each sits and whether it's up
     var boxes: [OverlayBox] = []
+    /// the reactions up in it, and where each sits
+    var reactions: [ReactionBox] = []
     /// each overlay's height over its width (fractions of the frame), by its src, once a picture has shown it
     var ratios: [String: Double] = [:]
     /// the overlay picked in each scene's list ("intro" or its id), for its box on the picture
@@ -51,6 +53,7 @@ final class Stills {
         let end: Double
         let barSec: Double
         let boxes: [OverlayBox]
+        let reactions: [ReactionBox]
     }
 
     /// a clip for the play button: the one waiting its turn, and the one being made
@@ -107,6 +110,7 @@ final class Stills {
         error = nil
         chosen = [:]
         boxes = []
+        reactions = []
         picked = [:]
     }
 
@@ -133,6 +137,7 @@ final class Stills {
         end = s.end
         barSec = s.barSec
         boxes = s.boxes
+        reactions = s.reactions
         error = nil
     }
 
@@ -261,6 +266,7 @@ final class Stills {
         let end: Double?
         let bar_sec: Double?
         let overlays: [OverlayBox]?
+        let reactions: [ReactionBox]?
         let message: String?
         let p: Double?
         let rate: Double?
@@ -310,7 +316,8 @@ final class Stills {
         let target = a.id.flatMap { sent.removeValue(forKey: $0) }
         let k = a.id.flatMap { sentKey.removeValue(forKey: $0) }
         if ok, let p = a.path, let data = try? Data(contentsOf: URL(fileURLWithPath: p)), let img = NSImage(data: data) {
-            let shot = Shot(key: k ?? "", image: img, path: p, at: a.at, end: a.end ?? 0, barSec: a.bar_sec ?? 0, boxes: a.overlays ?? [])
+            let shot = Shot(key: k ?? "", image: img, path: p, at: a.at, end: a.end ?? 0, barSec: a.bar_sec ?? 0, boxes: a.overlays ?? [],
+                             reactions: a.reactions ?? [])
             if let target { shots[target] = shot }
             if let list = sentOverlays.removeValue(forKey: a.id ?? -1) {
                 for b in shot.boxes where list.indices.contains(b.i) && b.w > 0 { ratios[list[b.i]] = b.h / b.w }
@@ -380,6 +387,15 @@ struct OverlayBox: Decodable, Hashable {
     let w: Double
     let h: Double
     let on: Bool
+}
+
+/// a reaction up in the picture: its place in the scene's list, its middle and its box, tilt and all (fractions of the frame)
+struct ReactionBox: Decodable, Hashable {
+    let i: Int
+    let x: Double
+    let y: Double
+    let w: Double
+    let h: Double
 }
 
 // MARK: the pane

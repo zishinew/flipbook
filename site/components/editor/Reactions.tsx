@@ -35,6 +35,16 @@ function store(d: Dict, list: Dict[]): Dict {
   return out;
 }
 
+export { items as reactionItems };
+
+/** put one where you dragged it on the preview (its middle, as fractions of the frame) */
+export function moveReaction(d: Dict, i: number, x: number, y: number): Dict {
+  const list = items(d);
+  if (!list[i]) return d;
+  const c = (v: number) => Math.round(Math.min(1.25, Math.max(-0.25, v)) * 1000) / 1000;
+  return store(d, list.map((r, k) => (k === i ? { ...r, where: [c(x), c(y)] } : r)));
+}
+
 /** the preview of the scene: where it is (seconds into the scene), and taking it to a moment */
 type PreviewHooks = { playhead?: () => number | null; reveal?: (start: number, end: number, settle: number) => void };
 

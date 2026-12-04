@@ -122,7 +122,8 @@ class Previewer:
             if os.path.exists(old):
                 os.remove(old)
         return {"id": req.get("id"), "path": path, "at": round(at, 4), "end": round(end, 4),
-                "bar_sec": v.bar_sec, "overlays": O.boxes(v, lt, intro), "ms": round((time.time() - t0) * 1000)}
+                "bar_sec": v.bar_sec, "overlays": O.boxes(v, lt, intro), "reactions": [] if intro else R.boxes(v, lt),
+                "ms": round((time.time() - t0) * 1000)}
 
 
 class Stopped(BaseException):                     # (not an Exception: nothing on the way swallows it)

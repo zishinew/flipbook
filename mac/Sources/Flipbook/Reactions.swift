@@ -224,8 +224,10 @@ struct ReactionsSection: View {
     // MARK: the plan
 
     /// the scene's reactions as dictionaries ("reaction": "name" reads as one, one bar in)
-    private var items: [Dict] {
-        let s = d.wrappedValue
+    private var items: [Dict] { Self.items(d.wrappedValue) }
+
+    /// a scene's reactions (and its old single "reaction")
+    static func items(_ s: Dict) -> [Dict] {
         if let a = s["reactions"]?.array {
             return a.compactMap { $0.object ?? $0.string.map { ["name": .string($0)] } }
         }
@@ -233,10 +235,20 @@ struct ReactionsSection: View {
         return []
     }
 
-    private func store(_ list: [Dict]) {
+    private func store(_ list: [Dict]) { Self.store(list, d) }
+
+    static func store(_ list: [Dict], _ d: Binding<Dict>) {
         d.wrappedValue.removeValue(forKey: "reaction")
         if list.isEmpty { d.wrappedValue.removeValue(forKey: "reactions") }
         else { d.wrappedValue["reactions"] = .array(list.map { .object($0) }) }
+    }
+
+    /// put one where you dragged it on the preview (its middle, as fractions of the frame)
+    static func move(_ d: Binding<Dict>, _ i: Int, x: Double, y: Double) {
+        var list = items(d.wrappedValue)
+        guard list.indices.contains(i) else { return }
+        list[i]["where"] = .array([.number(round3(min(1.25, max(-0.25, x)))), .number(round3(min(1.25, max(-0.25, y))))])
+        store(list, d)
     }
 
     private func update(_ i: Int, _ f: (inout Dict) -> Void) {

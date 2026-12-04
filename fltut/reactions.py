@@ -91,7 +91,7 @@ def specs(scene: dict) -> list[dict]:
         raw = [{"name": scene["reaction"]}]
     lib = {r["name"]: r for r in library()}
     out = []
-    for r in raw or []:
+    for i, r in enumerate(raw or []):
         if isinstance(r, str):
             r = {"name": r}
         if not isinstance(r, dict) or r.get("off"):
@@ -105,7 +105,7 @@ def specs(scene: dict) -> list[dict]:
             image = None
         if not sound and not image:
             continue
-        out.append({**r, "sound": sound, "image": image, "at": float(r.get("at", AT_BEATS))})
+        out.append({**r, "sound": sound, "image": image, "at": float(r.get("at", AT_BEATS)), "_i": i})   # (its place in the list)
     return out
 
 
@@ -175,6 +175,7 @@ class Reaction:
             self.enter = "pop"
         if end is not None:
             self.t1 = min(self.t1, end)
+        self.index = spec.get("_i")
         self.where = spec.get("where") or "below"
         self.fit = None                                # its size, once it's fitted (the varied size until then)
         self.at = None                                 # (x, y) once place() found it a spot
@@ -337,6 +338,21 @@ def draw(scene, lt: float, frame: np.ndarray) -> np.ndarray:
     for r in rs:
         r.draw(lt, frame)
     return frame
+
+
+def boxes(scene, lt: float) -> list[dict]:
+    """for the app's preview, to drag them about: each reaction that's up at lt, its place in the scene's
+    list and where it sits at rest (its middle, and its box, tilt and all, as fractions of the frame)"""
+    from .views import H, W
+    out = []
+    for r in getattr(scene, "reactions", ()):
+        if r.index is None or not r.active(lt):
+            continue
+        cx, cy = r._centre(W, H)
+        w, h = r.size()
+        k = r.vary if r.fit is None else r.fit
+        out.append({"i": r.index, "x": round(cx / W, 5), "y": round(cy / H, 5), "w": round(w * k / W, 5), "h": round(h * k / H, 5)})
+    return out
 
 
 def place_all(scenes, log=print) -> None:

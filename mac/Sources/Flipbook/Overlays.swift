@@ -593,13 +593,15 @@ struct OverlayThumb: View {
 // MARK: on the preview
 
 /// the overlays' boxes over the preview: pick one, drag it to move it, drag its corner to size it (and a
-/// label's side to make its lines run further)
+/// label's side to make its lines run further); and the reactions up in it, to drag about
 struct OverlayHandles: View {
     @Environment(Studio.self) private var studio
     let target: String
     @AppStorage("sceneTab.v2") private var sceneTab: SceneTab = .picture
     @AppStorage("introTab.v2") private var introTab: IntroTab = .words
     @State private var drag: Grab?
+    /// a reaction being dragged: its place in the list, and where it was
+    @State private var moving: (i: Int, x: Double, y: Double, moved: Bool)?
     @State private var hover = false
     private let stills = Stills.shared
 
@@ -621,6 +623,12 @@ struct OverlayHandles: View {
         let rect: CGRect
     }
 
+    struct ReactionSpot {
+        let i: Int
+        let x: Double, y: Double
+        let rect: CGRect
+    }
+
     private var list: OverlayList? {
         if target == "intro" { return OverlayList(d: studio.introBinding, key: "intro_overlays") }
         guard let id = UUID(uuidString: target) else { return nil }
@@ -631,9 +639,16 @@ struct OverlayHandles: View {
         GeometryReader { g in
             let size = g.size
             let boxes = self.boxes(size)
+            let spots = self.spots(size)
             let picked = stills.picked[target]
             ZStack(alignment: .topLeading) {
                 Color.clear
+                ForEach(spots, id: \.i) { r in
+                    Rectangle()
+                        .strokeBorder(moving?.i == r.i ? Theme.pink : Theme.ink.opacity(hover ? 0.22 : 0), lineWidth: 1)
+                        .frame(width: max(1, r.rect.width), height: max(1, r.rect.height))
+                        .offset(x: r.rect.minX, y: r.rect.minY)
+                }
                 ForEach(boxes, id: \.i) { b in
                     let on = b.i == picked
                     Rectangle()
@@ -650,11 +665,11 @@ struct OverlayHandles: View {
                         }
                     }
                 }
-                if let d = drag, d.moved, !d.resize, let b = boxes.first(where: { $0.i == d.i }) {
-                    if abs(b.x - 0.5) < 1e-6 {               // on the middle: a guide down it
+                if let (x, y) = dragged(boxes, spots) {
+                    if abs(x - 0.5) < 1e-6 {                 // on the middle: a guide down it
                         Rectangle().fill(Theme.pink.opacity(0.6)).frame(width: 1, height: size.height).offset(x: size.width / 2)
                     }
-                    if abs(b.y - 0.5) < 1e-6 {
+                    if abs(y - 0.5) < 1e-6 {
                         Rectangle().fill(Theme.pink.opacity(0.6)).frame(width: size.width, height: 1).offset(y: size.height / 2)
                     }
                 }
@@ -662,11 +677,43 @@ struct OverlayHandles: View {
             .frame(width: size.width, height: size.height, alignment: .topLeading)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { v in changed(v, size, boxes) }
+                .onChanged { v in changed(v, size, boxes, spots) }
                 .onEnded { _ in ended() })
             .onHover { h in withAnimation(Motion.quick) { hover = h } }
-            .onContinuousHover { phase in cursor(phase, size, boxes) }
+            .onContinuousHover { phase in cursor(phase, size, boxes, spots) }
         }
+    }
+
+    /// what's being moved and where it is now, for the guides
+    private func dragged(_ boxes: [Box], _ spots: [ReactionSpot]) -> (Double, Double)? {
+        if let m = moving, m.moved, let r = spots.first(where: { $0.i == m.i }) { return (r.x, r.y) }
+        if let d = drag, d.moved, !d.resize, let b = boxes.first(where: { $0.i == d.i }) { return (b.x, b.y) }
+        return nil
+    }
+
+    private var scene: Binding<Dict>? {
+        guard target != "intro", let id = UUID(uuidString: target) else { return nil }
+        return studio.scene(id)
+    }
+
+    /// the reactions up in the picture: where each sits (its own spot from the plan, so it follows the drag
+    /// before the picture catches up) and its box as the preview drew it
+    private func spots(_ size: CGSize) -> [ReactionSpot] {
+        guard let scene, stills.shown == target else { return [] }
+        let list = ReactionsSection.items(scene.wrappedValue)
+        return stills.reactions.compactMap { b in
+            guard list.indices.contains(b.i) else { return nil }
+            var x = b.x, y = b.y
+            if let w = list[b.i]["where"]?.doubles, w.count == 2 { (x, y) = (w[0], w[1]) }
+            let r = CGRect(x: (x - b.w / 2) * size.width, y: (y - b.h / 2) * size.height, width: b.w * size.width, height: b.h * size.height)
+            return ReactionSpot(i: b.i, x: x, y: y, rect: r)
+        }
+    }
+
+    /// on the picked overlay's corner or a label's side
+    private func onHandle(_ p: CGPoint, _ boxes: [Box]) -> Bool {
+        guard let sel = stills.picked[target], let b = boxes.first(where: { $0.i == sel }) else { return false }
+        return hypot(p.x - b.rect.maxX, p.y - b.rect.maxY) < 12 || onSide(p, b)
     }
 
     private func boxes(_ size: CGSize) -> [Box] {
@@ -701,8 +748,24 @@ struct OverlayHandles: View {
         stills.ratios[src] ?? base.aspect * 1080 / 1920
     }
 
-    private func changed(_ v: DragGesture.Value, _ size: CGSize, _ boxes: [Box]) {
+    private func changed(_ v: DragGesture.Value, _ size: CGSize, _ boxes: [Box], _ spots: [ReactionSpot]) {
         guard let list else { return }
+        if drag == nil, moving == nil, !onHandle(v.startLocation, boxes),
+           let r = spots.last(where: { $0.rect.contains(v.startLocation) }) {   // a reaction (they're on top)
+            withAnimation(Motion.snappy) { stills.picked[target] = nil; sceneTab = .extras }
+            moving = (r.i, r.x, r.y, false)
+        }
+        if var m = moving {
+            if !m.moved && hypot(v.translation.width, v.translation.height) < 2 { return }
+            m.moved = true
+            moving = m
+            var x = m.x + v.translation.width / size.width
+            var y = m.y + v.translation.height / size.height
+            if abs(x - 0.5) < 0.015 { x = 0.5 }                // snaps to the middle
+            if abs(y - 0.5) < 0.009 { y = 0.5 }
+            if let scene { ReactionsSection.move(scene, m.i, x: x, y: y) }
+            return
+        }
         if drag == nil {
             let p = v.startLocation
             if let sel = stills.picked[target], let b = boxes.first(where: { $0.i == sel }),
@@ -752,6 +815,7 @@ struct OverlayHandles: View {
     }
 
     private func ended() {
+        if moving != nil { moving = nil; return }
         if let g = drag, g.i < 0 { withAnimation(Motion.snappy) { stills.picked[target] = nil } }
         drag = nil
     }
@@ -763,9 +827,11 @@ struct OverlayHandles: View {
         }
     }
 
-    private func cursor(_ phase: HoverPhase, _ size: CGSize, _ boxes: [Box]) {
+    private func cursor(_ phase: HoverPhase, _ size: CGSize, _ boxes: [Box], _ spots: [ReactionSpot]) {
         guard case .active(let p) = phase else { NSCursor.arrow.set(); return }
-        if let sel = stills.picked[target], let b = boxes.first(where: { $0.i == sel }), hypot(p.x - b.rect.maxX, p.y - b.rect.maxY) < 12 {
+        if !onHandle(p, boxes), spots.contains(where: { $0.rect.contains(p) }) {
+            NSCursor.openHand.set()
+        } else if let sel = stills.picked[target], let b = boxes.first(where: { $0.i == sel }), hypot(p.x - b.rect.maxX, p.y - b.rect.maxY) < 12 {
             NSCursor.crosshair.set()
         } else if let sel = stills.picked[target], let b = boxes.first(where: { $0.i == sel }), onSide(p, b) {
             NSCursor.resizeLeftRight.set()

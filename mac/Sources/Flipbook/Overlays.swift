@@ -593,15 +593,17 @@ struct OverlayThumb: View {
 // MARK: on the preview
 
 /// the overlays' boxes over the preview: pick one, drag it to move it, drag its corner to size it (and a
-/// label's side to make its lines run further); and the reactions up in it, to drag about
+/// label's side to make its lines run further); and the reactions up in it, to drag about and size by their corner
 struct OverlayHandles: View {
     @Environment(Studio.self) private var studio
     let target: String
     @AppStorage("sceneTab.v2") private var sceneTab: SceneTab = .picture
     @AppStorage("introTab.v2") private var introTab: IntroTab = .words
     @State private var drag: Grab?
-    /// a reaction being dragged: its place in the list, and where it was
-    @State private var moving: (i: Int, x: Double, y: Double, moved: Bool)?
+    /// a reaction being dragged (or sized, by its corner)
+    @State private var moving: Held?
+    /// the reaction under the pointer, for its corner
+    @State private var over: Int?
     @State private var hover = false
     private let stills = Stills.shared
 
@@ -626,7 +628,15 @@ struct OverlayHandles: View {
     struct ReactionSpot {
         let i: Int
         let x: Double, y: Double
+        /// its box (fractions of the frame) and its longer side (px), as big as it is now
+        let w: Double, h: Double, size: Double
         let rect: CGRect
+    }
+
+    private struct Held {
+        let spot: ReactionSpot
+        let resize: Bool
+        var moved = false
     }
 
     private var list: OverlayList? {
@@ -644,10 +654,15 @@ struct OverlayHandles: View {
             ZStack(alignment: .topLeading) {
                 Color.clear
                 ForEach(spots, id: \.i) { r in
+                    let held = moving?.spot.i == r.i
                     Rectangle()
-                        .strokeBorder(moving?.i == r.i ? Theme.pink : Theme.ink.opacity(hover ? 0.22 : 0), lineWidth: 1)
+                        .strokeBorder(held ? Theme.pink : Theme.ink.opacity(over == r.i ? 0.4 : hover ? 0.22 : 0), lineWidth: 1)
                         .frame(width: max(1, r.rect.width), height: max(1, r.rect.height))
                         .offset(x: r.rect.minX, y: r.rect.minY)
+                    if held || over == r.i {
+                        Rectangle().fill(Theme.pink).frame(width: 8, height: 8)
+                            .offset(x: r.rect.maxX - 4, y: r.rect.maxY - 4)
+                    }
                 }
                 ForEach(boxes, id: \.i) { b in
                     let on = b.i == picked
@@ -686,7 +701,7 @@ struct OverlayHandles: View {
 
     /// what's being moved and where it is now, for the guides
     private func dragged(_ boxes: [Box], _ spots: [ReactionSpot]) -> (Double, Double)? {
-        if let m = moving, m.moved, let r = spots.first(where: { $0.i == m.i }) { return (r.x, r.y) }
+        if let m = moving, m.moved, !m.resize, let r = spots.first(where: { $0.i == m.spot.i }) { return (r.x, r.y) }
         if let d = drag, d.moved, !d.resize, let b = boxes.first(where: { $0.i == d.i }) { return (b.x, b.y) }
         return nil
     }
@@ -696,18 +711,32 @@ struct OverlayHandles: View {
         return studio.scene(id)
     }
 
-    /// the reactions up in the picture: where each sits (its own spot from the plan, so it follows the drag
-    /// before the picture catches up) and its box as the preview drew it
+    /// the reactions up in the picture: where each sits and how big, from the plan where it has its own (so
+    /// it follows the drag before the picture catches up), else as the preview drew it
     private func spots(_ size: CGSize) -> [ReactionSpot] {
         guard let scene, stills.shown == target else { return [] }
         let list = ReactionsSection.items(scene.wrappedValue)
         return stills.reactions.compactMap { b in
             guard list.indices.contains(b.i) else { return nil }
+            let o = list[b.i]
             var x = b.x, y = b.y
-            if let w = list[b.i]["where"]?.doubles, w.count == 2 { (x, y) = (w[0], w[1]) }
-            let r = CGRect(x: (x - b.w / 2) * size.width, y: (y - b.h / 2) * size.height, width: b.w * size.width, height: b.h * size.height)
-            return ReactionSpot(i: b.i, x: x, y: y, rect: r)
+            let own = o["where"]?.doubles.flatMap { $0.count == 2 ? $0 : nil }
+            if let own { (x, y) = (own[0], own[1]) }
+            let drawn = b.size ?? ReactionsSection.usual
+            var k = 1.0                                // its size now, against the picture's
+            if let n = o.num("size"), drawn > 0, let px = b.px, px > 0 { k = own != nil ? n / drawn : n / px }
+            let w = b.w * k, h = b.h * k
+            let r = CGRect(x: (x - w / 2) * size.width, y: (y - h / 2) * size.height, width: w * size.width, height: h * size.height)
+            return ReactionSpot(i: b.i, x: x, y: y, w: w, h: h, size: drawn * k, rect: r)
         }
+    }
+
+    /// a reaction's corner (to size it) or the reaction (to move it) at p; never over the picked overlay's handles
+    private func reaction(at p: CGPoint, _ boxes: [Box], _ spots: [ReactionSpot]) -> (ReactionSpot, corner: Bool)? {
+        if onHandle(p, boxes) { return nil }
+        if let r = spots.last(where: { hypot(p.x - $0.rect.maxX, p.y - $0.rect.maxY) < 12 }) { return (r, true) }
+        if let r = spots.last(where: { $0.rect.contains(p) }) { return (r, false) }
+        return nil
     }
 
     /// on the picked overlay's corner or a label's side
@@ -750,20 +779,29 @@ struct OverlayHandles: View {
 
     private func changed(_ v: DragGesture.Value, _ size: CGSize, _ boxes: [Box], _ spots: [ReactionSpot]) {
         guard let list else { return }
-        if drag == nil, moving == nil, !onHandle(v.startLocation, boxes),
-           let r = spots.last(where: { $0.rect.contains(v.startLocation) }) {   // a reaction (they're on top)
+        if drag == nil, moving == nil, let (r, corner) = reaction(at: v.startLocation, boxes, spots) {   // (they're on top)
             withAnimation(Motion.snappy) { stills.picked[target] = nil; sceneTab = .extras }
-            moving = (r.i, r.x, r.y, false)
+            moving = Held(spot: r, resize: corner)
         }
         if var m = moving {
             if !m.moved && hypot(v.translation.width, v.translation.height) < 2 { return }
             m.moved = true
             moving = m
-            var x = m.x + v.translation.width / size.width
-            var y = m.y + v.translation.height / size.height
-            if abs(x - 0.5) < 0.015 { x = 0.5 }                // snaps to the middle
-            if abs(y - 0.5) < 0.009 { y = 0.5 }
-            if let scene { ReactionsSection.move(scene, m.i, x: x, y: y) }
+            guard let scene else { return }
+            let r = m.spot
+            if m.resize {                                      // its corner: bigger or smaller, about its middle
+                let W = Double(size.width), H = Double(size.height)
+                let dx: Double = 2 * abs(Double(v.location.x) - r.x * W) / max(1, r.w * W)
+                let dy: Double = 2 * abs(Double(v.location.y) - r.y * H) / max(1, r.h * H)
+                let f = max(dx, dy)
+                ReactionsSection.resize(scene, r.i, size: r.size * f, x: r.x, y: r.y)
+            } else {
+                var x = r.x + v.translation.width / size.width
+                var y = r.y + v.translation.height / size.height
+                if abs(x - 0.5) < 0.015 { x = 0.5 }            // snaps to the middle
+                if abs(y - 0.5) < 0.009 { y = 0.5 }
+                ReactionsSection.move(scene, r.i, x: x, y: y, drawn: r.size)
+            }
             return
         }
         if drag == nil {
@@ -828,9 +866,11 @@ struct OverlayHandles: View {
     }
 
     private func cursor(_ phase: HoverPhase, _ size: CGSize, _ boxes: [Box], _ spots: [ReactionSpot]) {
-        guard case .active(let p) = phase else { NSCursor.arrow.set(); return }
-        if !onHandle(p, boxes), spots.contains(where: { $0.rect.contains(p) }) {
-            NSCursor.openHand.set()
+        guard case .active(let p) = phase else { NSCursor.arrow.set(); if over != nil { over = nil }; return }
+        let r = reaction(at: p, boxes, spots)
+        if over != r?.0.i { withAnimation(Motion.quick) { over = r?.0.i } }
+        if let r {
+            (r.corner ? NSCursor.crosshair : NSCursor.openHand).set()
         } else if let sel = stills.picked[target], let b = boxes.first(where: { $0.i == sel }), hypot(p.x - b.rect.maxX, p.y - b.rect.maxY) < 12 {
             NSCursor.crosshair.set()
         } else if let sel = stills.picked[target], let b = boxes.first(where: { $0.i == sel }), onSide(p, b) {

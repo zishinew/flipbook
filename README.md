@@ -283,7 +283,9 @@ on its own. `enter` `"slide"` slides it in from the nearest side of the frame an
 there. `beats` holds it that long instead of the sound's length (dragging the window's end sets it). It goes under the FL picture (in the biggest empty space below it for as long as it's up, shrunk
 to fit if that's tight), so it never covers the notes. Each one is a little different: a bit bigger or smaller, pushed toward the left or right,
 higher or lower in the space, tilted its own way. `where` puts it in the middle, top, left or right instead, or `[x, y]`: its middle
-just there, as fractions of the frame (**Where I put it** in the app, or drag it about on the preview). `rotate` turns it to that many degrees, clockwise,
+just there, as fractions of the frame (**Where I put it** in the app, or drag it about on the preview). `size` is its
+longer side in px (540 is the usual), just that instead of a little bigger or smaller its own way (**Size**, or drag its
+corner on the preview). `rotate` turns it to that many degrees, clockwise,
 instead of its own lean. `at` is in beats from the start of the scene's music (4 = bar 2). The library is
 `fltut/assets/reactions/`: a `.wav` and a picture (`.png`, `.jpg`, `.webp`, `.gif`) with the same name; drop in a
 pair to add one. `image` / `sound` on a reaction use your own file instead.

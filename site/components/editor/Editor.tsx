@@ -9,7 +9,7 @@ import { channelName, duplicate, estimateSeconds, ints, kindName, newScene, num,
 import { IntroEditor } from "./IntroEditor";
 import { ListenBar, PreviewPane, loadingNote, useListen, type Handles, type PreviewControls } from "./Preview";
 import { OverlaysSection, overlayItems, storeOverlays } from "./Overlays";
-import { moveReaction, reactionItems, ReactionsSection } from "./Reactions";
+import { moveReaction, reactionItems, ReactionsSection, resizeReaction } from "./Reactions";
 import { stop, useLoading } from "./studio";
 import { SceneEditor, type SceneTab } from "./SceneEditor";
 import { DEFAULT_ACCENT, SettingsEditor } from "./SettingsEditor";
@@ -123,7 +123,8 @@ export function Editor({
         onMove: (i, o) => setScene(scene.id, storeOverlays(scene.d, "overlays", items.map((x, k) => (k === i ? o : x)))),
         reactions: {
           items: reactionItems(scene.d),
-          onMove: (i, x, y) => setScene(scene.id, moveReaction(scene.d, i, x, y)),
+          onMove: (i, x, y, drawn) => setScene(scene.id, moveReaction(scene.d, i, x, y, drawn)),
+          onSize: (i, size, x, y) => setScene(scene.id, resizeReaction(scene.d, i, size, x, y)),
           onGrab: () => setTab("extras"),
         },
       };

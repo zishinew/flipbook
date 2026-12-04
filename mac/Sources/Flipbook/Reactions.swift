@@ -139,8 +139,9 @@ struct ReactionsSection: View {
         }
     }
 
-    /// where it sits and how it's turned: one of fltut's spots (under the picture finds the free space
-    /// there), or just where you put it, by its middle; turned to an angle, or leaning its own way
+    /// where it sits, how big and how it's turned: one of fltut's spots (under the picture finds the free
+    /// space there), or just where you put it, by its middle; a size, or its own; turned to an angle, or
+    /// leaning its own way
     @ViewBuilder
     private func spot(_ i: Int, _ r: Dict) -> some View {
         let own = r["where"]?.doubles.flatMap { $0.count == 2 ? $0 : nil }
@@ -165,6 +166,19 @@ struct ReactionsSection: View {
                 ValueSlider(value: place(i, own, 1), range: -25...125, step: 0.5, defaultValue: 50,
                             format: { along($0, "top", "bottom") })
             }
+        }
+        let sized = r.num("size")
+        Field(label: "Size", help: "Against the usual. Until it's sized, each one is a little bigger or smaller its own way") {
+            HStack(spacing: 12) {
+                ValueSlider(value: Binding(get: { (sized ?? Self.usual) / Self.usual * 100 },
+                                           set: { v in update(i) { $0["size"] = .number((Self.usual * v / 100).rounded()) } }),
+                            range: 20...200, step: 1, format: { sized == nil ? "its own size" : "\(Int($0.rounded()))%" })
+                if sized != nil {
+                    ResetButton(help: "Back to its own size") { update(i) { $0.removeValue(forKey: "size") } }
+                        .transition(.opacity)
+                }
+            }
+            .animation(Motion.quick, value: sized == nil)
         }
         let turned = r.num("rotate")
         Field(label: "Turn", help: "Degrees, clockwise. Until it's turned, each one leans a little its own way") {
@@ -243,13 +257,31 @@ struct ReactionsSection: View {
         else { d.wrappedValue["reactions"] = .array(list.map { .object($0) }) }
     }
 
-    /// put one where you dragged it on the preview (its middle, as fractions of the frame)
-    static func move(_ d: Binding<Dict>, _ i: Int, x: Double, y: Double) {
+    /// put one where you dragged it on the preview (its middle, as fractions of the frame); with no size of its
+    /// own, it keeps the size it was drawn (`drawn`, px), so it doesn't jump
+    static func move(_ d: Binding<Dict>, _ i: Int, x: Double, y: Double, drawn: Double? = nil) {
         var list = items(d.wrappedValue)
         guard list.indices.contains(i) else { return }
         list[i]["where"] = .array([.number(round3(min(1.25, max(-0.25, x)))), .number(round3(min(1.25, max(-0.25, y))))])
+        if let drawn, list[i]["size"] == nil { list[i]["size"] = .number(min(maxSize, max(minSize, drawn)).rounded()) }
         store(list, d)
     }
+
+    /// its size from its corner on the preview (its longer side, px); one under the picture stays just where it
+    /// is (`x`, `y`), else it'd shrink back to fit the space
+    static func resize(_ d: Binding<Dict>, _ i: Int, size: Double, x: Double, y: Double) {
+        var list = items(d.wrappedValue)
+        guard list.indices.contains(i) else { return }
+        list[i]["size"] = .number(min(maxSize, max(minSize, size)).rounded())
+        let w = list[i].str("where") ?? "below"
+        if list[i]["where"]?.doubles?.count != 2, w == "below" || w == "bottom" {
+            list[i]["where"] = .array([.number(round3(x)), .number(round3(y))])
+        }
+        store(list, d)
+    }
+
+    /// a reaction's size (its longer side, px): fltut's usual, and as small and big as it goes here
+    static let usual = 540.0, minSize = 108.0, maxSize = 1080.0
 
     private func update(_ i: Int, _ f: (inout Dict) -> Void) {
         var list = items

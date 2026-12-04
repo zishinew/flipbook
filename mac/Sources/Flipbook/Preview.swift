@@ -389,13 +389,16 @@ struct OverlayBox: Decodable, Hashable {
     let on: Bool
 }
 
-/// a reaction up in the picture: its place in the scene's list, its middle and its box, tilt and all (fractions of the frame)
+/// a reaction up in the picture: its place in the scene's list, its middle and its box, tilt and all (fractions of the
+/// frame), and its size (its longer side in px) as planned and as it's drawn
 struct ReactionBox: Decodable, Hashable {
     let i: Int
     let x: Double
     let y: Double
     let w: Double
     let h: Double
+    let px: Double?
+    let size: Double?
 }
 
 // MARK: the pane

@@ -13,7 +13,8 @@ On a scene: "reactions": [{"name", "at", "beats", "enter", "image", "sound", "db
   where  "below" (default: in the free space under the FL picture, never over the notes), "center",
          "top", "left", "right", or [x, y] as fractions of the frame (its middle, just there)
   rotate degrees, clockwise, it rests at (default: each one leans a little its own way)
-  size   the picture's longer side in px (default 540; each one varies a little around it)
+  size   the picture's longer side in px (default 540, each one a little bigger or smaller around it;
+         set, just that)
   duck   dB the music dips under the sound (default 3)
 "reaction": "name" is the short form of one reaction one bar in.
 
@@ -187,6 +188,9 @@ class Reaction:
         self.vary = float(rng.uniform(*VARY))
         self.side = float(rng.choice([-1, 1]) * rng.uniform(0.35, 1.0)) if rng.random() < 0.8 else float(rng.uniform(-0.3, 0.3))
         self.drop = float(rng.uniform(0, 1))
+        if spec.get("size") is not None:               # sized: just that
+            self.vary = 1.0
+        self.px = float(spec.get("size") or SIZE)
         self.drawings = []
         if spec.get("image"):
             pic = Image.open(spec["image"])
@@ -342,7 +346,8 @@ def draw(scene, lt: float, frame: np.ndarray) -> np.ndarray:
 
 def boxes(scene, lt: float) -> list[dict]:
     """for the app's preview, to drag them about: each reaction that's up at lt, its place in the scene's
-    list and where it sits at rest (its middle, and its box, tilt and all, as fractions of the frame)"""
+    list, where it sits at rest (its middle, and its box, tilt and all, as fractions of the frame) and how
+    big it's drawn (its `size`, as it comes out)"""
     from .views import H, W
     out = []
     for r in getattr(scene, "reactions", ()):
@@ -351,7 +356,8 @@ def boxes(scene, lt: float) -> list[dict]:
         cx, cy = r._centre(W, H)
         w, h = r.size()
         k = r.vary if r.fit is None else r.fit
-        out.append({"i": r.index, "x": round(cx / W, 5), "y": round(cy / H, 5), "w": round(w * k / W, 5), "h": round(h * k / H, 5)})
+        out.append({"i": r.index, "x": round(cx / W, 5), "y": round(cy / H, 5), "w": round(w * k / W, 5), "h": round(h * k / H, 5),
+                    "px": r.px, "size": round(r.px * k, 1)})        # (its size as planned, and as it's drawn)
     return out
 
 

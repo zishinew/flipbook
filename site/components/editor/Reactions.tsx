@@ -37,12 +37,28 @@ function store(d: Dict, list: Dict[]): Dict {
 
 export { items as reactionItems };
 
-/** put one where you dragged it on the preview (its middle, as fractions of the frame) */
-export function moveReaction(d: Dict, i: number, x: number, y: number): Dict {
+/** a reaction's size (its longer side, px): fltut's usual, and as small and big as it goes here */
+export const REACTION_SIZE = { usual: 540, min: 108, max: 1080 };
+const px = (v: number) => Math.round(Math.min(REACTION_SIZE.max, Math.max(REACTION_SIZE.min, v)));
+
+/** put one where you dragged it on the preview (its middle, as fractions of the frame); with no size of its
+ * own, it keeps the size it was drawn (`drawn`, px), so it doesn't jump */
+export function moveReaction(d: Dict, i: number, x: number, y: number, drawn?: number): Dict {
   const list = items(d);
   if (!list[i]) return d;
   const c = (v: number) => Math.round(Math.min(1.25, Math.max(-0.25, v)) * 1000) / 1000;
-  return store(d, list.map((r, k) => (k === i ? { ...r, where: [c(x), c(y)] } : r)));
+  const sized = (r: Dict) => (drawn !== undefined && typeof r.size !== "number" ? { ...r, size: px(drawn) } : r);
+  return store(d, list.map((r, k) => (k === i ? sized({ ...r, where: [c(x), c(y)] }) : r)));
+}
+
+/** its size from its corner on the preview (its longer side, px); one under the picture stays just where it is
+ * (`x`, `y`), else it'd shrink back to fit the space */
+export function resizeReaction(d: Dict, i: number, size: number, x: number, y: number): Dict {
+  const list = items(d);
+  if (!list[i]) return d;
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  const below = (r: Dict) => !Array.isArray(r.where) && (r.where === undefined || r.where === "below" || r.where === "bottom");
+  return store(d, list.map((r, k) => (k === i ? { ...r, size: px(size), ...(below(r) ? { where: [r3(x), r3(y)] } : {}) } : r)));
 }
 
 /** the preview of the scene: where it is (seconds into the scene), and taking it to a moment */
@@ -139,6 +155,7 @@ function Row({ i, r, d, info, preview, update, onRemove }: { i: number; r: Dict;
       return { ...x, where: p };
     });
   const turned = typeof r.rotate === "number" ? r.rotate : null;
+  const sized = typeof r.size === "number" ? r.size : null;
   const without = (r: Dict, k: string) => Object.fromEntries(Object.entries(r).filter(([x]) => x !== k));
   return (
     <div className="flex flex-col gap-4">
@@ -283,6 +300,25 @@ function Row({ i, r, d, info, preview, update, onRemove }: { i: number; r: Dict;
           </Field>
         </>
       )}
+      <Field label="Size" help="Against the usual. Until it's sized, each one is a little bigger or smaller its own way.">
+        <div className="flex flex-wrap items-center gap-x-5">
+          <div className="min-w-[260px] flex-1">
+            <Slider
+              value={((sized ?? REACTION_SIZE.usual) / REACTION_SIZE.usual) * 100}
+              min={20}
+              max={200}
+              step={1}
+              format={(v) => (sized === null ? "its own size" : `${Math.round(v)}%`)}
+              onChange={(v) => update((x) => (v === undefined ? without(x, "size") : { ...x, size: Math.round((REACTION_SIZE.usual * v) / 100) }))}
+            />
+          </div>
+          {sized !== null && (
+            <button type="button" className={textButton} onClick={() => update((x) => without(x, "size"))}>
+              Its own size
+            </button>
+          )}
+        </div>
+      </Field>
       <Field label="Turn" help="Degrees, clockwise. Until it's turned, each one leans a little its own way.">
         <div className="flex flex-wrap items-center gap-x-5">
           <div className="min-w-[260px] flex-1">

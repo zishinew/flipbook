@@ -262,8 +262,9 @@ type Decoded = { path: string; data: ArrayBuffer; raw: boolean };
 export type StillRequest = { scene: Dict; intro: boolean; last: boolean; at: number | null; width: number };
 /** where an overlay sits on a still: its middle and size, fractions of the frame */
 export type OverlayBox = { i: number; x: number; y: number; w: number; h: number; on: boolean };
-/** a reaction up in the picture: its place in the scene's list, its middle and its box, tilt and all (fractions of the frame) */
-export type ReactionBox = { i: number; x: number; y: number; w: number; h: number };
+/** a reaction up in the picture: its place in the scene's list, its middle and its box, tilt and all (fractions of the
+ * frame), and its size (its longer side in px) as planned and as it's drawn */
+export type ReactionBox = { i: number; x: number; y: number; w: number; h: number; px?: number; size?: number };
 export type Still = { url: string; at: number; end: number; bar_sec: number; overlays: OverlayBox[]; reactions?: ReactionBox[]; ms: number };
 export type VoiceSpectrum = { lo: number; hi: number; db: number[]; seconds: number; env: number[] };
 

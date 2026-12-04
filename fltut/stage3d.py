@@ -241,7 +241,8 @@ def _audio_wave(st: Stage, proj, clip, sample, x0, x1, yb, yt, cols_per_bar=64):
         return
     SR = 44100
     mono = sample.mean(axis=1) if sample.ndim == 2 else sample
-    start = 0.0 if math.isnan(clip.start_off) or clip.start_off <= 0 else clip.start_off / 1000
+    from .audio import clip_start
+    start = clip_start(proj, clip)
     dur = proj.ticks_to_sec(clip.length)
     seg = mono[int(start * SR):int((start + dur) * SR)]
     if len(seg) < 16:

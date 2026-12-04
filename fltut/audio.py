@@ -31,6 +31,7 @@ def ffmpeg_bin() -> str:
 
 
 _cache: dict = {}
+_scales: dict = {}     # sample key / (project, channel) -> stretched length / recorded length
 
 
 def load_audio(path: str) -> np.ndarray:
@@ -80,17 +81,28 @@ def channel_sample(proj: Project, ch) -> np.ndarray | None:
     if not path:
         return None
     key = (path, round(proj.tempo, 4), round(ch.stretch_beats, 4), ch.stretch_cents, ch.stretch_mode)
-    if key in _cache:
-        return _cache[key]
-    a = load_audio(path)
-    speed = 1.0
-    if ch.stretch_beats > 0 and len(a):
-        speed = (len(a) / SR) / (ch.stretch_beats * 60.0 / proj.tempo)
-    if not (0.05 < speed < 20):
+    if key not in _cache:
+        a = load_audio(path)
         speed = 1.0
-    out = stretch_audio(a, speed, ch.stretch_cents, keep_pitch=ch.stretch_mode != 0)
-    _cache[key] = out
-    return out
+        if ch.stretch_beats > 0 and len(a):
+            speed = (len(a) / SR) / (ch.stretch_beats * 60.0 / proj.tempo)
+        if not (0.05 < speed < 20):
+            speed = 1.0
+        out = stretch_audio(a, speed, ch.stretch_cents, keep_pitch=ch.stretch_mode != 0)
+        _cache[key] = out
+        _scales[key] = len(out) / len(a) if len(a) else 1.0
+    _scales[(proj.path, ch.index)] = _scales.get(key, 1.0)
+    return _cache[key]
+
+
+def clip_start(proj: Project, clip) -> float:
+    """Seconds into channel_sample()'s sound where an audio clip starts playing. FL keeps the clip's
+    start offset in ms of the sample as recorded, before the channel's time stretch, so it stretches
+    with it (a 144 bpm sample played at 150 starts 144/150 as far in)."""
+    off = clip.start_off
+    if math.isnan(off) or off <= 0:
+        return 0.0
+    return off / 1000 * _scales.get((proj.path, clip.ref), 1.0)
 
 
 def write_wav(path: str, a: np.ndarray) -> None:
@@ -230,8 +242,7 @@ def render_audio_clip(proj: Project, ch_index: int, sample: np.ndarray, length: 
     for clip in proj.clips:
         if clip.kind != "channel" or clip.ref != ch_index or clip.muted:
             continue
-        start_ms = clip.start_off if clip.start_off and clip.start_off > 0 and not math.isnan(clip.start_off) else 0.0
-        s0 = int(start_ms / 1000 * SR)
+        s0 = int(clip_start(proj, clip) * SR)
         dur = int(proj.ticks_to_sec(clip.length) * SR)
         seg = sample[s0:s0 + dur]
         _place(out, seg, int(proj.ticks_to_sec(clip.pos) * SR))

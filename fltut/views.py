@@ -23,7 +23,7 @@ from PIL import Image
 from . import boil as B
 from . import motion as M
 from . import style as S
-from .audio import SR
+from .audio import SR, clip_start
 from .flp import Project
 
 W, H = 1080, 1920
@@ -824,7 +824,7 @@ class PlaylistView(SceneView):
             if cb1 < self.b0 or cb0 > self.b1:
                 continue
             x0, x1 = int(round(self._bx(cb0))) + 2, int(round(self._bx(cb1))) - 2
-            if x1 - x0 < 3:
+            if x1 - x0 < 3 or x1 <= 0 or x0 >= sw:        # (one that ends right at the strip's edge too)
                 continue
             body = np.ones((self.rh, x1 - x0), F32)
             if clip.kind == "pattern":
@@ -868,7 +868,7 @@ class PlaylistView(SceneView):
         if a is None:
             return
         p = self.proj
-        start = 0.0 if math.isnan(clip.start_off) or clip.start_off <= 0 else clip.start_off / 1000
+        start = clip_start(p, clip)
         dur = p.ticks_to_sec(clip.length)
         seg = mono_of(a[int(start * SR):int((start + dur) * SR)])
         cw = body.shape[1]

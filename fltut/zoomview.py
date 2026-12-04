@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw
 
 from . import motion as M
 from . import style as S
-from .audio import SR
+from .audio import SR, clip_start
 from .camview import AIM_BEATS, QUICK_BLUR, _smooth
 from .views import Playhead, PlaylistView, Row, clip_colours, clip_ref, clip_wave, mono_of, slide_x, wave_cols
 
@@ -250,7 +250,7 @@ class ZoomPlaylistView(PlaylistView):
         if a is None:
             return None
         p = self.proj
-        start = 0.0 if math.isnan(clip.start_off) or clip.start_off <= 0 else clip.start_off / 1000
+        start = clip_start(p, clip)
         dur = p.ticks_to_sec(clip.length)
         seg = mono_of(a[int(start * SR):int((start + dur) * SR)])
         if dur <= 0 or len(seg) == 0:

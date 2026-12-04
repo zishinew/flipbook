@@ -334,7 +334,8 @@ sized to cover as much of the page as Ziova at the same size. Whether it peeks a
 
 **Audio clips and samples play like FL**: each channel's time-stretch length and pitch knob are read from
 the project, so transitions, tags and loops that FL stretches to the project tempo land exactly where FL puts
-them. Scene windows start on phrase boundaries; "final beat!" starts on the hardest drop and lands exactly
+them. A clip cut from the middle of a stretched sample starts where FL's does: its offset is in the sample's own
+time, stretched with it (`audio.clip_start`). Scene windows start on phrase boundaries; "final beat!" starts on the hardest drop and lands exactly
 on the bar where the drum clip's loop would restart.
 
 **Intro voice lines** live in `fltut/voices/`. The hook text picks the file whose name ends with it

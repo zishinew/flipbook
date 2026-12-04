@@ -3,7 +3,8 @@ import AVFoundation
 /// A preview clip that plays while it's still being made (PanePlayer). The preview's workers draw
 /// the clip in short parts, in time order, each encoded on its own; the soundtrack goes in first,
 /// then each part as it's done. Playing starts once the drawing won't fall behind, and holds (the
-/// sound too) if a part is late, so the picture and the sound never drift apart.
+/// sound too) if a part is late, so the picture and the sound never drift apart. What's in can be
+/// skipped through (seek); a spot that isn't drawn yet waits for the drawing.
 @MainActor
 final class StreamPlayer {
     let layer = AVSampleBufferDisplayLayer()
@@ -23,6 +24,11 @@ final class StreamPlayer {
     private var format: CMVideoFormatDescription?
     /// the video read so far reaches this far (seconds)
     private var through: Double = 0
+    /// every part's pictures read so far, and the whole soundtrack: kept to play again from anywhere
+    private var shots: [[CMSampleBuffer]] = []
+    private var soundAll: [CMSampleBuffer] = []
+    /// where it plays from since the last seek (seconds): what's read goes in from there on
+    private var from: Double = 0
     /// read, waiting for the renderers to take them
     private var videoQueue: [CMSampleBuffer] = []
     private var soundQueue: [CMSampleBuffer] = []
@@ -77,7 +83,8 @@ final class StreamPlayer {
         Task {
             let bufs = await Self.sound(audio)
             guard g == self.gen else { return }
-            self.soundQueue += bufs
+            self.soundAll = bufs
+            self.soundQueue += self.sound(from: self.from)
             self.soundIn = true
             self.feed()
             self.check()
@@ -111,6 +118,27 @@ final class StreamPlayer {
         if started { sync.setRate(0, time: sync.currentTime()) }
     }
 
+    /// on to `t` (seconds): what's drawn plays from there (each part starts on a key frame: its
+    /// pictures before t are decoded, not shown); further on than that, it waits for the drawing
+    func seek(_ t: Double) {
+        guard started, !ended else { return }
+        let t = min(max(0, t), max(0, duration - 1 / Double(fps)))
+        from = t
+        let video = layer.sampleBufferRenderer
+        if asking.video { video.stopRequestingMediaData() }
+        if asking.sound { sound.stopRequestingMediaData() }
+        asking = (false, false)
+        video.flush(removingDisplayedImage: false, completionHandler: nil)
+        sound.flush()
+        videoQueue = shots.flatMap { pictures($0, from: t) }
+        soundQueue = sound(from: t)
+        holding = wanted
+        sync.setRate(0, time: CMTime(seconds: t, preferredTimescale: 6000))
+        feed()
+        check()
+        onTime?(t)
+    }
+
     /// everything let go (the layer keeps no picture)
     func stop() {
         gen += 1
@@ -125,6 +153,9 @@ final class StreamPlayer {
         sound.flush()
         videoQueue = []
         soundQueue = []
+        shots = []
+        soundAll = []
+        from = 0
         soundIn = false
         parts = [:]
         next = 0
@@ -151,7 +182,8 @@ final class StreamPlayer {
             let (bufs, format) = await Self.pictures(p.url, from: p.f0, fps: fps, format: last)
             guard g == self.gen else { return }
             self.format = format
-            self.videoQueue += bufs
+            self.shots.append(bufs)
+            self.videoQueue += self.pictures(bufs, from: self.from)
             self.through = Double(p.f1) / Double(fps)
             self.next += 1
             self.reading = false
@@ -200,6 +232,48 @@ final class StreamPlayer {
             holding = true
             sync.setRate(0, time: sync.currentTime())
         }
+    }
+
+    /// a part's pictures to play from `t` on: none if it's over by then, and those before t (from its
+    /// key frame) decoded but not shown
+    private func pictures(_ bufs: [CMSampleBuffer], from t: Double) -> [CMSampleBuffer] {
+        let cut = Int((t * Double(fps)).rounded(.down))
+        guard let last = bufs.last, frame(last) >= cut else { return [] }
+        return bufs.map { sb in
+            guard frame(sb) < cut else { return sb }
+            var copy: CMSampleBuffer?
+            guard CMSampleBufferCreateCopy(allocator: kCFAllocatorDefault, sampleBuffer: sb, sampleBufferOut: &copy) == noErr,
+                  let copy, !copy.sampleAttachments.isEmpty else { return sb }
+            if !sb.sampleAttachments.isEmpty, sb.sampleAttachments[0][.notSync] != nil { copy.sampleAttachments[0][.notSync] = true }
+            copy.sampleAttachments[0][.doNotDisplay] = true
+            return copy
+        }
+    }
+
+    private func frame(_ sb: CMSampleBuffer) -> Int {
+        Int((sb.presentationTimeStamp.seconds * Double(fps)).rounded())
+    }
+
+    /// the soundtrack from `t` on (the second it's in, cut to start right at t)
+    private func sound(from t: Double) -> [CMSampleBuffer] {
+        guard t > 0 else { return soundAll }
+        var out: [CMSampleBuffer] = []
+        for sb in soundAll {
+            let s = sb.presentationTimeStamp.seconds, d = sb.duration.seconds
+            if s >= t { out.append(sb); continue }
+            guard d.isFinite, s + d > t else { continue }
+            let n = CMSampleBufferGetNumSamples(sb)
+            let k = min(n - 1, max(0, Int((t - s) / d * Double(n))))
+            var cut: CMSampleBuffer?
+            if CMSampleBufferCopySampleBufferForRange(allocator: kCFAllocatorDefault, sampleBuffer: sb,
+                                                      sampleRange: CFRange(location: k, length: n - k),
+                                                      sampleBufferOut: &cut) == noErr, let cut {
+                out.append(cut)
+            } else {
+                out.append(sb)
+            }
+        }
+        return out
     }
 
     /// what's read goes to the renderers as they're ready for it

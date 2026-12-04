@@ -327,6 +327,8 @@ struct FlatSlider: View {
     @Binding var value: Double
     var range: ClosedRange<Double>
     var step: Double? = nil
+    /// a drag starts (true) and ends (false)
+    var onDrag: ((Bool) -> Void)? = nil
     @State private var hover = false
     @State private var dragging = false
 
@@ -347,8 +349,11 @@ struct FlatSlider: View {
             .frame(width: w, height: 20)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { v in dragging = true; set(Double(v.location.x / w)) }
-                .onEnded { _ in dragging = false })
+                .onChanged { v in
+                    if !dragging { dragging = true; onDrag?(true) }
+                    set(Double(v.location.x / w))
+                }
+                .onEnded { _ in dragging = false; onDrag?(false) })
             .onContinuousHover {
                 if case .active = $0 { hover = true; NSCursor.pointingHand.set() } else { hover = false; NSCursor.arrow.set() }
             }

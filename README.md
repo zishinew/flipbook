@@ -133,7 +133,8 @@ decoding the audio and video and encoding the MP4. On a Mac, the app:
      beat; the intro counts seconds up to the drop). **▶** plays it right there with sound: it makes a
      quick video of the scene (720p, 30 fps, a rougher boil, a lighter motion blur, the fastest encoder; the
      intro stops two bars after the drop) and plays it in the frame while the rest is still being drawn, once
-     the drawing will stay ahead (usually under a second). It has its own line to scrub and a mute button.
+     the drawing will stay ahead (usually under a second). It has its own line to scrub, even while it's still being drawn (a
+     spot not drawn yet waits for it), and a mute button.
      Pressed again before it starts, it stops. A second after you stop editing, the clip of what you're
      looking at is made in the background (on two cores; any edit stops it), so ▶ usually starts at once.
      The clip is kept until you change the scene, so playing it again is instant; an edit puts the picture back. Behind the picture,

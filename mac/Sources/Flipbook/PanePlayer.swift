@@ -35,6 +35,9 @@ final class PanePlayer {
             UserDefaults.standard.set(muted, forKey: "previewMuted")
         }
     }
+    /// the playbar's being dragged (and whether it was playing before)
+    @ObservationIgnored private var scrubbing = false
+    @ObservationIgnored private var resume = false
     @ObservationIgnored private var ticker: Any?
     @ObservationIgnored private var ended: NSObjectProtocol?
 
@@ -44,7 +47,7 @@ final class PanePlayer {
         player.actionAtItemEnd = .pause
         ticker = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
             MainActor.assumeIsolated {
-                guard let self, !self.streaming else { return }
+                guard let self, !self.streaming, !self.scrubbing else { return }
                 self.time = t.seconds.isFinite ? t.seconds : 0
                 self.playing = self.player.rate != 0
             }
@@ -57,7 +60,7 @@ final class PanePlayer {
         }
         stream.mayStart = { [weak self] in self?.mayStart?() ?? true }
         stream.onTime = { [weak self] t in
-            guard let self, self.streaming else { return }
+            guard let self, self.streaming, !self.scrubbing else { return }
             self.time = t
             self.playing = self.stream.playing
         }
@@ -159,16 +162,35 @@ final class PanePlayer {
         playing = false
     }
 
-    /// (while it's still being made, once the file's in: the file takes over from there)
+    /// (while it's still being made: through what's drawn, or waiting for the drawing further on; once
+    /// the file's in, the file takes over from there)
     func seek(_ t: Double) {
+        let t = min(max(0, t), max(0, duration))
         if streaming {
-            guard url != nil else { return }
+            guard url != nil else {
+                stream.seek(t)
+                time = t
+                return
+            }
             let was = stream.playing
             endStream()
             if was { player.play() }
         }
         time = t
         player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    /// dragging the playbar: it holds still under your hand, and plays on from where you let go
+    func scrub(_ on: Bool) {
+        guard on != scrubbing else { return }
+        if on {
+            resume = streaming ? stream.wanted : playing      // (playing, or waiting a moment for the drawing)
+            pause()
+            scrubbing = true
+        } else {
+            scrubbing = false
+            if resume { play() }
+        }
     }
 
     /// back to the picture (the clip stays for next time)

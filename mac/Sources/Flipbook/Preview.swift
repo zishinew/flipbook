@@ -476,7 +476,8 @@ struct PreviewPane: View {
             PanePlayButton(target: target)
             VStack(alignment: .leading, spacing: 6) {
                 if clip {
-                    FlatSlider(value: Binding(get: { pp.time }, set: { pp.seek($0) }), range: 0...max(0.01, pp.duration))
+                    FlatSlider(value: Binding(get: { pp.time }, set: { pp.seek($0) }), range: 0...max(0.01, pp.duration),
+                               onDrag: { pp.scrub($0) })
                     HStack(spacing: 8) {
                         Text(clock(pp.time)).font(Theme.font(11, .medium)).monospacedDigit().foregroundStyle(Theme.ink)
                         Spacer()

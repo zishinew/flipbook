@@ -191,7 +191,7 @@ export function SectionPane({
           </div>
         ) : (
           <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2">
-            {changed && !planning && <span className="text-[13px] text-muted">New scenes from these bars. Your opening line and colour stay.</span>}
+            {changed && !planning && <span className="text-[13px] text-muted">Your scenes and edits stay; they move to these bars.</span>}
             <button className={dark} disabled={!changed || planning} onClick={() => onReplan(win)}>
               {planning ? "Planning…" : "Use these bars"}
             </button>

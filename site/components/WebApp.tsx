@@ -254,7 +254,8 @@ export function WebApp() {
 
   const edit = (f: (e: Editing) => Editing) => setState((st) => (st.kind === "editing" ? { ...st, ...f(st) } : st));
 
-  // a new section or kind of video plans the scenes again (in the worker); the intro and settings stay
+  // a new section or kind of video plans the scenes again (in the worker); the intro and settings stay,
+  // and a new section keeps the scenes as you made them
   async function replan(sec: [number, number] | null, type?: string) {
     if (state.kind !== "editing") return;
     const s = session.current!;
@@ -264,7 +265,8 @@ export function WebApp() {
     const at = sec ?? (Array.isArray(top.section) ? (top.section as [number, number]) : state.info.suggested_section);
     edit((e) => ({ ...e, planning: true }));
     try {
-      const plan = await s.replan(at, kind);
+      const was = Array.isArray(top.section) ? (top.section as [number, number]) : state.info.suggested_section;
+      const plan = await s.replan(at, kind, sec ? { section: was, scenes: state.draft.scenes.map((x) => x.d) } : undefined);
       if (planned.current !== id || session.current !== s) return;
       const fresh = fromPlan(plan);
       remember();

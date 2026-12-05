@@ -36,7 +36,7 @@ struct SectionPicker: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("PART OF THE SONG").font(Theme.font(11, .semibold)).tracking(1.4).foregroundStyle(Theme.pink)
                     Text("Which part of the song?").font(Theme.font(30, .medium)).foregroundStyle(Theme.ink)
-                    Text("The scenes come from these bars, so pick where everything plays: usually the drop. Drag the pink window or its edges, and play it to check. Your opening line and colour stay.")
+                    Text("The scenes come from these bars, so pick where everything plays: usually the drop. Drag the pink window or its edges, and play it to check. Your scenes and edits stay; they move to these bars.")
                         .font(Theme.font(14)).foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: 600, alignment: .leading)

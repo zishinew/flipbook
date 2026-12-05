@@ -377,13 +377,19 @@ def voice_for(hook: str) -> str | None:
 
 
 def plan_project(project: str, hook: str = HOOK, fps: int = 60, section=None, credits: str = "",
-                 kind: str = "tutorial") -> dict:
+                 kind: str = "tutorial", keep: dict | None = None) -> dict:
     """the plan the Mac app would suggest: the scenes from `section` ([first bar, end bar), from 0),
-    or from the drop without one"""
+    or from the drop without one. keep: the scenes you have ({"section", "scenes"}), kept as you made
+    them (plan.carry)"""
     proj = flp.load(project)
     sec = (int(section[0]), int(section[1])) if section else planmod.suggest_section(proj)
     pl = planmod.make_plan(proj, hook=hook, credits=credits, fps=fps, section=sec if sec[1] > sec[0] else None,
                            kind=kind)
+    if keep and keep.get("scenes"):
+        was = keep.get("section")
+        before = planmod.make_plan(proj, hook=hook, credits=credits, fps=fps, section=tuple(was), kind=kind) if was else None
+        pl["scenes"] = planmod.carry(keep["scenes"], before.get("section") if before else None, pl,
+                                     before["scenes"] if before else None)
     return edit(pl, hook=hook)
 
 

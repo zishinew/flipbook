@@ -371,6 +371,122 @@ def make_plan(proj: Project, *, hook: str = "how to make beats like", credits: s
     return out
 
 
+TIMED = ("aims", "reactions", "overlays")   # what a scene times in beats from its start ("at")
+
+
+def carry(old: list[dict], was, plan: dict, before: list[dict] | None = None) -> list[dict]:
+    """plan's scenes, planned again from another part of the song (its "section"), with what you made
+    kept. `old`: your scenes, from the part `was`; `before`: what was planned for that part, to tell
+    the bars you set from the ones it planned. A scene that's planned again (the same instrument or
+    loop, or the playlist in the same place) is yours as you left it: bars it planned are planned again
+    (the whole part becomes the new part), bars you set stay if they're still in the part, else move to
+    where the plan has it; what's timed in it (moves, reactions, overlays) stays on the same music, if
+    any of it's still in. A scene that isn't planned again stays where you had it, left out of the video
+    if its bars were in the old part and aren't in the new one (not thrown away). One that's new (an
+    instrument only in the new part) comes in where the plan has it."""
+    new = plan.get("scenes") or []
+    now = plan.get("section")
+    if not old or not now:
+        return new
+    match = _match(old, new)                               # new scene -> the old one it is
+    planned = {i: before[k] for k, i in _match(old, before).items()} if before else {}
+    mine = {i: j for j, i in match.items()}
+    out: list[tuple[str, int, dict]] = []
+    for i, o in enumerate(old):
+        if i in mine:
+            out.append(("old", i, _carried(o, new[mine[i]], planned.get(i), was, now)))
+        else:
+            w = _window(o)
+            gone = w is not None and was is not None and _inside(w, was) and not _inside(w, now)
+            out.append(("old", i, {**o, "skip": True} if gone else dict(o)))
+    after = -1                                             # where the last of the plan's scenes went
+    for j, n in enumerate(new):
+        if j in match:
+            after = next(k for k, e in enumerate(out) if e[0] == "old" and e[1] == match[j])
+        else:
+            after += 1
+            out.insert(after, ("new", j, n))
+    return [e[2] for e in out]
+
+
+def _match(old: list[dict], new: list[dict]) -> dict[int, int]:
+    """which of `old` each of `new` is (new index -> old index): the same instrument or loop; the
+    playlists the first, the last, then the rest in order"""
+    match: dict[int, int] = {}
+    taken: set[int] = set()
+
+    def pair(j: int, i: int) -> None:
+        match[j] = i
+        taken.add(i)
+
+    for j, n in enumerate(new):
+        if n.get("kind") != "playlist":
+            i = next((i for i, o in enumerate(old) if i not in taken and _same(o, n)), None)
+            if i is not None:
+                pair(j, i)
+    op = [i for i, o in enumerate(old) if o.get("kind") == "playlist"]
+    np_ = [j for j, n in enumerate(new) if n.get("kind") == "playlist"]
+    if op and np_:
+        pair(np_[0], op[0])
+        if len(op) > 1 and len(np_) > 1:
+            pair(np_[-1], op[-1])
+            for j in np_[1:-1]:
+                listy = isinstance(new[j].get("audio"), list)
+                i = next((i for i in op[1:-1] if i not in taken and isinstance(old[i].get("audio"), list) == listy), None)
+                if i is not None:
+                    pair(j, i)
+    return match
+
+
+def _same(a: dict, b: dict) -> bool:
+    """the same instrument or loop's scene (playlists go by their place)"""
+    if a.get("kind") != b.get("kind"):
+        return False
+    if a.get("kind") == "pianoroll":
+        return a.get("pattern") == b.get("pattern") and bool(set(a.get("channels") or []) & set(b.get("channels") or []))
+    if a.get("kind") == "waveform":
+        return a.get("channel") == b.get("channel") and (a.get("audio") == "sample") == (b.get("audio") == "sample")
+    return False
+
+
+def _window(s: dict):
+    if not isinstance(s.get("start_bar"), (int, float)) or not isinstance(s.get("bars"), (int, float)):
+        return None
+    return float(s["start_bar"]), float(s["start_bar"]) + float(s["bars"])
+
+
+def _inside(w, part) -> bool:
+    return w[0] >= part[0] - 1e-6 and w[1] <= part[1] + 1e-6
+
+
+def _carried(o: dict, n: dict, b: dict | None, was, now) -> dict:
+    s = dict(o)
+    w, nw = _window(o), _window(n)
+    if w is None or nw is None:
+        return s
+    lo, hi = float(now[0]), float(now[1])
+    bw = _window(b) if b is not None else None
+    if bw is not None and abs(w[0] - bw[0]) < 1e-6 and abs(w[1] - bw[1]) < 1e-6:
+        start, bars = nw[0], nw[1] - nw[0]                 # the bars it planned: planned again
+    elif bw is None and was is not None and abs(w[0] - was[0]) < 1e-6 and abs(w[1] - was[1]) < 1e-6:
+        start, bars = lo, hi - lo                          # (not knowing) it was the part: the new one
+    elif _inside(w, now) or (was is not None and not _inside(w, was)):
+        return s                                           # still in it, or never was about it
+    else:                                                  # gone out of it: where the plan has it
+        bars = min(w[1] - w[0], hi - lo)
+        start = max(lo, min(float(n.get("start_bar", lo)), hi - bars))
+    if abs(start - w[0]) < 1e-6 and abs(start + bars - w[1]) < 1e-6:
+        return s
+    d = (w[0] - start) * 4                                 # beats the music moves by, in the scene
+    s["start_bar"], s["bars"] = int(round(start)), max(1, int(round(bars)))
+    if d and w[0] < start + bars and start < w[1]:         # (on the same music, if any of it's still in)
+        for key in TIMED:
+            if isinstance(s.get(key), list):
+                s[key] = [{**x, "at": round(float(x["at"]) + d, 4)}
+                          if isinstance(x, dict) and isinstance(x.get("at"), (int, float)) else x for x in s[key]]
+    return s
+
+
 def layers(proj: Project, cls: dict[int, str], have: set[int], section: tuple[int, int] | None,
            bars: int, max_instruments: int) -> list[dict]:
     """The build-up: the same bars over and over, a sound more each time (the loops, the instruments,

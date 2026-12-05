@@ -552,9 +552,10 @@ export class Session {
     })();
   }
 
-  /** the plan again, its scenes from `section` ([first bar, end bar)) for that kind of video */
-  async replan(section: [number, number], type?: string): Promise<Plan> {
-    return this.workers[0].call<Plan>("plan", { project: this.project.flp, section, fps: FPS, kind: type });
+  /** the plan again, its scenes from `section` ([first bar, end bar)) for that kind of video; keep: the
+   *  scenes you have and the part they came from, kept as you made them (plan.carry) */
+  async replan(section: [number, number], type?: string, keep?: { section: [number, number]; scenes: Dict[] }): Promise<Plan> {
+    return this.workers[0].call<Plan>("plan", { project: this.project.flp, section, fps: FPS, kind: type, keep });
   }
 
   private urls = new Map<string, Promise<string>>();

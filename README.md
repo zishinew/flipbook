@@ -82,8 +82,9 @@ decoding the audio and video and encoding the MP4. On a Mac, the app:
 3. A new project first asks what kind of video and which bars (the drop it found, in a pink window over the
    playlist: drag it or its edges, play it with space), then opens the editor on the video planned from them;
    **Part of the song** (top of the sidebar) shows the whole playlist with a pink window over the bars
-   (drag it or its edges, play it with space) and plans the scenes again from the bars you pick, keeping
-   the intro and the look.
+   (drag it or its edges, play it with space) and moves your scenes to the bars you pick, keeping every
+   edit: a scene still on the planned bars follows the new plan, one you set stays put if it still fits,
+   and anything timed in beats (aims, reactions, overlays) stays on the same music.
    - **Sidebar** (left): the project, **Look & settings**, **Part of the song**, then the video: the
      intro and the scenes in it, numbered, each with what you hear and how long (an icon says playlist,
      piano roll or sample). Scenes left out fold away under **Left out** at the bottom. The one you're on

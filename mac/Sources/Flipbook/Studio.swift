@@ -285,7 +285,7 @@ final class Studio {
     }
 
     /// other bars for the scenes: the picker over the editor, then the scenes planned again
-    /// from them (the intro and the plan's settings stay)
+    /// from them, with what you made in them kept (the intro and the plan's settings stay)
     @MainActor
     func changeSection() async {
         guard let found = info, let flp = projectPath, sectionWaiter == nil, !busy, !replanning else { return }
@@ -294,7 +294,7 @@ final class Studio {
             repicking = found
         }
         guard let s = picked, s.0 != section?.0 || s.1 != section?.1 else { return }
-        await replan(s, type: videoType, toIntro: true)
+        await replan(s, type: videoType, toIntro: true, keep: true)
     }
 
     /// the kind of video the scenes were planned as (fltut plan --type)
@@ -307,15 +307,24 @@ final class Studio {
         await replan(s, type: type, toIntro: false)
     }
 
-    /// the scenes planned again from bars s as that kind of video (the intro and the plan's settings stay)
+    /// the scenes planned again from bars s as that kind of video (the intro and the plan's settings stay);
+    /// keep: the scenes as you made them, carried over to the new bars (plan.carry)
     @MainActor
-    private func replan(_ s: (Int, Int), type: String, toIntro: Bool) async {
+    private func replan(_ s: (Int, Int), type: String, toIntro: Bool, keep: Bool = false) async {
         guard let flp = projectPath else { return }
         replanning = true
         defer { replanning = false }
         do {
             let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("fltut-replan-\(UUID().uuidString).json")
-            _ = try await Backend.run(["plan", flp, "--out", tmp.path, "--section", "\(s.0 + 1)-\(s.1)", "--type", type])
+            var args = ["plan", flp, "--out", tmp.path, "--section", "\(s.0 + 1)-\(s.1)", "--type", type]
+            let kept = FileManager.default.temporaryDirectory.appendingPathComponent("fltut-keep-\(UUID().uuidString).json")
+            if keep, let was = section {
+                let d: Dict = ["section": .array([.number(Double(was.0)), .number(Double(was.1))]),
+                               "scenes": .array(scenes.map { .object($0.d) })]
+                if (try? JSON.encodePretty(d).write(to: kept)) != nil { args += ["--keep", kept.path] }
+            }
+            defer { try? FileManager.default.removeItem(at: kept) }
+            _ = try await Backend.run(args)
             guard case .object(let d) = try JSONDecoder().decode(JSON.self, from: Data(contentsOf: tmp)) else { return }
             try? FileManager.default.removeItem(at: tmp)
             let raw = d["scenes"]?.array?.compactMap(\.object) ?? []

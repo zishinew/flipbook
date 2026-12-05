@@ -26,7 +26,7 @@ def open_project(args):
 def plan(args):
     a = json.loads(args)
     return json.dumps(web.plan_project(a["project"], fps=int(a.get("fps") or 60), section=a.get("section"),
-                                       kind=a.get("type") or "tutorial"))
+                                       kind=a.get("type") or "tutorial", keep=a.get("keep")))
 
 def needs(plan_json):
     web.reset()
@@ -153,9 +153,10 @@ const handlers = {
     return { result: JSON.parse(api.get("open_project")(JSON.stringify({ project, fps, type: kind }))) };
   },
 
-  // the suggested plan, with its scenes from `section` ([first bar, end bar))
-  plan({ project, section, fps, kind }) {
-    return { result: JSON.parse(api.get("plan")(JSON.stringify({ project, section, fps, type: kind }))) };
+  // the suggested plan, with its scenes from `section` ([first bar, end bar)); keep: the scenes you have
+  // ({section, scenes}), kept as you made them
+  plan({ project, section, fps, kind, keep }) {
+    return { result: JSON.parse(api.get("plan")(JSON.stringify({ project, section, fps, type: kind, keep }))) };
   },
 
   // the audio a plan plays (forgetting the last render's)

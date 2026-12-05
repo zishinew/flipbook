@@ -66,6 +66,8 @@ def _plan_args(p: argparse.ArgumentParser):
                    help="tutorial: each sound on its own; buildup: the sounds stacking up with no gaps into the "
                         "whole beat; showcase: the playlist of the section, the whole beat playing")
     p.add_argument("--out")
+    p.add_argument("--keep", help="a plan whose scenes to keep as they are (its \"section\" the part they came "
+                                   "from): the scenes planned again from --section, with what you made kept")
 
 
 def parse_section(text: str | None) -> tuple[int, int] | None:
@@ -85,6 +87,16 @@ def _make_plan(a) -> dict:
                            preview_bars=a.preview_bars, element_bars=a.element_bars,
                            drum_bars=a.drum_bars, final_bars=a.final_bars, fps=a.fps, stem_dir=a.stems,
                            gap=a.gap, section=parse_section(a.section), kind=a.type)
+    if getattr(a, "keep", None):                       # the scenes you have, kept as you made them
+        with open(a.keep) as f:
+            k = json.load(f)
+        was = k.get("section")
+        before = planmod.make_plan(proj, hook=a.hook, credits=a.credits, loop_credit=a.loop_credit,
+                                   preview_bars=a.preview_bars, element_bars=a.element_bars,
+                                   drum_bars=a.drum_bars, final_bars=a.final_bars, fps=a.fps, stem_dir=a.stems,
+                                   gap=a.gap, section=tuple(was), kind=a.type) if was else None
+        pl["scenes"] = planmod.carry(k.get("scenes") or [], before.get("section") if before else None, pl,
+                                     before["scenes"] if before else None)
     v = pl["scenes"][0].get("intro_voice") if pl["scenes"] else None
     print(f"intro voice: {os.path.basename(v)}" if v else
           f"no voice line matches {a.hook!r}: add an mp3 named like 'miku {a.hook}.mp3' to fltut/voices")
